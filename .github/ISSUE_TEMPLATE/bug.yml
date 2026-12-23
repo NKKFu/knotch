@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible problem with Knotch Desktop
+body:
+  - type: markdown
+    attributes:
+      value: Please redact private session data and use [private reporting](https://github.com/NKKFu/knotch/security/advisories/new) for vulnerabilities.
+  - type: input
+    id: environment
+    attributes:
+      label: Knotch version, OS, CPU and package
+      placeholder: v0.2.0, macOS 15, Apple Silicon, DMG
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce the issue?
+      description: Mention the tool, trigger, display and time idle if relevant. Use synthetic examples.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What did you expect and what happened?
+    validations:
+      required: true

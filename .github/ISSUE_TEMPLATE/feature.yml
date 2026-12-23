@@ -1,0 +1,16 @@
+name: Feature request
+description: Propose a workflow or improvement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Include the platform and coding tool if relevant. Leave out private session data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How would you like Knotch to help?
+    validations:
+      required: true

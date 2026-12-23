@@ -8,7 +8,6 @@ publish:
   repo: knotch
   releaseType: release
 toolsets:
-  nsis: "1.2.1"
   appimage: "1.0.3"
 files:
   - out

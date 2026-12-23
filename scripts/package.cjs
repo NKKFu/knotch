@@ -21,6 +21,9 @@ if (os === 'mac' && ['arm64', 'x64'].includes(arch)) {
     run('--mac', 'dmg', '--' + arch, '-c.mac.identity=-', '-c.mac.hardenedRuntime=false')
   }
 } else if (os === 'win' && arch === 'x64') {
+  // Windows uses the default makensis.exe directly. The unified bundle's
+  // .cmd wrapper mishandles quoted parameters, but its Mac tool runs on ARM.
+  if (process.platform === 'darwin') args.push('-c.toolsets.nsis=1.2.1')
   if (process.env.WIN_CSC_LINK) args.push('-c.forceCodeSigning=true')
   run('--win', 'nsis', 'zip', '--x64')
 } else if (os === 'linux' && arch === 'x64') {

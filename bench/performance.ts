@@ -59,7 +59,8 @@ it('updates one row per event-loop turn in a list of 64 sessions', async () => {
   const folder = temporary(), hub = new Hub(fakeHub().state)
   const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
   try {
-    const now = Date.now(), times: number[] = []
+    const now = Date.now(), times: number[] = [], cpuTimes: number[] = []
+    const usage = process.threadCpuUsage ?? process.cpuUsage
     const event = (i: number): AgentEvent => ({
       sessionID: String(i % 64), provider: 'codex', time: now + i, origin: 'passive',
       kind: { type: 'toolStarted', name: 'Terminal', summary: 'echo ' + i }
@@ -71,17 +72,22 @@ it('updates one row per event-loop turn in a list of 64 sessions', async () => {
     for (let round = 0; round < 6; round++) {
       const events = Array.from({ length: 1000 }, (_, i) => event(1000 * (round + 1) + i))
       bytes = count = 0
-      const start = performance.now()
+      const initial = usage(), start = performance.now()
       for (const e of events) { store.apply(e); await tick() }
-      if (round) times.push(performance.now() - start)
+      const end = performance.now(), cpu = usage(initial)
+      if (round) {
+        times.push(end - start)
+        cpuTimes.push((cpu.user + cpu.system) / 1000)
+      }
       expect(count).toBe(1000)
     }
     expect(hub.state.agents.sessions).toHaveLength(64)
-    console.log({ singleRowMs: median(times), singleRowJsonBytes: bytes })
+    console.log({ singleRowMs: median(times), singleRowCpuMs: median(cpuTimes), singleRowJsonBytes: bytes })
     if (process.env['KNOTCH_BUDGETS']) {
       expect(bytes).toBeLessThan(300000)
-      // Hosted Intel Macs can take ~300 ms here. Keep the transfer budget strict.
-      expect(median(times)).toBeLessThan(600)
+      // Keep wall time in the report. A shared runner can deschedule this thread
+      // between any of the 1,000 event-loop turns, so gate the cost in CPU time.
+      expect(median(cpuTimes)).toBeLessThan(600)
     }
   } finally { store.stop?.(); rmSync(folder, { recursive: true, force: true }) }
 })

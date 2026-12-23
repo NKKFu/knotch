@@ -26,6 +26,10 @@ The next comparison uses `a329854` and the same benchmark file on both builds. E
 
 In the first test each event gets its own event-loop turn. The session order stays fixed and each message replaces one row. This cut the JSON size by 98.2% and processing time by 68%. The burst test changes all 64 sessions between deliveries, so each message still carries the full list. The renderer also receives a full list when membership or ordering changes. These timings exclude Electron transport and rendering.
 
+## Regression checks
+
+Set `KNOTCH_BUDGETS=1` to check the synthetic workloads in CI. For 1,000 single-row patches the benchmark reports both elapsed and CPU time. It enforces the byte budget and CPU budget separately. This keeps the cost of waiting for 1,000 event-loop turns on a shared host out of the CPU measurement. Node versions with `process.threadCpuUsage` measure the calling thread. Older supported versions use process CPU time. The new-file measurement uses elapsed time so it includes file notification latency.
+
 ## Reproduce
 
 Run `npm ci` followed by `npm run bench` on this revision. To compare the original Electron implementation, run the following from this repository with a POSIX shell and Git history available. The separate copy keeps the baseline dependencies and generated files outside the current checkout.

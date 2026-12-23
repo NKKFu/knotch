@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.2.0](https://github.com/NKKFu/knotch/releases/tag/v0.2.0) — 2026-12-23
+
+- Added background checks and downloads for stable GitHub releases, a manual update screen, progress, retry and confirmation before restart. An unanswered approval keeps the installer on hold.
+- Added restart-to-install support for the Windows installer and Linux AppImage. Mac users can open a verified DMG. Portable archives link to the release.
+- Added Brazilian Portuguese to the session panel, settings, tray and notifications. Switch languages in General without restarting.
+- Added Windows, Linux and Mac checks, performance regression thresholds and a release workflow with package smoke tests and update metadata.
+- Reduced the icon file size, added screenshots and documented downloads, contributions and private security reporting.
 
 - Added the MIT license to the repository and desktop packages.
 
