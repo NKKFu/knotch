@@ -33,11 +33,12 @@ describe('configuration', () => {
   it('backs the file up, follows links and keeps permissions', () => {
     const folder = mkdtempSync(join(tmpdir(), 'knotch-')), real = join(folder, 'real.json'), link = join(folder, 'settings.json')
     writeFileSync(real, '{"a":1}', { mode: 0o644 })
+    const originalMode = statSync(real).mode & 0o777
     symlinkSync(real, link)
     writeConfig(link, { a: 2 }, join(folder, 'backups'))
     expect(lstatSync(link).isSymbolicLink()).toBe(true)
     expect(JSON.parse(readFileSync(real, 'utf8'))).toEqual({ a: 2 })
-    expect(statSync(real).mode & 0o777).toBe(0o644)
+    expect(statSync(real).mode & 0o777).toBe(originalMode)
     expect(readFileSync(join(folder, 'backups', readdirSync(join(folder, 'backups'))[0]!), 'utf8')).toBe('{"a":1}')
   })
 })
@@ -55,8 +56,10 @@ describe.skipIf(process.platform === 'win32')('the helper, end to end', () => {
     return home
   }
   /** Runs the very command written into the hooks, as the agent would. */
-  const run = (home: string, command: string, input: object) => new Promise<{ code: number; out: string }>(resolve => {
+  const run = (home: string, command: string, input: object) => new Promise<{ code: number; out: string }>((resolve, reject) => {
     const child = execFile('/bin/sh', ['-c', command], { env: { ...process.env, HOME: home } }, (error, out) => resolve({ code: error ? 1 : 0, out }))
+    // The shell exits before reading stdin when the helper is missing.
+    child.stdin!.on('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'EPIPE') reject(error) })
     child.stdin!.end(JSON.stringify(input))
   })
   const input = { session_id: 's', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls', extra: 'kept' }, prompt: 'private' }
