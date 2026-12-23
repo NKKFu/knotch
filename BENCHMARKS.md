@@ -63,4 +63,39 @@ In an additional simulated hover run after three minutes of inactivity the optim
 
 Use `npm run bench:open -- 60 --hover --large --verify` to exercise 64 sessions. This also checks that an update received while closed appears on the next opening, at most 20 rows are mounted initially, the first and last rows are reachable, and approval details disappear on close.
 
-In this larger scenario the final build mounted 16 rows on opening. A single one-minute hover sample gave 63 ms on `a329854` and 65 ms on the final build. An intermediate build with 20 rows initially mounted took 44 ms. These samples show variation and do not establish a change in first-frame latency for 64 sessions. The five subsequent openings on the final build ranged from 4 to 12 ms.
+In this larger scenario `5aa9fee` mounted 16 rows on opening. A single one-minute hover sample gave 63 ms on `a329854` and 65 ms on `5aa9fee`. An intermediate build with 20 rows initially mounted took 44 ms. These samples show variation and do not establish a change in first-frame latency for 64 sessions. The five subsequent openings on `5aa9fee` ranged from 4 to 12 ms.
+
+## Five and ten minutes of inactivity
+
+These tests use the same 8 GiB M1 Mac and Electron 45.8.2. Each isolated profile opens twice, rests for the requested interval, opens once, then repeats five times with one-second pauses. Four simulated Codex sessions stay active without further updates. Live provider monitoring and usage queries are disabled. The app still reads the OS cursor position, but input coordinates are simulated. The test never moves the real cursor.
+
+Timing starts when the pointer enters the strip. A short approach starts 165 points below the screen edge and waits 35 ms before entry. A longer approach starts at 380 points with two extra 25 ms steps. Actual approach times include OS scheduling delays. The first and next frame columns measure animation frame callbacks once the panel is mounted and accepts input. The warm column is the median of the five subsequent first frames. Screen presentation and the rest of the opening animation fall outside these timings.
+
+There is one long pause per row. The reference and updated profiles ran close together, with overlapping idle intervals. CPU load, memory pressure and scheduling varied during these runs. The results describe these trials on this Mac.
+
+| Approach | Rest (min) | Build | Approach (ms) | First (ms) | Next (ms) | Warm (ms) | CPU (%) | Footprint (MiB) | RSS (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Short | 5 | `5aa9fee` | 46 | 59 | 113 | 9 | 2.81 | 107.40 | 78.26 |
+| Short | 5 | Updated | 38 | 12 | 30 | 9 | 0.21 | 106.15 | 68.80 |
+| Short | 10 | `5aa9fee` | 47 | 46 | 104 | 11 | 3.85 | 108.00 | 76.26 |
+| Short | 10 | Updated | 40 | 17 | 34 | 10 | 0.25 | 105.83 | 63.97 |
+| Long | 5 | `5aa9fee` | 90 | 7 | 25 | 8 | 4.74 | 105.22 | 95.30 |
+| Long | 5 | Updated | 88 | 9 | 25 | 7 | 0.30 | 105.07 | 84.01 |
+| Long | 10 | Updated | 102 | 19 | 36 | 8 | 0.25 | 106.52 | 60.13 |
+
+On the short approach the updated panel took 3 ms longer than its warm median after five minutes and 7 ms longer after ten. The second frame callback also arrived earlier in both trials. Idle CPU time fell by about 93% and median physical footprint fell by 1.25 and 2.17 MiB respectively. On the long approach the five-minute first frame took 2 ms longer than the reference and both second frames arrived in 25 ms. The ten-minute long approach has no paired reference.
+
+An earlier experiment started layout immediately on approach. Its ten-minute short approach took 92 ms, with 82 ms gone by the time the renderer observed the expansion. This revision requests a frame first, skips the speculative work if the panel has already opened and lets an actual open interrupt preparation. No periodic render keeps the panel awake. After 30 seconds without session updates the compact progress rings stop spinning. Waiting alerts still pulse.
+
+### Reproducing the long pauses
+
+```sh
+npm run bench:idle -- 300 --verify
+npm run bench:idle -- 600 --verify
+npm run bench:idle -- 300 --glide --verify
+npm run bench:idle -- 600 --glide --verify
+```
+
+For the reference build, copy this revision's `bench/open.cjs` and `bench/idle.cjs` into a separate checkout of `5aa9fee`, run `npm ci` and `npm run build`, then use `node bench/idle.cjs 300 --verify` or the corresponding arguments above. Add `--samples` for individual readings. The additional command `node bench/open.cjs 11 --hover --large --check-motion --verify` checks that the compact rings stop after a silent period and restart on a new event.
+
+The external macOS sampler reads cumulative process CPU times and memory counters for Electron and its helpers every ten seconds. It starts 60 seconds into the pause and stops ten seconds before approach. That gives 24 samples for five minutes and 54 for ten. CPU is the change in user plus system time divided by elapsed time, where 100% represents one core. Physical footprint is the sum of macOS memory charges including compressed memory. Resident size (RSS) can double-count shared pages and varies with paging. Both memory columns use medians. These measurements exclude startup and interaction peaks.

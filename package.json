@@ -20,6 +20,7 @@
     "bench": "vitest run --config bench/vitest.config.mts --reporter=verbose --silent=false",
     "smoke": "npm run build && node bench/smoke.mjs",
     "bench:open": "npm run build && node bench/open.cjs",
+    "bench:idle": "npm run build && node bench/idle.cjs",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {

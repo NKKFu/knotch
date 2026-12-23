@@ -35,6 +35,7 @@ button { cursor: default; }
 .emerge { transform-origin: top; transition: opacity calc(0.18s / var(--speed)) var(--smooth), scale calc(0.18s / var(--speed)) var(--smooth); }
 .panel-layer { transform-origin: top; transition: opacity calc(0.14s / var(--speed)) ease-out; }
 .panel-layer[hidden] { display: none; }
+.panel-layer[inert] { visibility: hidden; opacity: 0.6; transition: none; pointer-events: none; }
 @starting-style { .panel-layer { opacity: 0.6; } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
@@ -44,9 +45,12 @@ button { cursor: default; }
 
 @keyframes pulse-ring { from { opacity: 1; } to { opacity: 0.3; } }
 .ring-pulse { animation: pulse-ring 0.8s ease-in-out infinite alternate; }
+@keyframes comet { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+.comet { animation-name: comet; animation-iteration-count: infinite; }
+.quiet .comet, .panel-layer[inert] :is(.comet, .spokes, .ring-pulse) { animation-name: none; }
 @keyframes spokes { to { rotate: 360deg; } }
 .spokes { animation: spokes 0.8s steps(8) infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .ring-pulse, .spokes { animation: none; }
+  .ring-pulse, .spokes, .comet { animation-name: none; }
   .emerge, .emerge.leaving, .fade, .panel-layer { scale: none; filter: none; transition: none; }
 }

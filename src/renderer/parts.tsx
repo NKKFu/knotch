@@ -38,25 +38,23 @@ function outline(size: number, line: number): string {
  */
 const cometImages = new Map<string, string>()
 function Comet({ size, line, color, dash, seconds }: { size: number; line: number; color: string; dash: number; seconds: number }) {
-  const strip = useRef<HTMLSpanElement>(null), frames = Math.round(seconds * 30)
+  // Smaller rings travel fewer pixels per lap and need fewer sprite frames.
+  const frames = Math.round(seconds * size)
   const image = useMemo(() => {
     const key = [size, line, color, dash, frames].join('/')
     const cached = cometImages.get(key)
     if (cached) return cached
     const d = outline(size, line)
-    const all = Array.from({ length: frames }, (_, i) => `<path transform="translate(${i * size})" d="${d}" pathLength="100" stroke-dashoffset="${(-100 * i) / frames}"/>`).join('')
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${frames * size}" height="${size}" fill="none" stroke="${color}" stroke-width="${line}" stroke-linecap="round" stroke-dasharray="${dash} ${100 - dash}">${all}</svg>`
+    const all = Array.from({ length: frames }, (_, i) => `<use href="#ring" x="${i * size}" stroke-dashoffset="${(-100 * i) / frames}"/>`).join('')
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${frames * size}" height="${size}" fill="none" stroke="${color}" stroke-width="${line}" stroke-linecap="round" stroke-dasharray="${dash} ${100 - dash}"><defs><path id="ring" d="${d}" pathLength="100"/></defs>${all}</svg>`
     const url = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
     if (cometImages.size >= 24) cometImages.delete(cometImages.keys().next().value!)
     cometImages.set(key, url)
     return url
   }, [size, line, color, dash, frames])
-  useLayoutEffect(() => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const run = strip.current!.animate([{ transform: 'none' }, { transform: `translateX(${-frames * size}px)` }], { duration: seconds * 1000, iterations: Infinity, easing: `steps(${frames})` })
-    return () => run.cancel()
-  }, [size, frames, seconds])
-  return <span className="absolute inset-0 overflow-hidden"><span ref={strip} className="block h-full will-change-transform" style={{ width: frames * size, backgroundImage: image }} /></span>
+  return <span className="absolute inset-0 overflow-hidden"><span className="comet block h-full" style={{
+    width: frames * size, backgroundImage: image, animationDuration: seconds + 's', animationTimingFunction: `steps(${frames})`
+  }} /></span>
 }
 
 /** The tool's icon with an outline that shows its state. The badge repeats it, so state never depends on color alone. */

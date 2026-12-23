@@ -4,6 +4,8 @@ Knotch displays your AI coding sessions at the top of one screen. It fits around
 
 Hover over the strip or click it to open the panel. Pin the panel to keep it open, or use the tray menu to open Settings. The icons show active sessions and tasks that finished while you were away. A yellow badge marks sessions that need an answer. On macOS you can approach along the menu bar to reach items behind the strip.
 
+After 30 seconds without a session update, the compact progress rings hold still to save power. The color and elapsed time still indicate activity. New session activity restarts the animation. Waiting alerts continue to pulse unless reduced motion is enabled.
+
 ## Run from source
 
 Use Node.js 22.13+ or 24 LTS with npm. Run these commands at the repository root.
@@ -46,6 +48,7 @@ Open **Settings → AI agents** and enable the providers you use. Local tracking
 | `npm run smoke` | Launch Electron with a temporary home and a synthetic Codex session on macOS or Linux with a display |
 | `npm run bench` | Measure individual session updates, event batches, serialized patch sizes, strip calculations and detection of a newly created log |
 | `npm run bench:open` | Measure panel opening after 60 seconds of inactivity in an isolated Electron profile |
+| `npm run bench:idle -- 300 --verify` | On macOS, measure a five-minute pause, five reopens, CPU time and memory for the Electron process tree |
 | `npm run pack:mac` | Build a locally signed DMG for the current Mac architecture |
 | `npm run pack:win` | Build the Windows installer on Windows |
 | `npm run pack:linux` | Build the AppImage on Linux |
@@ -56,6 +59,8 @@ Packages go in `release/`. The default macOS build uses an ad hoc signature and 
 See [measurement results and reproduction steps](BENCHMARKS.md). The benchmark replays 100 bursts of 100 synthetic events across 64 sessions with 500 history entries. It reports medians after warm-up. JSON byte counts estimate payload size. The new-file measurement starts immediately after the watcher starts in an empty folder. It depends on the file system and scheduling. These measurements cover specific operations and do not represent total application speed.
 
 The opening benchmark needs a display on macOS or Linux. Use `npm run bench:open -- 180 --hover --verify` to simulate approaching the panel after three minutes and verify the session list and approval visibility. Add `--large` to check scrolling and live updates across 64 sessions. This briefly opens a separate window with test data. It leaves the system cursor and your provider settings alone.
+
+For ten minutes of inactivity on macOS, run `npm run bench:idle -- 600 --verify`. The sampler runs outside Electron. Add `--samples` to see individual readings, `--empty` to remove the four simulated sessions, `--glide` to model a longer approach, or `--direct` for a command without a mouse approach. The timed pauses take real wall-clock time.
 
 ## Platform notes
 

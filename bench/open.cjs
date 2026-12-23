@@ -1,4 +1,4 @@
-// Real renderer, temporary profile, four synthetic sessions. No provider is contacted.
+// Real renderer, temporary profile and synthetic sessions. No provider is contacted.
 const { spawnSync } = require('node:child_process')
 const { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
@@ -16,7 +16,8 @@ if (!process.versions.electron) {
     cpSync(__filename, join(home, 'open.cjs'))
     for (const dir of ['resources', 'node_modules']) symlinkSync(join(root, dir), join(home, dir))
     writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'knotch-opening-test', main: 'open.cjs', version: '0.0.1' }))
-    const hover = process.argv.includes('--hover')
+    const glide = process.argv.includes('--glide')
+    const hover = glide || process.argv.includes('--hover')
     writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 4, agentPassive: false, agentUsage: false,
       agentProviders: ['codex'], trigger: hover ? 'hover' : 'click', sounds: false, agentNotifyDone: false, agentNotifyWaiting: false }))
     const env = { ...process.env, HOME: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: home,
@@ -26,9 +27,11 @@ if (!process.versions.electron) {
     assert.ok(idle >= 1 && idle <= 600)
     env.KNOTCH_PAUSE = String(idle)
     env.KNOTCH_HOVER_TEST = hover ? '1' : '0'
+    env.KNOTCH_GLIDE_TEST = glide ? '1' : '0'
     env.KNOTCH_VERIFY_PANEL = process.argv.includes('--verify') ? '1' : '0'
-    env.KNOTCH_SESSION_COUNT = process.argv.includes('--large') ? '64' : '4'
-    const child = spawnSync(require('electron'), [home], { env, stdio: 'inherit', timeout: (idle + 60) * 1000 })
+    env.KNOTCH_VERIFY_MOTION = process.argv.includes('--check-motion') ? '1' : '0'
+    env.KNOTCH_SESSION_COUNT = process.argv.includes('--empty') ? '0' : process.argv.includes('--large') ? '64' : '4'
+    const child = spawnSync(require('electron'), [home], { env, stdio: 'inherit', timeout: (idle + 90) * 1000 })
     if (child.error) throw child.error
     process.exitCode = child.status ?? 1
   } finally { rmSync(home, { recursive: true, force: true }) }
@@ -53,19 +56,26 @@ if (!process.versions.electron) {
     const window = BrowserWindow.getAllWindows()[0]
     assert.ok(window)
     const hover = process.env.KNOTCH_HOVER_TEST === '1'
+    const glide = process.env.KNOTCH_GLIDE_TEST === '1'
     const bounds = window.getBounds(), x = bounds.x + bounds.width / 2
     let depth = 650
     // Isolated test process only. Synthesizing input here never moves the system cursor.
-    if (hover) screen.getCursorScreenPoint = () => ({ x, y: bounds.y + depth })
+    if (hover) {
+      const readCursor = screen.getCursorScreenPoint.bind(screen)
+      screen.getCursorScreenPoint = () => {
+        // Include the native cursor query in CPU samples, but never move the real pointer.
+        readCursor()
+        return { x, y: bounds.y + depth }
+      }
+    }
     const move = y => {
       depth = y
       window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: bounds.width / 2, y })
     }
     const count = Number(process.env.KNOTCH_SESSION_COUNT)
-    for (let i = 1; i <= count; i++) {
-      await request({ provider: 'codex', payload: { session_id: String(i), hook_event_name: 'PreToolUse',
-        cwd: '/example/project-' + i, tool_name: 'Bash', tool_input: { command: 'echo preview' } } })
-    }
+    const startSession = i => request({ provider: 'codex', payload: { session_id: String(i), hook_event_name: 'PreToolUse',
+      cwd: '/example/project-' + i, tool_name: 'Bash', tool_input: { command: 'echo preview' } } })
+    for (let i = 1; i <= count; i++) await startSession(i)
     assert.ok((await ctl('status')).includes(' · ' + count + ' sessions · '))
     const idle = Number(process.env.KNOTCH_PAUSE)
     for (let i = 0; i < 8; i++) {
@@ -87,19 +97,24 @@ if (!process.versions.electron) {
         })
         observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert'] })
       })`)
+      const restingAt = Date.now()
+      if (i === 2) console.log(JSON.stringify({ restingAt, pid: process.pid, pause }))
       await wait(pause)
+      const restedMs = Date.now() - restingAt
+      const approach = Date.now()
+      if (glide) { move(380); await wait(25); move(275); await wait(25) }
       if (hover) { move(165); await wait(35) }
       const start = Date.now()
       if (hover) move(4)
       else assert.match(await ctl('expand'), /expanded/)
       const times = await Promise.race([report, wait(5000, null, { ref: false })])
       assert.ok(times, 'The panel did not appear within five seconds')
-      const result = { hover, pause, ...Object.fromEntries(Object.entries(times).map(([name, t]) => [name, t - start])) }
+      const result = { hover, count, pause, restedMs, approachMs: start - approach, ...Object.fromEntries(Object.entries(times).map(([name, t]) => [name, t - start])) }
       console.log(JSON.stringify(result))
       assert.ok(Number.isFinite(result.frameAt))
       await wait(500)
       if (process.env.KNOTCH_VERIFY_PANEL === '1') {
-        const visible = await window.webContents.executeJavaScript(`document.body.innerText.includes('project-1') && !!document.querySelector('header')?.getBoundingClientRect().height`)
+        const visible = await window.webContents.executeJavaScript(`document.body.innerText.includes('${count ? 'project-1' : 'No agents running'}') && !!document.querySelector('header')?.getBoundingClientRect().height`)
         assert.ok(visible, 'Session rows should be visible on each opening')
         if (i === 2 && process.env.KNOTCH_BENCH_IMAGE) {
           const image = await window.webContents.capturePage()
@@ -111,7 +126,7 @@ if (!process.versions.electron) {
       await wait(300)
       assert.doesNotMatch(await ctl('status'), /expanded/)
     }
-    if (process.env.KNOTCH_VERIFY_PANEL === '1') {
+    if (process.env.KNOTCH_VERIFY_PANEL === '1' || process.env.KNOTCH_VERIFY_MOTION === '1') {
       const evaluate = expression => window.webContents.executeJavaScript(expression)
       const until = async expression => {
         for (let i = 0; i < 100; i++) {
@@ -121,6 +136,38 @@ if (!process.versions.electron) {
         assert.fail('Expected ' + expression)
       }
       await until("!document.querySelector('header')?.getBoundingClientRect().height")
+      if (process.env.KNOTCH_VERIFY_MOTION === '1') {
+        assert.ok(count, 'The motion check needs active sessions')
+        const paused = "document.querySelector('.quiet .comet')"
+        const running = "document.querySelector('.comet')?.getAnimations().length > 0"
+        const reduced = await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
+        if (!reduced) await until(running)
+        await wait(31000)
+        await until(`!!${paused} && !${paused}.getAnimations().length`)
+        await startSession(1)
+        await until(`!${paused}`)
+        if (!reduced) await until(running)
+        console.log('Verified quiet rings and restart on activity')
+      }
+      if (await evaluate("typeof window.knotch.onPrepare === 'function'")) {
+        // A near miss can prepare layout briefly, never display the panel or take input.
+        window.webContents.send('prepare')
+        await until(`(() => {
+          const layer = document.querySelector('.panel-layer')
+          return layer?.inert && !layer.hidden && layer.getAttribute('aria-hidden') === 'true'
+            && getComputedStyle(layer).visibility === 'hidden' && layer.getBoundingClientRect().height > 0
+            && Array.from(layer.querySelectorAll('.comet, .spokes, .ring-pulse')).every(el => !el.getAnimations().length)
+        })()`)
+        assert.doesNotMatch(await ctl('status'), /expanded/)
+        await until("document.querySelector('.panel-layer')?.hidden && !document.querySelector('header')?.getBoundingClientRect().height")
+        // An immediate open takes precedence over a pending preparation frame.
+        window.webContents.send('prepare')
+        await ctl('expand')
+        await until("!!document.querySelector('header')?.getBoundingClientRect().height && !document.querySelector('.panel-layer')?.inert")
+        await ctl('collapse')
+        await until("document.querySelector('.panel-layer')?.hidden")
+        console.log('Verified invisible preparation and cleanup on a missed approach')
+      }
       if (count > 4) {
         await request({ provider: 'codex', payload: { session_id: '1', hook_event_name: 'PreToolUse',
           tool_name: 'Bash', tool_input: { command: 'echo updated-row' } } })
@@ -137,10 +184,13 @@ if (!process.versions.electron) {
         await until("!document.querySelector('header')?.getBoundingClientRect().height")
         console.log('Verified sparse update and scrolling through', count, 'sessions with', mounted, 'rows mounted initially')
       }
+      if (!count) { await startSession(1); await startSession(2) }
       const answer = request({ provider: 'codex', reply: true, payload: { session_id: '1',
         hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'echo test-only' } } })
       await wait(180)
       assert.match(await ctl('status'), /1 waiting for approval/)
+      window.webContents.send('prepare')
+      await wait(80)
       assert.equal(await evaluate("document.body.textContent.includes('echo test-only')"), false)
       await ctl('expand')
       await until("document.body.innerText.includes('echo test-only')")

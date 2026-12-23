@@ -142,6 +142,7 @@ export interface DisplayInfo { id: string; label: string }
 export interface KnotchAPI {
   snapshot(): Promise<Snapshot>
   onPatch(listener: (patch: StatePatch) => void): () => void
+  onPrepare(listener: () => void): () => void
   onSound(listener: (name: string) => void): () => void
   onPane(listener: (pane: string) => void): () => void
   send(command: Command): void

@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+- Prepare the panel on pointer approach after inactivity. A fast opening can skip the extra layout work. The panel stays invisible until opened and a missed approach releases the temporary work after 450 ms.
+- Reduced idle cursor queries on systems with working mouse forwarding and used smaller animation strips for compact icons.
+- Stopped spinning compact progress rings after 30 seconds without session updates. New activity restarts motion and waiting requests keep their pulse.
+- Added a macOS benchmark for five- and ten-minute pauses with process-tree CPU and memory measurements.
 - Reduced traffic between Electron processes by sending only changed rows when the session list stays in order. Repeated usage and metadata readings no longer refresh the interface.
 - Limited session rendering to the visible area and nearby rows. The collapsed strip skips updates when its icons, counts and timer are unchanged.
 - Handled pointer exits immediately on macOS and Windows and grouped simultaneous Codex log ownership queries.
 - Reduced the delay when reopening after inactivity. The panel can reuse its hidden session list and idle animations. Approval cards stay unmounted while closed.
-- Added mouse movement handling alongside the cursor timer on macOS and Windows. A single frame on approach prepares the renderer.
+- Added mouse movement handling alongside the cursor timer on macOS and Windows.
 - Deferred provider maintenance until the panel stays open and reused recent usage data for automatic refreshes. Manual refresh still queries the providers.
 - Consolidated the project into one Electron app. Build, test and packaging commands now run at the repository root.
 - Preserved Knotch Desktop settings, history and hook locations. Previous editions remain in the Git history.

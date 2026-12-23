@@ -7,7 +7,8 @@ import type { Hub } from './hub'
 import { keepInPlace } from './mac'
 import { chooseDisplay, metricsOf, readNotches } from './displays'
 
-const FAR = 32, NEAR = 8
+const FAR = 32, NEAR = 8, RESTING = 96
+const PREPARE_COOLDOWN = 10000
 
 /**
  * The surface over the notch. The window has a fixed size and lets every click through,
@@ -28,9 +29,11 @@ export class Overlay {
   private lastOutside: { dx: number; depth: number } | null = null
   private awaySince = 0
   private timer?: NodeJS.Timeout
+  private forwarded = false
+  private quietTicks = 0
   private lastPoint?: { x: number; y: number }
   private lastSample?: Snapshot
-  private lastWarmup = 0
+  private lastWarmup = Date.now()
   private readonly forwardsMoves = process.platform === 'darwin' || process.platform === 'win32'
   private geometry?: { state: Snapshot; shape: Shape }
   private initialNotches = readNotches()
@@ -59,6 +62,12 @@ export class Overlay {
     const motion = (_event: unknown, mouse: MouseInputEvent) => {
       if (!this.timer || this.hub.state.peeking) return
       if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter' && mouse.type !== 'mouseLeave') return
+      if (!this.interactive && mouse.type === 'mouseMove') this.forwarded = true
+      if (this.quietTicks >= 64) {
+        clearTimeout(this.timer)
+        this.timer = setTimeout(() => this.tick(), NEAR)
+      }
+      this.quietTicks = 0
       // Handle exits even if the polling timer is delayed after a long pause.
       // Moving within an already active panel needs no additional OS cursor query.
       if (this.expanded && this.interactive && this.cursorEntered && !this.outsideSince && mouse.type === 'mouseMove'
@@ -145,6 +154,7 @@ export class Overlay {
   }
   collapse(): void {
     if (this.hub.state.pinned) return
+    if (this.expanded) this.lastWarmup = Date.now()
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
     this.refresh()
   }
@@ -159,7 +169,13 @@ export class Overlay {
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
     const near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')
-    this.timer = setTimeout(() => this.tick(), timing || (near && moved) ? NEAR : moved || near ? 16 : FAR)
+    // Back off only after this window has actually received pass-through moves.
+    // Near the target and on systems without forwarding, retain the regular fallback.
+    const far = point.y - this.bounds.y > this.bounds.height || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
+    if (this.forwarded && !moved && !near && !timing && far && !this.hub.state.peeking) this.quietTicks++
+    else this.quietTicks = 0
+    const interval = timing || (near && moved) ? NEAR : moved || near ? 16 : this.quietTicks >= 64 ? RESTING : FAR
+    this.timer = setTimeout(() => this.tick(), interval)
   }
 
   private sample(point: { x: number; y: number }): boolean {
@@ -169,10 +185,12 @@ export class Overlay {
         !(this.hovering && !this.expanded && state.prefs.trigger === 'hover')) return this.expanded || this.interactive
     const y = point.y - this.bounds.y
     const now = Date.now()
-    // A single frame on approach wakes a cold compositor without an idle loop.
-    if (!this.expanded && !state.peeking && previous && previous.y > point.y &&
-        y > state.metrics.notch.height + 4 && y < 300 &&
-        Math.abs(point.x - this.bounds.x - this.bounds.width / 2) < 390 && now - this.lastWarmup > 5000) {
+    // Only prepare for a fresh approach from below. Stay asleep for ordinary menu
+    // bar traffic, recent reopens and anything awaiting an explicit decision.
+    if (!this.expanded && !state.peeking && !state.notice && !state.agents.pending.length &&
+        previous && previous.y > point.y && now - this.lastWarmup > PREPARE_COOLDOWN &&
+        y > state.metrics.notch.height + 4 && y < 420 &&
+        Math.abs(point.x - this.bounds.x - this.bounds.width / 2) < this.shape.width / 2 + 100) {
       this.lastWarmup = now
       this.window.webContents.send('prepare')
     }
