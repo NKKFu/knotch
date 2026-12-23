@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.1](https://github.com/NKKFu/knotch/releases/tag/v0.4.1) — 2026-12-23
+
+- Added tracking of recent Claude Code Desktop turns on Windows and of the visible Remote Control session while the panel is open.
+- Plan limits now say when the Claude Code CLI is signed out or missing.
+
 ## [0.4.0](https://github.com/NKKFu/knotch/releases/tag/v0.4.0) — 2026-12-23
 
 - Added the Music, System, Files, Calendar, Time, Clipboard, Shortcuts and Terminal tabs.
