@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type WheelEvent } from 'react'
+import { Activity, useEffect, useRef, type CSSProperties, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
 import { BANNER_HEIGHT, BANNER_WIDTH, shapeFor } from '@shared/geometry'
@@ -14,22 +14,15 @@ import { connect, send, useKnotch } from './state'
 import { Surface } from './Surface'
 
 function Overlay() {
-  const { phase, metrics, prefs, notice, peeking, wing, extra } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking }) => ({
+  const { phase, metrics, prefs, notice, peeking, wing, extra, pending } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking }) => ({
     phase, metrics, prefs, notice, peeking, wing: phase === 'expanded' ? 0 : wingOf(agents, prefs.agentCompact),
-    extra: phase === 'expanded' ? extraHeight(agents) : 0
+    extra: extraHeight(agents), pending: agents.pending.length > 0
   })))
-  const open = phase === 'expanded', next = open ? 'panel' : phase === 'notification' && notice ? notice.key : wing ? 'sides' : 'nothing'
-  const shape = shapeFor(phase, metrics, wing, prefs, extra)
+  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice ? notice.key : wing ? 'sides' : 'nothing'
+  const panel = shapeFor('expanded', metrics, 0, prefs, extra)
+  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra)
   const edge = open ? 'rgb(255 255 255 / .1)' : phase === 'notification' && notice ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
 
-  // The silhouette sets off first and the content is built a frame later, so the answer to the cursor is immediate.
-  const [view, setView] = useState(next)
-  useEffect(() => {
-    if (next === view) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const frame = requestAnimationFrame(() => { timer = setTimeout(() => setView(next)) })
-    return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
-  }, [next, view])
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ type: 'collapse' }) }
     window.addEventListener('keydown', key)
@@ -47,8 +40,13 @@ function Overlay() {
   }
   return (
       <div className="h-full" style={{ '--speed': Math.max(0.25, prefs.animationSpeed) } as CSSProperties} onWheel={wheel} onClick={open ? undefined : () => send({ type: 'click' })}>
-        <Surface shape={shape} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || phase === 'notification'} edge={edge} hidden={peeking}>
-          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'panel' ? <Panel /> : view === 'sides' ? <Sides /> : view === 'nothing' ? null : <Banner />}</Swap>
+        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || phase === 'notification'} edge={edge} hidden={peeking}>
+          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'nothing' ? null : <Banner />}</Swap>
+          {/* Pre-render ordinary rows while idle. Activity detaches timers and effects
+              while hidden. Never pre-render an approval or retain it after closing. */}
+          {(open || !pending) && <Activity mode={open ? 'visible' : 'hidden'}>
+            <div hidden={!open} inert={!open} className="panel-layer absolute inset-x-0 top-0 flex justify-center"><Panel /></div>
+          </Activity>}
         </Surface>
       </div>
   )

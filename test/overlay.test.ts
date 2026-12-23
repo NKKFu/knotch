@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeHub } from './helpers'
+import { EventEmitter } from 'node:events'
 
-const env = vi.hoisted(() => ({ cursor: { x: 0, y: 500 }, ignoring: true, bounds: { x: 0, y: 0, width: 0, height: 0 } }))
+const env = vi.hoisted(() => ({ cursor: { x: 0, y: 500 }, ignoring: true, forwarding: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }))
 vi.mock('electron', () => ({
   screen: {
     on() {}, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display]
   },
   BrowserWindow: class {
+    webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
     setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} showInactive() {} isDestroyed() { return false }
-    setIgnoreMouseEvents(on: boolean) { env.ignoring = on }
+    setIgnoreMouseEvents(on: boolean, options?: { forward: boolean }) { env.ignoring = on; env.forwarding = !!options?.forward }
     setBounds(b: typeof env.bounds) { env.bounds = b }
     getBounds() { return env.bounds }
   }
@@ -22,6 +24,10 @@ const CENTER = 100 + 1512 / 2
 describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (notch %j)', notch => {
   let hub: ReturnType<typeof fakeHub>, overlay: import('../src/main/overlay').Overlay
   const move = (dx: number, y: number, ms = 50) => { env.cursor = { x: CENTER + dx, y }; vi.advanceTimersByTime(ms) }
+  const motion = (dx: number, y: number) => {
+    env.cursor = { x: CENTER + dx, y }
+    overlay.window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: env.bounds.width / 2 + dx, y })
+  }
   const working = () => {
     hub.set({ agents: { ...hub.state.agents, sessions: [{ id: 'a', provider: 'claude', sessionID: 'a', status: 'working', lastEventAt: 1 }] } })
     ;(overlay as unknown as { refresh(): void }).refresh()
@@ -34,15 +40,51 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     const { Overlay } = await import('../src/main/overlay')
     hub = fakeHub()
     overlay = new Overlay(hub, () => {})
-    vi.useRealTimers()
     await overlay.show()
-    overlay.stop()
-    vi.useFakeTimers()
-    ;(overlay as unknown as { tick(): void }).tick()
   })
   afterEach(() => { overlay.stop(); vi.useRealTimers(); vi.unstubAllEnvs() })
 
   it('knows whether there is a notch', () => expect(hub.state.metrics.physical).toBe(notch !== ''))
+  it('opens on the native mouse event after a long pause without waiting for a timer', () => {
+    vi.advanceTimersByTime(60000)
+    expect(env.forwarding).toBe(true)
+    motion(0, 190)
+    motion(0, 130)
+    motion(0, 70)
+    expect(env.ignoring).toBe(true)
+    expect(overlay.window.webContents.send).toHaveBeenCalledExactlyOnceWith('prepare')
+    motion(0, 2)
+    expect(hub.state.phase).toBe('expanded')
+    expect(env.ignoring).toBe(false)
+    move(0, 600)
+    expect(hub.state.phase).toBe('idle')
+    expect(env.forwarding).toBe(true)
+    overlay.stop()
+    motion(0, 2)
+    expect(hub.state.phase).toBe('idle')
+  })
+  it('keeps the chosen delay and click trigger when cursor events are forwarded', () => {
+    hub.set({ prefs: { ...hub.state.prefs, hoverDelay: 0.1 } })
+    motion(0, 2)
+    vi.advanceTimersByTime(95)
+    expect(hub.state.phase).toBe('hover')
+    vi.advanceTimersByTime(25)
+    expect(hub.state.phase).toBe('expanded')
+    move(0, 600)
+    hub.set({ prefs: { ...hub.state.prefs, trigger: 'click', hoverDelay: 0 } })
+    motion(0, 2)
+    vi.advanceTimersByTime(500)
+    expect(hub.state.phase).toBe('hover')
+  })
+  it('continues to step aside on native movement from the menu bar', () => {
+    working()
+    motion(390, 10)
+    motion(100, 10)
+    expect(hub.state.peeking).toBe(true)
+    expect(env.ignoring).toBe(true)
+    move(0, 600, 1050)
+    expect(hub.state.peeking).toBe(false)
+  })
   it('sits centered on the notch, at the very top', () => {
     expect(env.bounds.y).toBe(0)
     expect(env.bounds.x + env.bounds.width / 2).toBe(CENTER)

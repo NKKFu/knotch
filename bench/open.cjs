@@ -1,0 +1,138 @@
+// Real renderer, temporary profile, four synthetic sessions. No provider is contacted.
+const { spawnSync } = require('node:child_process')
+const { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs')
+const { join, resolve } = require('node:path')
+const { connect } = require('node:net')
+const { setTimeout: wait } = require('node:timers/promises')
+const assert = require('node:assert/strict')
+
+if (!process.versions.electron) {
+  if (process.platform === 'win32') throw new Error('The opening benchmark requires a Unix socket.')
+  const root = resolve(__dirname, '..')
+  const home = mkdtempSync('/tmp/knotch-open-'), data = join(home, 'data')
+  try {
+    mkdirSync(data)
+    cpSync(join(root, 'out'), join(home, 'out'), { recursive: true })
+    cpSync(__filename, join(home, 'open.cjs'))
+    for (const dir of ['resources', 'node_modules']) symlinkSync(join(root, dir), join(home, dir))
+    writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'knotch-opening-test', main: 'open.cjs', version: '0.0.1' }))
+    const hover = process.argv.includes('--hover')
+    writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 4, agentPassive: false, agentUsage: false,
+      agentProviders: ['codex'], trigger: hover ? 'hover' : 'click', sounds: false, agentNotifyDone: false, agentNotifyWaiting: false }))
+    const env = { ...process.env, HOME: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: home,
+      XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), KNOTCH_NOTCH: '185x32', KNOTCH_PLAIN: '1' }
+    for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'KNOTCH_CAPTURE', 'KNOTCH_CAPTURE_CLICK']) delete env[key]
+    const idle = Number(process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? 60)
+    assert.ok(idle >= 1 && idle <= 600)
+    env.KNOTCH_PAUSE = String(idle)
+    env.KNOTCH_HOVER_TEST = hover ? '1' : '0'
+    env.KNOTCH_VERIFY_PANEL = process.argv.includes('--verify') ? '1' : '0'
+    const child = spawnSync(require('electron'), [home], { env, stdio: 'inherit', timeout: (idle + 60) * 1000 })
+    if (child.error) throw child.error
+    process.exitCode = child.status ?? 1
+  } finally { rmSync(home, { recursive: true, force: true }) }
+} else {
+  const { app, BrowserWindow, screen } = require('electron')
+  assert.equal(realpathSync(process.env.HOME), __dirname)
+  require('./out/main/index.js')
+  app.whenReady().then(measure).then(() => app.quit(), e => { console.error(e); app.exit(1) })
+
+  async function measure() {
+    const request = msg => new Promise((resolve, reject) => {
+      const socket = connect(join(__dirname, '.knotch-desktop/hook.sock'))
+      let reply = ''
+      socket.on('connect', () => socket.write(JSON.stringify({ v: 1, ...msg }) + '\n'))
+        .on('data', s => { reply += s }).on('error', reject).on('end', () => resolve(reply))
+    })
+    const ctl = name => request({ ctl: [name] })
+    for (let i = 0; i < 200; i++) {
+      if (await ctl('status').catch(() => '')) break
+      await wait(50)
+    }
+    const window = BrowserWindow.getAllWindows()[0]
+    assert.ok(window)
+    const hover = process.env.KNOTCH_HOVER_TEST === '1'
+    const bounds = window.getBounds(), x = bounds.x + bounds.width / 2
+    let depth = 650
+    // Isolated test process only. Synthesizing input here never moves the system cursor.
+    if (hover) screen.getCursorScreenPoint = () => ({ x, y: bounds.y + depth })
+    const move = y => {
+      depth = y
+      window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: bounds.width / 2, y })
+    }
+    for (let i = 1; i <= 4; i++) {
+      await request({ provider: 'codex', payload: { session_id: String(i), hook_event_name: 'PreToolUse',
+        cwd: '/example/project-' + i, tool_name: 'Bash', tool_input: { command: 'echo preview' } } })
+    }
+    assert.match(await ctl('status'), /4 sessions/)
+    const idle = Number(process.env.KNOTCH_PAUSE)
+    for (let i = 0; i < 8; i++) {
+      const pause = i === 0 ? 2000 : i === 2 ? idle * 1000 : 1000
+      // Set up the observer *before* resting so the test itself does not wake the renderer.
+      const report = window.webContents.executeJavaScript(`new Promise(resolve => {
+        let patchAt, contentAt
+        const unsubscribe = window.knotch.onPatch(p => { if (p.phase === 'expanded') patchAt = Date.now() })
+        const observer = new MutationObserver(() => {
+          const header = document.querySelector('header')
+          if (!header || header.closest('[inert],[hidden]')) return
+          contentAt = Date.now()
+          observer.disconnect()
+          requestAnimationFrame(() => {
+            const frameAt = Date.now()
+            unsubscribe()
+            requestAnimationFrame(() => resolve({patchAt, contentAt, frameAt, nextAt: Date.now()}))
+          })
+        })
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert'] })
+      })`)
+      await wait(pause)
+      if (hover) { move(165); await wait(35) }
+      const start = Date.now()
+      if (hover) move(4)
+      else assert.match(await ctl('expand'), /expanded/)
+      const times = await Promise.race([report, wait(5000, null, { ref: false })])
+      assert.ok(times, 'The panel did not appear within five seconds')
+      const result = { hover, pause, ...Object.fromEntries(Object.entries(times).map(([name, t]) => [name, t - start])) }
+      console.log(JSON.stringify(result))
+      assert.ok(Number.isFinite(result.frameAt))
+      await wait(500)
+      if (process.env.KNOTCH_VERIFY_PANEL === '1') {
+        const visible = await window.webContents.executeJavaScript(`document.body.innerText.includes('project-1') && !!document.querySelector('header')?.getBoundingClientRect().height`)
+        assert.ok(visible, 'Session rows should be visible on each opening')
+        if (i === 2 && process.env.KNOTCH_BENCH_IMAGE) {
+          const image = await window.webContents.capturePage()
+          writeFileSync(process.env.KNOTCH_BENCH_IMAGE, image.toPNG())
+        }
+      }
+      if (hover) move(650)
+      else await ctl('collapse')
+      await wait(300)
+      assert.doesNotMatch(await ctl('status'), /expanded/)
+    }
+    if (process.env.KNOTCH_VERIFY_PANEL === '1') {
+      const evaluate = expression => window.webContents.executeJavaScript(expression)
+      const until = async expression => {
+        for (let i = 0; i < 100; i++) {
+          if (await evaluate(expression)) return
+          await wait(25)
+        }
+        assert.fail('Expected ' + expression)
+      }
+      await until("!document.querySelector('header')?.getBoundingClientRect().height")
+      const answer = request({ provider: 'codex', reply: true, payload: { session_id: '1',
+        hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'echo test-only' } } })
+      await wait(180)
+      assert.match(await ctl('status'), /1 waiting for approval/)
+      assert.equal(await evaluate("document.body.textContent.includes('echo test-only')"), false)
+      await ctl('expand')
+      await until("document.body.innerText.includes('echo test-only')")
+      await ctl('collapse')
+      await until("!document.body.textContent.includes('echo test-only')")
+      await request({ provider: 'codex', payload: { session_id: '1', hook_event_name: 'SessionEnd' } })
+      assert.equal(await answer, '')
+      await ctl('expand')
+      await until("document.body.innerText.includes('project-2') && !document.body.innerText.includes('project-1')")
+      console.log('Panel visibility, approval privacy and session refresh passed')
+    }
+  }
+}

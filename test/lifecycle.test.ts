@@ -8,6 +8,7 @@ import { CodexWatcher } from '../src/main/agents/codex'
 import { hookEvents, transcriptEvents } from '../src/main/agents/claude'
 import { cleaned, merged, setPlugin } from '../src/main/agents/hooks'
 import { AgentStore } from '../src/main/agents/store'
+import { AgentService } from '../src/main/agents/service'
 import { Hub, settingsPatch } from '../src/main/hub'
 import { merge, PrefsFile } from '../src/main/prefs'
 import type { StatePatch } from '../src/shared/types'
@@ -16,6 +17,52 @@ import { fakeHub } from './helpers'
 let folder: string
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'knotch-lifecycle-')) })
 afterEach(() => { vi.useRealTimers(); rmSync(folder, { recursive: true, force: true }) })
+
+it('delivers a phase change before the next event-loop turn, including pending data once', async () => {
+  const hub = new Hub(fakeHub().state), patches: StatePatch[] = []
+  hub.onPatch(patch => patches.push(patch))
+  hub.set({ agents: { ...hub.state.agents, fetchingUsage: true } })
+  hub.set({ phase: 'expanded' })
+  await Promise.resolve()
+  expect(patches).toEqual([{ agents: { fetchingUsage: true }, phase: 'expanded' }])
+  await tick()
+  expect(patches).toHaveLength(1)
+})
+
+it('skips maintenance and tool launches on brief opens', () => {
+  vi.useFakeTimers()
+  const hub = fakeHub()
+  const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  const sweep = vi.spyOn(store, 'sweep')
+  const agents = new AgentService(hub, store, folder, () => '')
+  try {
+    hub.set({ phase: 'expanded' })
+    agents.setVisible(true)
+    vi.advanceTimersByTime(450)
+    expect(sweep).not.toHaveBeenCalled()
+    hub.set({ phase: 'idle' })
+    agents.setVisible(false)
+    vi.advanceTimersByTime(10000)
+    expect(sweep).not.toHaveBeenCalled()
+  } finally { agents.stop(); store.stop() }
+})
+
+it('reuses current log limits, except after expiration or reset', async () => {
+  const hub = fakeHub(), now = Date.now()
+  const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  const agents = new AgentService(hub, store, folder, () => '')
+  try {
+    store.setTools(['codex'], [])
+    store.setUsage('codex', [{ label: 'Weekly', usedPercent: 25, resetsAt: now + 60000 }], now)
+    expect(store.hasRecentUsage('codex', now + 30000)).toBe(true)
+    expect(store.hasRecentUsage('codex', now + 60000)).toBe(false)
+    store.setUsage('codex', [{ label: 'Weekly', usedPercent: 26 }], now)
+    expect(store.hasRecentUsage('codex', now + 180000)).toBe(false)
+    const fetching = vi.spyOn(store, 'setFetching')
+    await agents.refreshUsage(true)
+    expect(fetching).not.toHaveBeenCalled()
+  } finally { agents.stop(); store.stop() }
+})
 
 it('coalesces changes without transferring history, unrelated fields or private approvals to settings', async () => {
   const hub = new Hub(fakeHub().state), patches: StatePatch[] = []

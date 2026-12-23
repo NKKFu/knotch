@@ -103,19 +103,23 @@ export class AgentService {
     clearInterval(this.looking)
     clearTimeout(this.opening)
     if (!on) { this.store.markSeen(); return }
-    this.store.sweep()
-    // After the opening: these start other programs.
+    // Keep process checks, disk writes and provider launches out of the first frames.
     const check = async () => {
-      if (this.hub.state.phase !== 'expanded') return
+      if (this.stopped || this.hub.state.phase !== 'expanded') return
       await this.look()
-      if (this.hub.state.phase === 'expanded' && Date.now() - this.asked > 180000) void this.refreshUsage()
+      if (this.hub.state.phase === 'expanded' && Date.now() - this.asked > 180000) void this.refreshUsage(true)
     }
-    this.opening = setTimeout(check, 180)
+    this.opening = setTimeout(() => {
+      if (this.stopped || this.hub.state.phase !== 'expanded') return
+      this.store.sweep()
+      void check()
+    }, 500)
     this.looking = setInterval(check, 8000)
   }
-  async refreshUsage(): Promise<void> {
+  async refreshUsage(automatic = false): Promise<void> {
     if (this.stopped || !this.hub.state.prefs.agentUsage || this.hub.state.agents.fetchingUsage) return
-    const tools = this.hub.state.agents.tools.filter(p => ADAPTERS[p].features.usage && this.hub.state.prefs.agentProviders.includes(p))
+    const tools = this.hub.state.agents.tools.filter(p => ADAPTERS[p].features.usage && this.hub.state.prefs.agentProviders.includes(p)
+      && (!automatic || !this.store.hasRecentUsage(p)))
     if (!tools.length) return
     this.asked = Date.now()
     this.store.setFetching(true)

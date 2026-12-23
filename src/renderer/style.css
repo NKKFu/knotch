@@ -32,7 +32,10 @@ button { cursor: default; }
 .piece { position: absolute; top: 0; left: 50%; display: block; transform-origin: 0 0; }
 
 /* Transitions instead of keyframes: reversing one halfway continues from where it is. */
-.emerge { transform-origin: top; transition: opacity calc(0.27s / var(--speed)) var(--smooth), scale calc(0.27s / var(--speed)) var(--smooth); }
+.emerge { transform-origin: top; transition: opacity calc(0.18s / var(--speed)) var(--smooth), scale calc(0.18s / var(--speed)) var(--smooth); }
+.panel-layer { transform-origin: top; transition: opacity calc(0.14s / var(--speed)) ease-out; }
+.panel-layer[hidden] { display: none; }
+@starting-style { .panel-layer { opacity: 0.6; } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
 .fade { transition: opacity 0.3s var(--smooth), scale 0.37s var(--smooth); }
@@ -45,5 +48,5 @@ button { cursor: default; }
 .spokes { animation: spokes 0.8s steps(8) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .ring-pulse, .spokes { animation: none; }
-  .emerge, .emerge.leaving, .fade { scale: none; filter: none; transition: opacity 0.15s ease-in-out; }
+  .emerge, .emerge.leaving, .fade, .panel-layer { scale: none; filter: none; transition: none; }
 }

@@ -30,12 +30,16 @@ export class Hub {
       }
     }
     if (!queued && !Object.keys(this.pending).length) { this.pending = null; return }
-    if (queued) return
-    setImmediate(() => {
-      const ready = this.pending!
-      this.pending = null
-      for (const listener of this.listeners) listener(ready)
-    })
+    // Interactive changes should reach the renderer before another trip through
+    // the event loop. Keep bulk log updates batched as usual.
+    if (patch.phase || patch.peeking !== undefined) queueMicrotask(this.flush)
+    else if (!queued) setImmediate(this.flush)
+  }
+  private flush = (): void => {
+    const ready = this.pending
+    if (!ready) return
+    this.pending = null
+    for (const listener of this.listeners) listener(ready)
   }
   onPatch(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }
 }

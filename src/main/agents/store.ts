@@ -177,6 +177,10 @@ export class AgentStore {
   setProblem(problem: string | null): void { this.set({ problem }) }
   setNote(provider: Provider, note: string[]): void { this.set({ notes: { ...this.state.notes, [provider]: note } }) }
   setFetching(on: boolean): void { this.set({ fetchingUsage: on }) }
+  hasRecentUsage(provider: Provider, now = Date.now()): boolean {
+    const at = this.usageTime[provider], windows = this.state.usage[provider]
+    return !!at && now - at < 180000 && !!windows?.length && windows.every(w => !w.resetsAt || w.resetsAt > now)
+  }
   /** An old log line never replaces a newer reading. */
   setUsage(provider: Provider, windows: UsageWindow[], time: number): void {
     if (time < (this.usageTime[provider] ?? 0)) return

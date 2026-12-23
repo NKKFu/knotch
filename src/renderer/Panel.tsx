@@ -1,4 +1,6 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { shallow } from 'zustand/shallow'
 import { baseName, clock, elapsed, untilReset, usagePercent } from '@shared/format'
 import { expandedSize } from '@shared/geometry'
 import { extraHeight, isActive } from '@shared/phase'
@@ -9,9 +11,10 @@ import { send, useKnotch, useNow } from './state'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
 
-export function Panel() {
-  const { metrics, prefs, agents, pinned } = useKnotch()
+export const Panel = memo(function Panel() {
+  const { metrics, prefs, agents, pinned } = useKnotch(useShallow(({ metrics, prefs, agents, pinned }) => ({ metrics, prefs, agents, pinned })))
   const [history, setHistory] = useState(false)
+  useLayoutEffect(() => () => setHistory(false), [])
   const size = expandedSize(metrics, prefs), request = agents.pending[0]
   const side = (size.width - metrics.notch.width) / 2
   return (
@@ -46,7 +49,7 @@ export function Panel() {
       </footer>
     </div>
   )
-}
+})
 
 function Segment({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
   return <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`h-[21px] rounded-full px-[9px] text-[11.5px] font-semibold ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-secondary'}`}>{children}</button>
@@ -62,6 +65,11 @@ function Empty({ symbol, title, children }: { symbol: SymbolName; title: string;
 // MARK: Plan limits
 
 const NO_LIMITS: UsageWindow[] = [], NO_NOTES: string[] = []
+let resetDate: Intl.DateTimeFormat | undefined
+function formatReset(at: number): string {
+  resetDate ??= new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' })
+  return resetDate.format(at)
+}
 function Tools() {
   const { agents, prefs } = useKnotch()
   if (!agents.tools.length) return null
@@ -71,7 +79,7 @@ const ToolCard = memo(function ToolCard({ provider, windows, note, remaining, ru
   const now = useNow(30000), valid = windows.filter(w => !w.resetsAt || w.resetsAt > now)
   // One line per window; when there are model families, the most used one counts.
   const lines = [...new Set(valid.map(w => w.label))].sort().slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
-  const help = windows.map(w => `${[w.group, w.label].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% left, ${usagePercent(w, false)}% used${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`).join('\n')
+  const help = valid.map(w => `${[w.group, w.label].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% left, ${usagePercent(w, false)}% used${w.resetsAt ? `, resets ${formatReset(w.resetsAt)}` : ''}`).join('\n')
   return (
     <button type="button" title={`${help || PROVIDER_TITLES[provider]}\nClick to open`} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-0 flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
@@ -100,7 +108,7 @@ function Sessions() {
   if (!agents.sessions.length) return <Empty symbol="sparkles" title="No agents running">Connect hooks to approve requests here.</Empty>
   return <div className="scroll flex min-h-0 flex-1 flex-col gap-1">{agents.sessions.map(s => <Row key={s.id} session={s} showActivity={prefs.agentShowCommands} />)}</div>
 }
-function Row({ session: s, showActivity }: { session: AgentSession; showActivity: boolean }) {
+const Row = memo(function Row({ session: s, showActivity }: { session: AgentSession; showActivity: boolean }) {
   const urgent = s.status === 'waiting' || s.status === 'error'
   const subtitle = s.activity && (showActivity || urgent) ? s.activity : isActive(s) ? STATUS_TITLE[s.status] : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
   return (
@@ -121,7 +129,7 @@ function Row({ session: s, showActivity }: { session: AgentSession; showActivity
       {!isActive(s) && <span className="absolute top-[12.5px] right-[33px] hidden group-hover:block"><IconButton label="Remove from the list" symbol="close" size={9} onClick={() => send({ type: 'removeSession', id: s.id })} /></span>}
     </div>
   )
-}
+}, (before, after) => before.showActivity === after.showActivity && shallow(before.session, after.session))
 export function Elapsed({ since }: { since: number }) { return <>{clock((useNow() - since) / 1000)}</> }
 
 const ROW_HEIGHT = 27, VISIBLE_ROWS = 24, OVERSCAN = 5

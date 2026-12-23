@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { BrowserWindow, screen, type Rectangle } from 'electron'
+import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
 import { enteredFromSide, expandedSize, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
 import { extraHeight, MAX_ICONS, phaseOf, wingOf, wingWidth } from '@shared/phase'
 import type { Snapshot } from '@shared/types'
@@ -29,6 +29,9 @@ export class Overlay {
   private awaySince = 0
   private timer?: NodeJS.Timeout
   private lastPoint?: { x: number; y: number }
+  private lastSample?: Snapshot
+  private lastWarmup = 0
+  private readonly forwardsMoves = process.platform === 'darwin' || process.platform === 'win32'
   private geometry?: { state: Snapshot; shape: Shape }
   private initialNotches = readNotches()
   private cleanup: () => void
@@ -50,7 +53,15 @@ export class Overlay {
     this.window.setAlwaysOnTop(true, 'screen-saver')
     if (this.mac) this.window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     else if (process.platform === 'linux') this.window.setVisibleOnAllWorkspaces(true)
-    this.window.setIgnoreMouseEvents(true)
+    this.ignoreClicks()
+    // Native mouse moves can arrive between polling ticks, even while clicks
+    // pass through the transparent part of the window. Keep polling as a fallback.
+    const motion = (_event: unknown, mouse: MouseInputEvent) => {
+      if (!this.timer || this.interactive || this.expanded || this.hub.state.peeking) return
+      if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter') return
+      this.sample(this.cursor())
+    }
+    if (this.forwardsMoves) this.window.webContents.on('before-mouse-event', motion)
 
     let pending: NodeJS.Timeout | undefined, stopped = false
     const moved = () => { clearTimeout(pending); pending = setTimeout(() => void readNotches().then(() => {
@@ -69,6 +80,7 @@ export class Overlay {
     this.cleanup = () => {
       stopped = true
       clearTimeout(pending)
+      if (this.forwardsMoves && !this.window.isDestroyed()) this.window.webContents.removeListener('before-mouse-event', motion)
       unsubscribe()
       screen.removeListener?.('display-added', moved)
       screen.removeListener?.('display-removed', moved)
@@ -87,7 +99,7 @@ export class Overlay {
     await keepInPlace(this.window)
     this.tick()
   }
-  stop(): void { clearTimeout(this.timer); this.cleanup() }
+  stop(): void { clearTimeout(this.timer); this.timer = undefined; this.cleanup() }
 
   /** Centers the window on the notch, flush with the very top of the screen. */
   private place(): void {
@@ -141,10 +153,28 @@ export class Overlay {
 
   private tick(): void {
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
-    const near = this.follow(Date.now(), point)
-    this.lastPoint = point
+    const near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')
     this.timer = setTimeout(() => this.tick(), timing || (near && moved) ? NEAR : moved || near ? 16 : FAR)
+  }
+
+  private sample(point: { x: number; y: number }): boolean {
+    const previous = this.lastPoint, state = this.hub.state
+    const stationary = previous?.x === point.x && previous.y === point.y
+    if (stationary && this.lastSample === state && !this.outsideSince && !state.peeking &&
+        !(this.hovering && !this.expanded && state.prefs.trigger === 'hover')) return this.expanded || this.interactive
+    const y = point.y - this.bounds.y
+    const now = Date.now()
+    // A single frame on approach wakes a cold compositor without an idle loop.
+    if (!this.expanded && !state.peeking && previous && previous.y > point.y &&
+        y > state.metrics.notch.height + 4 && y < 300 &&
+        Math.abs(point.x - this.bounds.x - this.bounds.width / 2) < 390 && now - this.lastWarmup > 5000) {
+      this.lastWarmup = now
+      this.window.webContents.send('prepare')
+    }
+    this.lastPoint = point
+    this.lastSample = state
+    return this.follow(now, point)
   }
 
   /** Decides from the cursor alone; works the same on the three systems. Returns whether the cursor is close. */
@@ -177,8 +207,8 @@ export class Overlay {
       if (s.notice) this.hoverSince = 0 // A notice waits for a click.
       else {
         if (!this.hoverSince) this.hoverSince = now
-        if (!this.hovering) { this.hovering = true; this.refresh() }
         if (s.prefs.trigger === 'hover' && now - this.hoverSince >= s.prefs.hoverDelay * 1000) { this.expand(); this.cursorEntered = true }
+        else if (!this.hovering) { this.hovering = true; this.refresh() }
       }
     } else if (this.hovering || this.hoverSince) { this.hovering = false; this.hoverSince = 0; this.refresh() }
     this.wasInside = inside
@@ -199,9 +229,13 @@ export class Overlay {
   }
   private endPeek(): void { if (this.hub.state.peeking) this.hub.set({ peeking: false }) }
 
+  private ignoreClicks(): void {
+    this.window.setIgnoreMouseEvents(true, this.forwardsMoves ? { forward: true } : undefined)
+  }
   private setInteractive(on: boolean): void {
     if (on === this.interactive) return
     this.interactive = on
-    this.window.setIgnoreMouseEvents(!on)
+    if (on) this.window.setIgnoreMouseEvents(false)
+    else this.ignoreClicks()
   }
 }
