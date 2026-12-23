@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/NKKFu/knotch/releases/tag/v0.4.0) — 2026-12-23
+
+- Added the Music, System, Files, Calendar, Time, Clipboard, Shortcuts and Terminal tabs.
+- Added system notices on macOS, music and meetings beside the notch, and reminders.
+- Added global shortcuts and appearance and behavior settings.
+- Matched the native opening animation and let the panel be resized.
+
 ## [0.3.0](https://github.com/NKKFu/knotch/releases/tag/v0.3.0) — 2026-12-23
 
 - Added Sparkle 2 updates on macOS. Install the DMG once when moving from v0.2.0. Later versions can install on restart or when quitting normally.
