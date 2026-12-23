@@ -196,6 +196,10 @@ export class AgentStore {
     const at = this.usageTime[provider], windows = this.state.usage[provider]
     return !!at && now - at < 180000 && !!windows?.length && windows.every(w => !w.resetsAt || w.resetsAt > now)
   }
+  clearUsage(provider: Provider): void {
+    delete this.usageTime[provider]
+    if (this.state.usage[provider]) this.set({ usage: { ...this.state.usage, [provider]: undefined } })
+  }
   /** An old log line never replaces a newer reading. */
   setUsage(provider: Provider, windows: UsageWindow[], time: number): void {
     if (time < (this.usageTime[provider] ?? 0)) return

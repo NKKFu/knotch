@@ -82,6 +82,8 @@ Open **Settings → AI agents** and enable the providers you use. Local tracking
 
 **Plan limits** may invoke `claude -p /usage`, `codex app-server` or `agy usage` using the tool's existing login. These commands can contact their services. For a running Antigravity instance, Knotch can query its local daemon using the port and token from that instance's metadata. You can disable plan limits in Settings. Provider formats and local interfaces can change.
 
+On Windows, Knotch can detect recent local Claude Code Desktop turns from Desktop's session index and local transcript. While the Knotch panel is open, it can also show an active Remote Control session if its Claude Desktop view and Environment section are visible. For this view, Knotch reads the session ID, title, and activity controls through Windows accessibility. Other remote sessions are outside this view.
+
 ## Local data
 
 - Preferences and task history live in Electron's application data directory for Knotch Desktop. History holds at most 500 entries, with a default retention of 14 days. You can clear it in Settings.

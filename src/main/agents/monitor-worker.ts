@@ -3,6 +3,7 @@ import { parentPort } from 'node:worker_threads'
 import type { Provider } from '@shared/types'
 import { AntigravityWatcher } from './antigravity'
 import { ClaudeWatcher } from './claude'
+import { claudeDesktopRoots } from './claude-desktop'
 import { CodexWatcher } from './codex'
 import { claudeHome, codexHome, geminiHome, openCodeDatabase } from './hooks'
 import type { MonitorCommand, MonitorMessage } from './monitor'
@@ -32,7 +33,7 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
   let watcher: Watcher
   const sink = (event: AgentEvent) => { if (watchers.get(provider) === watcher) enqueue(event) }
   switch (provider) {
-    case 'claude': watcher = new ClaudeWatcher(claudeHome(), cwd => cwd === queryFolder, sink); break
+    case 'claude': watcher = new ClaudeWatcher(claudeHome(), cwd => cwd === queryFolder, sink, claudeDesktopRoots()); break
     case 'codex': watcher = new CodexWatcher(join(codexHome(), 'sessions'), sink, since); break
     case 'antigravity': watcher = new AntigravityWatcher(geminiHome(), sink); break
     case 'opencode': watcher = new OpenCodeWatcher(openCodeDatabase(), sink); break

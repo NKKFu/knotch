@@ -190,7 +190,7 @@ function Agents() {
       <p className="mb-4 text-secondary">{t('Knotch only changes a tool’s configuration when you confirm. Approval requests always require a decision.')}</p>
       {tools.map(t => <ToolSettings key={t.provider} info={t} reload={reload} />)}
       <Group title="Tracking" keys={['agentPassive', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining']}>
-        <Toggle k="agentPassive" label="Detect sessions without any setup" note="Reads each tool's local logs: state, folder and step. Conversation text is discarded." />
+        <Toggle k="agentPassive" label="Detect sessions without any setup" note="Reads local session activity. On Windows, it also checks the visible Claude Desktop view for Remote Control." />
         <Toggle k="agentCompact" label="Show agents beside the notch" />
         <Toggle k="agentShowCommands" label="Show commands and files in use" note="Knotch masks common secret formats. Approval cards show the full request." />
         <Toggle k="agentUsage" label="Plan limits" note="Runs each tool's own command, which may contact its service. No model is called." />
