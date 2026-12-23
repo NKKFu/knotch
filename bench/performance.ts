@@ -49,6 +49,32 @@ it('replays 100 bursts of 100 events across 64 sessions with 500 history entries
   } finally { rmSync(folder, { recursive: true, force: true }) }
 })
 
+it('updates one row per event-loop turn in a list of 64 sessions', async () => {
+  const folder = temporary(), hub = new Hub(fakeHub().state)
+  const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  try {
+    const now = Date.now(), times: number[] = []
+    const event = (i: number): AgentEvent => ({
+      sessionID: String(i % 64), provider: 'codex', time: now + i, origin: 'passive',
+      kind: { type: 'toolStarted', name: 'Terminal', summary: 'echo ' + i }
+    })
+    for (let i = 0; i < 64; i++) store.apply(event(i))
+    await tick()
+    let bytes = 0, count = 0
+    hub.onPatch(patch => { bytes += Buffer.byteLength(JSON.stringify(patch)); count++ })
+    for (let round = 0; round < 6; round++) {
+      const events = Array.from({ length: 1000 }, (_, i) => event(1000 * (round + 1) + i))
+      bytes = count = 0
+      const start = performance.now()
+      for (const e of events) { store.apply(e); await tick() }
+      if (round) times.push(performance.now() - start)
+      expect(count).toBe(1000)
+    }
+    expect(hub.state.agents.sessions).toHaveLength(64)
+    console.log({ singleRowMs: median(times), singleRowJsonBytes: bytes })
+  } finally { store.stop?.(); rmSync(folder, { recursive: true, force: true }) }
+})
+
 it('detects a new Codex conversation after startup in an empty folder', async () => {
   const folder = temporary()
   let finish!: () => void

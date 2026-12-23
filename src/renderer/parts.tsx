@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Check, ChevronRight, Hand, History, Link, RotateCw, Sparkles, X } from 'lucide-react'
 import { STATUS_TINT, STATUS_TITLE } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentStatus, type Provider, type SymbolName } from '@shared/types'
@@ -60,7 +60,7 @@ function Comet({ size, line, color, dash, seconds }: { size: number; line: numbe
 }
 
 /** The tool's icon with an outline that shows its state. The badge repeats it, so state never depends on color alone. */
-export function StatusOrb({ status, provider, size }: { status: AgentStatus; provider: Provider; size: number }) {
+export const StatusOrb = memo(function StatusOrb({ status, provider, size }: { status: AgentStatus; provider: Provider; size: number }) {
   const line = Math.max(1.5, size * 0.07), inset = line + Math.max(1, size * 0.05), color = STATUS_TINT[status]
   const moving = status === 'working' || status === 'processing' || status === 'background', badge = Math.max(9, size * 0.42), mark = MARK[status]
   return (
@@ -78,7 +78,7 @@ export function StatusOrb({ status, provider, size }: { status: AgentStatus; pro
       )}
     </span>
   )
-}
+})
 
 /** Shows `children` and, when `id` changes, lets the previous content leave with its own animation. */
 export function Swap({ id, className, children }: { id: string; className: string; children: ReactNode }) {

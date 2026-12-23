@@ -5,6 +5,7 @@ import { setImmediate as tick } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ADAPTERS } from '../src/main/agents/adapters'
 import { CodexWatcher } from '../src/main/agents/codex'
+import * as owners from '../src/main/agents/owners'
 import { hookEvents, transcriptEvents } from '../src/main/agents/claude'
 import { cleaned, merged, setPlugin } from '../src/main/agents/hooks'
 import { AgentStore } from '../src/main/agents/store'
@@ -12,6 +13,7 @@ import { AgentService } from '../src/main/agents/service'
 import { Hub, settingsPatch } from '../src/main/hub'
 import { merge, PrefsFile } from '../src/main/prefs'
 import type { StatePatch } from '../src/shared/types'
+import { applyPatch } from '../src/shared/updates'
 import { fakeHub } from './helpers'
 
 let folder: string
@@ -77,6 +79,76 @@ it('coalesces changes without transferring history, unrelated fields or private 
   await tick()
   expect(patches).toHaveLength(1)
   stop()
+})
+
+it('replays coalesced row updates against the last delivered list and handles reordering and replacement', async () => {
+  const hub = new Hub(fakeHub().state), patches: StatePatch[] = []
+  const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  let view = structuredClone(hub.state)
+  hub.onPatch(patch => {
+    patches.push(patch)
+    view = { ...view, ...applyPatch(view.agents, structuredClone(patch)) }
+  })
+  const now = Date.now(), session = (sessionID: string) => ({ sessionID, provider: 'codex', time: now, origin: 'hook' } as const)
+  try {
+    store.applyBatch(['b', 'a', 'c', 'd'].map(id => ({ ...session(id), kind: { type: 'turnStarted' } })))
+    await tick()
+    const [first, second] = view.agents.sessions
+    store.apply({ ...session('c'), kind: { type: 'toolStarted', name: 'Read' } })
+    store.apply({ ...session('d'), kind: { type: 'toolStarted', name: 'Edit' } })
+    store.apply({ ...session('c'), kind: { type: 'toolFinished' } })
+    hub.set({ phase: 'expanded' })
+    await tick()
+    expect(patches).toHaveLength(2)
+    expect(patches[1]!.sessionChanges?.map(([index]) => index)).toEqual([2, 3])
+    expect(patches[1]!.agents).toBeUndefined()
+    expect(settingsPatch(patches[1]!)).toEqual({})
+    expect(view).toStrictEqual(hub.state)
+    expect(view.agents.sessions[0]).toBe(first)
+    expect(view.agents.sessions[1]).toBe(second)
+    store.apply({ ...session('d'), kind: { type: 'waiting' } })
+    await tick()
+    expect(patches[2]!.agents?.sessions?.[0]?.id).toBe('codex:d')
+    expect(view).toStrictEqual(hub.state)
+    const reordered = view.agents
+    store.applyBatch([{ ...session('b'), kind: { type: 'sessionEnded' } },
+      { ...session('e'), kind: { type: 'turnStarted' } }])
+    await tick()
+    expect(patches[3]!.agents?.sessions?.map(s => s.sessionID)).toEqual(['d', 'a', 'c', 'e'])
+    expect(view).toStrictEqual(hub.state)
+    expect(applyPatch(reordered, patches[1]!).agents?.sessions).toEqual(reordered.sessions)
+    store.removeAll('codex')
+    await tick()
+    expect(view.agents.sessions).toEqual([])
+    expect(view).toStrictEqual(hub.state)
+  } finally { store.stop() }
+})
+
+it('skips repeated metadata and usage readings while updating freshness and accepting a new owner', async () => {
+  const hub = new Hub(fakeHub().state), patches: StatePatch[] = []
+  const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  const time = Date.now(), base = { sessionID: 's', provider: 'codex', time, origin: 'passive' } as const
+  const update = (at: number) => {
+    store.apply({ ...base, kind: { type: 'info', title: 'Example' } })
+    store.apply({ ...base, kind: { type: 'context', percent: 10 } })
+    store.setUsage('codex', [{ label: 'Weekly', usedPercent: 25 }], at)
+    store.setNote('codex', ['Ready'])
+  }
+  try {
+    store.apply({ ...base, kind: { type: 'turnStarted' } })
+    update(time)
+    await tick()
+    hub.onPatch(patch => patches.push(patch))
+    update(time + 90000)
+    store.setUsage('codex', [{ label: 'Weekly', usedPercent: 10 }], time + 1)
+    await tick()
+    expect(patches).toHaveLength(0)
+    expect(store.hasRecentUsage('codex', time + 200000)).toBe(true)
+    store.apply({ ...base, pid: 123, kind: { type: 'info' } })
+    store.setUsage('codex', [{ label: 'Weekly', group: 'New', usedPercent: 25 }], time + 90001)
+    await tick()
+    expect(patches[0]?.agents).toMatchObject({ sessions: [{ pid: 123 }], usage: { codex: [{ group: 'New' }] } })
+  } finally { store.stop() }
 })
 
 it('publishes one sorted list for a batch, none on an idle sweep, and resumes passive tracking on disconnect', async () => {
@@ -173,3 +245,28 @@ it('finds logs when the sessions directory is created after startup, including i
     await vi.waitFor(() => expect(seen).toContain('turnStarted'), { timeout: 3000 })
   } finally { watcher.stop() }
 }, 10000)
+
+it.runIf(process.platform !== 'win32')('looks up new log owners together without delaying activity or posting after stop', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval'] })
+  const sessions = join(folder, 'later'), seen: string[] = []
+  let reply!: (owners: Map<string, number>) => void
+  const lookup = vi.spyOn(owners, 'ownersOf').mockImplementation(() => new Promise(resolve => { reply = resolve }))
+  const watcher = new CodexWatcher(sessions, e => seen.push(e.kind.type))
+  try {
+    await watcher.start()
+    mkdirSync(sessions)
+    const paths = ['a', 'b', 'c'].map(id => {
+      const path = join(sessions, id + '.jsonl')
+      writeFileSync(path, header.replace('one', id) + event('task_started'))
+      return path
+    })
+    vi.advanceTimersByTime(3000)
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce())
+    expect(lookup.mock.calls[0]![0].sort()).toEqual(paths)
+    expect(seen).toEqual(['turnStarted', 'turnStarted', 'turnStarted'])
+    watcher.stop()
+    reply(new Map(paths.map(path => [path, 123])))
+    await tick()
+    expect(seen).toHaveLength(3)
+  } finally { watcher.stop(); lookup.mockRestore() }
+})

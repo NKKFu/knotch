@@ -21,8 +21,12 @@ export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
   if (e.cwd && (!s.cwd || e.kind.type === 'sessionStarted')) s.cwd = e.cwd
   if (e.host) s.host = e.host
   if (e.pid && (!s.pid || e.origin === 'hook')) s.pid = e.pid
-  if (e.kind.type === 'info') { s.title = e.kind.title || s.title; s.model = e.kind.model || s.model; return s }
-  if (e.kind.type === 'context') { s.contextPercent = e.kind.percent; return s }
+  if (metadata) {
+    if (e.kind.type === 'info') { s.title = e.kind.title || s.title; s.model = e.kind.model || s.model }
+    else if (e.kind.type === 'context') s.contextPercent = e.kind.percent
+    return s.title === old.title && s.model === old.model && s.contextPercent === old.contextPercent &&
+      s.host === old.host && s.pid === old.pid && s.cwd === old.cwd ? old : s
+  }
   if (e.kind.type === 'usage') return s
   // With hooks active, logs stop deciding the state, except for what no hook tells: a background task that ended
   // without another reply, and Antigravity waiting for an answer.
@@ -41,7 +45,13 @@ export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
     case 'turnStarted': s.turnStartedAt = e.time; s.turnEndedAt = undefined; s.status = 'processing'; s.activity = undefined; break
     case 'thinking': begin(); s.status = 'processing'; s.activity = undefined; break
     case 'background': begin(); s.status = 'background'; s.activity = undefined; break
-    case 'toolStarted': begin(); s.status = 'working'; s.activity = [e.kind.name, e.kind.summary].filter(Boolean).join(' · '); break
+    case 'toolStarted': {
+      begin()
+      s.status = 'working'
+      const { name, summary } = e.kind
+      s.activity = name && summary ? name + ' · ' + summary : name || summary || ''
+      break
+    }
     case 'toolFinished': begin(); s.status = 'processing'; s.activity = undefined; break
     case 'waiting': begin(); s.status = 'waiting'; s.activity = e.kind.reason; break
     // A late end of turn does not erase an error already shown.
@@ -55,5 +65,23 @@ export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
 
 const RANK: Record<AgentStatus, number> = { waiting: 0, error: 1, working: 2, processing: 2, background: 3, done: 4, idle: 5 }
 /** Whoever needs you first, then whoever is working, then the most recent. */
-export const ordered = (all: AgentSession[]) =>
-  [...all].sort((a, b) => RANK[a.status] - RANK[b.status] || (isActive(a) ? 0 : b.lastEventAt - a.lastEventAt) || (a.id < b.id ? -1 : 1))
+function compareSessions(a: AgentSession, b: AgentSession): number {
+  return RANK[a.status] - RANK[b.status] || (isActive(a) ? 0 : b.lastEventAt - a.lastEventAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+/** Most events change activity within an existing row, without affecting its position. */
+export function ordered(all: ReadonlyMap<string, AgentSession>, previous: AgentSession[]): AgentSession[] {
+  if (all.size === previous.length) {
+    const rows = previous.slice()
+    let moved = false
+    for (let i = 0; i < rows.length; i++) {
+      const old = rows[i]!, next = all.get(old.id)
+      if (!next) return [...all.values()].sort(compareSessions)
+      if (next === old) continue
+      rows[i] = next
+      if (compareSessions(old, next)) moved = true
+    }
+    return moved ? rows.sort(compareSessions) : rows
+  }
+  return [...all.values()].sort(compareSessions)
+}

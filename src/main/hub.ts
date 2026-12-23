@@ -1,4 +1,5 @@
 import type { AgentsState, Snapshot, StatePatch } from '@shared/types'
+import { sessionChanges } from '@shared/updates'
 
 type Listener = (patch: StatePatch) => void
 
@@ -16,7 +17,8 @@ export function settingsPatch(patch: StatePatch): StatePatch {
 export class Hub {
   private pending: StatePatch | null = null
   private listeners = new Set<Listener>()
-  constructor(public state: Snapshot) {}
+  private delivered: AgentsState['sessions']
+  constructor(public state: Snapshot) { this.delivered = state.agents.sessions }
 
   set(patch: Partial<Snapshot>): void {
     const previous = this.state.agents
@@ -39,6 +41,15 @@ export class Hub {
     const ready = this.pending
     if (!ready) return
     this.pending = null
+    if (ready.agents?.sessions) {
+      const changes = sessionChanges(this.delivered, ready.agents.sessions)
+      this.delivered = ready.agents.sessions
+      if (changes) {
+        ready.sessionChanges = changes
+        delete ready.agents.sessions
+        if (!Object.keys(ready.agents).length) delete ready.agents
+      }
+    }
     for (const listener of this.listeners) listener(ready)
   }
   onPatch(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }

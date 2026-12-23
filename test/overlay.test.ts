@@ -76,6 +76,23 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     vi.advanceTimersByTime(500)
     expect(hub.state.phase).toBe('hover')
   })
+  it('handles immediate native exits and cancels a delayed collapse on re-entry between polls', () => {
+    motion(0, 4)
+    expect(hub.state.phase).toBe('expanded')
+    env.cursor = { x: CENTER, y: 650 }
+    overlay.window.webContents.emit('before-mouse-event', {}, { type: 'mouseLeave', x: 0, y: 0 })
+    expect(hub.state.phase).toBe('idle')
+    hub.set({ prefs: { ...hub.state.prefs, collapseDelay: 0.1 } })
+    motion(0, 4)
+    motion(0, 650)
+    vi.advanceTimersByTime(80)
+    motion(0, 30)
+    vi.advanceTimersByTime(60)
+    expect(hub.state.phase).toBe('expanded')
+    motion(0, 650)
+    vi.advanceTimersByTime(125)
+    expect(hub.state.phase).toBe('idle')
+  })
   it('continues to step aside on native movement from the menu bar', () => {
     working()
     motion(390, 10)

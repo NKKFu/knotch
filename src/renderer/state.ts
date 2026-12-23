@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import type { Command, KnotchAPI, Snapshot, StatePatch } from '@shared/types'
+import { applyPatch } from '@shared/updates'
 
 declare global { interface Window { knotch: KnotchAPI } }
 
@@ -10,9 +11,7 @@ export const send = (command: Command) => window.knotch.send(command)
 /** Listens before asking, so no change between the two is lost. */
 export async function connect(): Promise<void> {
   const early: StatePatch[] = []
-  const apply = ({ agents, ...patch }: StatePatch) => useKnotch.setState(
-    agents ? { ...patch, agents: { ...useKnotch.getState().agents, ...agents } } : patch
-  )
+  const apply = (patch: StatePatch) => useKnotch.setState(state => applyPatch(state.agents, patch))
   let ready = false
   window.knotch.onPatch(patch => { if (ready) apply(patch); else early.push(patch) })
   useKnotch.setState(await window.knotch.snapshot(), true)

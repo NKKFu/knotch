@@ -1,24 +1,25 @@
 import { memo, useEffect, useLayoutEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { shallow } from 'zustand/shallow'
 import { baseName, clock, elapsed, untilReset, usagePercent } from '@shared/format'
 import { expandedSize } from '@shared/geometry'
 import { extraHeight, isActive } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
-import { PROVIDER_TITLES, type AgentSession, type HistoryEntry, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
+import { PROVIDER_TITLES, type AgentSession, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { IconButton, Middle, Pill, ProviderIcon, Spinner, StatusOrb, Swap, Symbol } from './parts'
 import { send, useKnotch, useNow } from './state'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
 
 export const Panel = memo(function Panel() {
-  const { metrics, prefs, agents, pinned } = useKnotch(useShallow(({ metrics, prefs, agents, pinned }) => ({ metrics, prefs, agents, pinned })))
+  const { metrics, prefs, pending, extra, fetchingUsage, pinned } = useKnotch(useShallow(({ metrics, prefs, agents, pinned }) => ({
+    metrics, prefs, pinned, pending: agents.pending, extra: extraHeight(agents), fetchingUsage: agents.fetchingUsage
+  })))
   const [history, setHistory] = useState(false)
   useLayoutEffect(() => () => setHistory(false), [])
-  const size = expandedSize(metrics, prefs), request = agents.pending[0]
+  const size = expandedSize(metrics, prefs), request = pending[0]
   const side = (size.width - metrics.notch.width) / 2
   return (
-    <div className="flex flex-col" style={{ width: size.width, height: size.height + extraHeight(agents) }}>
+    <div className="flex flex-col" style={{ width: size.width, height: size.height + extra }}>
       <header className="flex shrink-0 items-center pt-[3px]" style={{ height: Math.max(metrics.notch.height, 30) + 3 }}>
         <div role="tablist" className="pl-[14px]" style={{ width: side }}>
           <button type="button" role="tab" aria-selected aria-label="Agents" title="Agents" onClick={() => setHistory(false)} className="grid h-[23px] w-[30px] place-items-center rounded-full bg-fill-strong"><Symbol name="agents" size={12} /></button>
@@ -32,12 +33,12 @@ export const Panel = memo(function Panel() {
             <Segment on={!history} onClick={() => setHistory(false)}>Sessions</Segment>
             <Segment on={history} onClick={() => setHistory(true)}>History</Segment>
           </div>
-          {prefs.agentUsage && (agents.fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
+          {prefs.agentUsage && (fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
             : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />)}
         </div>
         <div className="relative min-h-0 flex-1">
           <Swap id={request?.id ?? (history ? 'history' : 'sessions')} className={`fade absolute inset-0 flex flex-col gap-2 ${request ? 'card' : ''}`}>
-            {request ? <Permission request={request} more={agents.pending.length - 1} /> : history ? <HistoryList entries={agents.history} /> : <><Tools /><Sessions /></>}
+            {request ? <Permission request={request} more={pending.length - 1} /> : history ? <HistoryList /> : <><Tools /><Sessions /></>}
           </Swap>
         </div>
       </main>
@@ -70,12 +71,18 @@ function formatReset(at: number): string {
   resetDate ??= new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' })
   return resetDate.format(at)
 }
-function Tools() {
-  const { agents, prefs } = useKnotch()
-  if (!agents.tools.length) return null
-  return <div className="flex shrink-0 gap-1.5">{agents.tools.map(p => <ToolCard key={p} provider={p} windows={prefs.agentUsage ? agents.usage[p] ?? NO_LIMITS : NO_LIMITS} note={prefs.agentUsage ? agents.notes[p] ?? NO_NOTES : NO_NOTES} remaining={prefs.agentUsageRemaining} running={agents.running.includes(p) || agents.sessions.some(s => s.provider === p)} />)}</div>
-}
-const ToolCard = memo(function ToolCard({ provider, windows, note, remaining, running }: { provider: Provider; windows: UsageWindow[]; note: string[]; remaining: boolean; running: boolean }) {
+const Tools = memo(function Tools() {
+  const tools = useKnotch(s => s.agents.tools)
+  if (!tools.length) return null
+  return <div className="flex shrink-0 gap-1.5">{tools.map(p => <ToolCard key={p} provider={p} />)}</div>
+})
+const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
+  const { windows, note, remaining, running } = useKnotch(useShallow(({ prefs, agents }) => ({
+    windows: prefs.agentUsage ? agents.usage[provider] ?? NO_LIMITS : NO_LIMITS,
+    note: prefs.agentUsage ? agents.notes[provider] ?? NO_NOTES : NO_NOTES,
+    remaining: prefs.agentUsageRemaining,
+    running: agents.running.includes(provider) || agents.sessions.some(s => s.provider === provider)
+  })))
   const now = useNow(30000), valid = windows.filter(w => !w.resetsAt || w.resetsAt > now)
   // One line per window; when there are model families, the most used one counts.
   const lines = [...new Set(valid.map(w => w.label))].sort().slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
@@ -103,18 +110,36 @@ const ToolCard = memo(function ToolCard({ provider, windows, note, remaining, ru
 
 // MARK: Sessions
 
-function Sessions() {
-  const { agents, prefs } = useKnotch()
-  if (!agents.sessions.length) return <Empty symbol="sparkles" title="No agents running">Connect hooks to approve requests here.</Empty>
-  return <div className="scroll flex min-h-0 flex-1 flex-col gap-1">{agents.sessions.map(s => <Row key={s.id} session={s} showActivity={prefs.agentShowCommands} />)}</div>
+// Keep four extra rows on each side of the largest possible viewport.
+function useRowWindow(count: number, step: number, visible: number) {
+  const [row, setRow] = useState(0)
+  const start = Math.max(0, Math.min(row, count - visible))
+  // A shorter or empty list must not leave a stale scroll offset when it grows again.
+  if (row !== start) setRow(start)
+  const first = Math.max(0, start - 4), end = Math.min(count, start + visible + 4)
+  const scroll = (top: number) => setRow(Math.max(0, Math.min(Math.floor(top / step), count - visible)))
+  return { first, end, scroll }
 }
-const Row = memo(function Row({ session: s, showActivity }: { session: AgentSession; showActivity: boolean }) {
+const SESSION_STEP = 48
+const Sessions = memo(function Sessions() {
+  const sessions = useKnotch(s => s.agents.sessions), showActivity = useKnotch(s => s.prefs.agentShowCommands)
+  const { first, end, scroll } = useRowWindow(sessions.length, SESSION_STEP, 12)
+  if (!sessions.length) return <Empty symbol="sparkles" title="No agents running">Connect hooks to approve requests here.</Empty>
+  return (
+    <div className="scroll min-h-0 flex-1 [overflow-anchor:none]" onScroll={e => scroll(e.currentTarget.scrollTop)}>
+      <div role="list" className="flex flex-col gap-[4px]" style={{ paddingTop: first * SESSION_STEP, paddingBottom: (sessions.length - end) * SESSION_STEP }}>
+        {sessions.slice(first, end).map((s, i) => <Row key={s.id} session={s} showActivity={showActivity} index={first + i} total={sessions.length} />)}
+      </div>
+    </div>
+  )
+})
+const Row = memo(function Row({ session: s, showActivity, index, total }: { session: AgentSession; showActivity: boolean; index: number; total: number }) {
   const urgent = s.status === 'waiting' || s.status === 'error'
   const subtitle = s.activity && (showActivity || urgent) ? s.activity : isActive(s) ? STATUS_TITLE[s.status] : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
   return (
-    <div className="group relative shrink-0">
+    <div role="listitem" aria-posinset={index + 1} aria-setsize={total} className="group relative shrink-0">
       <button type="button" title={`${PROVIDER_TITLES[s.provider]}\nClick to open the window`} onClick={() => send({ type: 'openSession', id: s.id })}
-        className="press flex h-11 w-full items-center gap-[11px] rounded-xl bg-white/6 px-2.5 text-left group-hover:bg-white/12">
+        className="press flex h-[44px] w-full items-center gap-[11px] rounded-xl bg-white/6 px-2.5 text-left group-hover:bg-white/12">
         <StatusOrb status={s.status} provider={s.provider} size={30} />
         <span className="min-w-0 flex-1">
           <span className="flex gap-1.5"><span className="truncate text-[13px] font-semibold">{s.title ?? project(s, s.provider)}</span>{s.title && <span className="shrink-0 text-secondary">{project(s, s.provider)}</span>}</span>
@@ -129,21 +154,20 @@ const Row = memo(function Row({ session: s, showActivity }: { session: AgentSess
       {!isActive(s) && <span className="absolute top-[12.5px] right-[33px] hidden group-hover:block"><IconButton label="Remove from the list" symbol="close" size={9} onClick={() => send({ type: 'removeSession', id: s.id })} /></span>}
     </div>
   )
-}, (before, after) => before.showActivity === after.showActivity && shallow(before.session, after.session))
+})
 export function Elapsed({ since }: { since: number }) { return <>{clock((useNow() - since) / 1000)}</> }
 
-const ROW_HEIGHT = 27, VISIBLE_ROWS = 24, OVERSCAN = 5
+const ROW_HEIGHT = 27
 let shortTime: Intl.DateTimeFormat | undefined, shortDate: Intl.DateTimeFormat | undefined
-const HistoryList = memo(function HistoryList({ entries }: { entries: HistoryEntry[] }) {
-  const [row, setRow] = useState(0)
+const HistoryList = memo(function HistoryList() {
+  const entries = useKnotch(s => s.agents.history)
+  const { first, end: endIndex, scroll } = useRowWindow(entries.length, ROW_HEIGHT, 24)
   if (!entries.length) return <Empty symbol="history" title="No history yet">Finished tasks are kept on this computer only.</Empty>
   const today = new Date().toDateString()
-  const first = Math.max(0, Math.min(entries.length - VISIBLE_ROWS, row - OVERSCAN))
-  const endIndex = Math.min(entries.length, first + VISIBLE_ROWS + 2 * OVERSCAN)
   const time = shortTime ??= new Intl.DateTimeFormat([], { timeStyle: 'short' })
   const date = shortDate ??= new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
   return (
-    <ul className="scroll min-h-0 flex-1 text-[11.5px] tabular-nums" onScroll={e => setRow(Math.floor(e.currentTarget.scrollTop / ROW_HEIGHT))}>
+    <ul className="scroll min-h-0 flex-1 text-[11.5px] tabular-nums [overflow-anchor:none]" onScroll={e => scroll(e.currentTarget.scrollTop)}>
       <li aria-hidden style={{ height: first * ROW_HEIGHT }} />
       {entries.slice(first, endIndex).map((e, i) => {
         const end = new Date(e.endedAt)

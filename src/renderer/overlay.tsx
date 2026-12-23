@@ -1,11 +1,10 @@
-import { Activity, useEffect, useRef, type CSSProperties, type WheelEvent } from 'react'
+import { Activity, useEffect, useMemo, useRef, type CSSProperties, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
 import { BANNER_HEIGHT, BANNER_WIDTH, shapeFor } from '@shared/geometry'
-import { agentStrip, extraHeight, isActive, wingOf, wingWidth } from '@shared/phase'
+import { extraHeight, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, opening } from '@shared/spring'
 import { NOTICE_TINT, STATUS_TINT, TINT } from '@shared/tint'
-import type { AgentsState } from '@shared/types'
 import './style.css'
 import { Elapsed, Panel } from './Panel'
 import { StatusOrb, Swap, Symbol } from './parts'
@@ -52,11 +51,11 @@ function Overlay() {
   )
 }
 function Sides() {
-  const metrics = useKnotch(s => s.metrics), now = useKnotch(s => s.agents)
-  const strip = agentStrip(now), last = useRef({ agents: now, strip })
+  const metrics = useKnotch(s => s.metrics)
+  const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip)
   // While the sides fold back, they keep showing what they had.
-  if (strip.shown.length) last.current = { agents: now, strip }
-  const { agents, strip: { shown, hidden } } = last.current, wing = wingWidth(shown.length + hidden)
+  if (strip.shown.length) last.current = strip
+  const { shown, hidden } = last.current, wing = wingWidth(shown.length + hidden)
   return (
     <div className="flex items-center text-[11.5px] font-semibold" style={{ height: metrics.notch.height }}>
       <div className="flex items-center gap-[5px] pl-[9px]" style={{ width: wing }}>
@@ -64,21 +63,18 @@ function Sides() {
         {hidden > 0 && <span className="text-[11px] text-secondary">+{hidden}</span>}
       </div>
       <div style={{ width: metrics.notch.width }} />
-      <div className="flex justify-end pr-2.5 whitespace-nowrap tabular-nums" style={{ width: wing }}><Summary agents={agents} first={shown[0]} /></div>
+      <div className="flex justify-end pr-2.5 whitespace-nowrap tabular-nums" style={{ width: wing }}><Summary {...last.current} /></div>
     </div>
   )
 }
-function Summary({ agents, first }: { agents: AgentsState; first: AgentsState['sessions'][number] | undefined }) {
-  const active = agents.sessions.filter(isActive), waiting = active.filter(s => s.status === 'waiting').length
-  const finished = agents.sessions.filter(s => agents.unseen.includes(s.id) && !isActive(s)).length
-  const lead = active[0] ?? first
-  if (!lead) return null
+function Summary({ active, waiting, finished, status, since }: AgentStrip) {
+  if (!status) return null
   if (waiting) return <span style={{ color: TINT.yellow }}>{waiting === 1 ? 'Your turn' : `${waiting} waiting`}</span>
-  if (!active.length && finished <= 1 && lead.status === 'done') return <span style={{ color: TINT.green }}><Symbol name="check" size={11} /></span>
-  if (!active.length && finished <= 1 && lead.status === 'error') return <span style={{ color: TINT.red }}><Symbol name="alert" size={12} /></span>
+  if (!active && finished <= 1 && status === 'done') return <span style={{ color: TINT.green }}><Symbol name="check" size={11} /></span>
+  if (!active && finished <= 1 && status === 'error') return <span style={{ color: TINT.red }}><Symbol name="alert" size={12} /></span>
   // Some finished, others are still going.
-  if (finished) return <span className="flex items-center gap-[3px]" style={{ color: TINT.green }}><Symbol name="check" size={9} />{finished} of {active.length + finished}</span>
-  return <span style={{ color: STATUS_TINT[lead.status] }}>{active.length > 1 ? `${active.length} active` : lead.turnStartedAt ? <Elapsed since={lead.turnStartedAt} /> : null}</span>
+  if (finished) return <span className="flex items-center gap-[3px]" style={{ color: TINT.green }}><Symbol name="check" size={9} />{finished} of {active + finished}</span>
+  return <span style={{ color: STATUS_TINT[status] }}>{active > 1 ? `${active} active` : since ? <Elapsed since={since} /> : null}</span>
 }
 
 const NOTICE_SYMBOL = { done: 'check', waiting: 'hand', error: 'alert' } as const

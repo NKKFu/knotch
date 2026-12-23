@@ -8,7 +8,7 @@ import { merge, PrefsFile } from '../src/main/prefs'
 import { emptyAgents } from '../src/main/agents/store'
 import { clock, elapsed, untilReset, usagePercent } from '../src/shared/format'
 import { enteredFromSide, isInside, metricsFrom, piecesOf, shapeFor, shapePath } from '../src/shared/geometry'
-import { agentStrip, phaseOf, wingOf } from '../src/shared/phase'
+import { agentStrip, phaseOf, stripSelector, wingOf } from '../src/shared/phase'
 import { closing, evaluate, settling } from '../src/shared/spring'
 import type { AgentSession } from '../src/shared/types'
 
@@ -66,6 +66,16 @@ describe('phase and sides', () => {
     expect(hidden).toBe(2)
   })
   it('takes no room when every session is idle', () => expect(wingOf({ ...emptyAgents(), sessions: [session('a', 'idle')] })).toBe(0))
+  it('reuses an unchanged strip and updates the clock, priority, and unread counts', () => {
+    const select = stripSelector(), a = { ...session('a', 'working'), turnStartedAt: 10 }
+    const agents = { ...emptyAgents(), sessions: [a] }
+    const first = select({ agents })
+    expect(first.since).toBe(10)
+    expect(select({ agents: { ...agents, sessions: [{ ...a, activity: 'Changed', lastEventAt: 12 }] } })).toBe(first)
+    expect(select({ agents: { ...agents, sessions: [{ ...a, turnStartedAt: 20 }] } }).since).toBe(20)
+    expect(select({ agents: { ...agents, sessions: [session('b', 'waiting'), a, session('c', 'done')], unseen: ['c'] } }))
+      .toMatchObject({ active: 2, waiting: 1, finished: 1, status: 'waiting', since: undefined })
+  })
 })
 
 describe('format', () => {

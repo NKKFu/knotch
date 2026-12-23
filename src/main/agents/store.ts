@@ -40,7 +40,7 @@ export class AgentStore {
   private publish(): void {
     const unseen = this.state.unseen
     const changed = unseen.length !== this.unseen.size || unseen.some(id => !this.unseen.has(id))
-    this.set({ sessions: ordered([...this.sessions.values()]), unseen: changed ? [...this.unseen.keys()] : unseen })
+    this.set({ sessions: ordered(this.sessions, this.state.sessions), unseen: changed ? [...this.unseen.keys()] : unseen })
   }
   get(id: string): AgentSession | undefined { return this.sessions.get(id) }
 
@@ -115,7 +115,7 @@ export class AgentStore {
     this.post({ key: 'agent-' + s.id, kind, title, detail, duration, session: card ? undefined : s.id })
   }
   /** Finished but not seen: stays beside the notch until you open the tab, or for 10 minutes. */
-  private keep(id: string): void { clearTimeout(this.unseen.get(id)); this.unseen.set(id, setTimeout(() => { this.forget(id); this.publish() }, 600000)) }
+  private keep(id: string): void { clearTimeout(this.unseen.get(id)); this.unseen.set(id, setTimeout(() => { this.forget(id); this.set({ unseen: [...this.unseen.keys()] }) }, 600000)) }
   private forget(id: string): void { clearTimeout(this.unseen.get(id)); this.unseen.delete(id) }
   markSeen(): void {
     if (!this.unseen.size) return
@@ -165,17 +165,30 @@ export class AgentStore {
     }
     if (changed) this.publish()
   }
-  remove(id: string): void { const s = this.sessions.get(id); if (s) { this.dropRequests(s); this.sessions.delete(id); this.forget(id); this.dismiss('agent-' + id); this.publish() } }
+  private discard(s: AgentSession): void {
+    this.dropRequests(s)
+    this.sessions.delete(s.id)
+    this.forget(s.id)
+    this.dismiss('agent-' + s.id)
+  }
+  remove(id: string): void { const s = this.sessions.get(id); if (s) { this.discard(s); this.publish() } }
   removeAll(provider: Provider): void {
-    for (const s of [...this.sessions.values()]) if (s.provider === provider) this.remove(s.id)
+    const count = this.sessions.size
+    for (const s of this.sessions.values()) if (s.provider === provider) this.discard(s)
+    if (count !== this.sessions.size) this.publish()
     delete this.usageTime[provider]
-    this.set({ usage: { ...this.state.usage, [provider]: undefined }, notes: { ...this.state.notes, [provider]: undefined } })
+    if (this.state.usage[provider] || this.state.notes[provider])
+      this.set({ usage: { ...this.state.usage, [provider]: undefined }, notes: { ...this.state.notes, [provider]: undefined } })
   }
   setTools(tools: Provider[], running: Provider[]): void {
     if (String(tools) !== String(this.state.tools) || String(running) !== String(this.state.running)) this.set({ tools, running })
   }
   setProblem(problem: string | null): void { this.set({ problem }) }
-  setNote(provider: Provider, note: string[]): void { this.set({ notes: { ...this.state.notes, [provider]: note } }) }
+  setNote(provider: Provider, note: string[]): void {
+    const old = this.state.notes[provider]
+    if (old?.length === note.length && old.every((line, i) => line === note[i])) return
+    this.set({ notes: { ...this.state.notes, [provider]: note } })
+  }
   setFetching(on: boolean): void { this.set({ fetchingUsage: on }) }
   hasRecentUsage(provider: Provider, now = Date.now()): boolean {
     const at = this.usageTime[provider], windows = this.state.usage[provider]
@@ -185,6 +198,11 @@ export class AgentStore {
   setUsage(provider: Provider, windows: UsageWindow[], time: number): void {
     if (time < (this.usageTime[provider] ?? 0)) return
     this.usageTime[provider] = time
+    const old = this.state.usage[provider]
+    if (old?.length === windows.length && old.every((w, i) => {
+      const next = windows[i]!
+      return w.label === next.label && w.group === next.group && w.usedPercent === next.usedPercent && w.resetsAt === next.resetsAt
+    })) return
     this.set({ usage: { ...this.state.usage, [provider]: windows } })
   }
 
@@ -235,7 +253,7 @@ export class AgentStore {
     for (const s of this.sessions.values()) {
       const quiet = now - s.lastEventAt
       if ((s.pid && !alive(s.pid)) || (!isActive(s) && quiet > (s.pid ? 3 * 3600000 : 600000))) {
-        this.dropRequests(s); this.sessions.delete(s.id); this.forget(s.id); this.dismiss('agent-' + s.id); changed = true
+        this.discard(s); changed = true
       }
       // No known process and no signal for 20 min: we do not claim it is still working.
       else if (isActive(s) && s.status !== 'waiting' && !s.pid && quiet > 20 * 60000) {

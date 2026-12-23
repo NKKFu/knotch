@@ -122,7 +122,11 @@ export interface Snapshot {
 }
 
 /** IPC updates replace individual agent fields. Unchanged lists stay in the renderer. */
-export type StatePatch = Partial<Omit<Snapshot, 'agents'>> & { agents?: Partial<AgentsState> }
+export type StatePatch = Partial<Omit<Snapshot, 'agents'>> & {
+  agents?: Partial<AgentsState>
+  /** Complete replacement rows when membership and order are unchanged. */
+  sessionChanges?: [index: number, session: AgentSession][]
+}
 
 export type Decision = 'allow' | 'deny' | 'defer'
 /** Everything the interface can ask the main process to do. */

@@ -11,20 +11,50 @@ export function phaseOf(i: { expanded: boolean; hovering: boolean; hasNotice: bo
 export const isActive = (s: AgentSession) => s.status !== 'idle' && s.status !== 'done' && s.status !== 'error'
 export const MAX_ICONS = 8
 
-/** Sessions beside the notch. Whoever needs you never hides behind "+N"; the on-screen order is fixed so icons do not jump. */
-export function agentStrip({ sessions, unseen }: AgentsState): { shown: AgentSession[]; hidden: number } {
+export interface AgentStrip {
+  shown: Pick<AgentSession, 'id' | 'provider' | 'status'>[]
+  hidden: number
+  active: number
+  waiting: number
+  finished: number
+  status?: AgentSession['status']
+  since?: number
+}
+
+/** Count and select in one pass. Waiting sessions have priority over other active sessions. */
+export function agentStrip({ sessions, unseen }: AgentsState): AgentStrip {
   const news: AgentSession[] = [], active: AgentSession[] = []
-  const finished = unseen.length ? new Set(unseen) : undefined
-  let count = 0
+  const pending = unseen.length ? new Set(unseen) : undefined
+  let count = 0, waiting = 0, finished = 0, lead: AgentSession | undefined
   for (const s of sessions) {
     const working = isActive(s)
-    if (!working && !finished?.has(s.id)) continue
-    count++
+    if (working) {
+      lead ??= s
+      count++
+      if (s.status === 'waiting') waiting++
+    } else if (pending?.has(s.id)) finished++
+    else continue
     const group = s.status === 'waiting' || !working ? news : active
     if (group.length < MAX_ICONS) group.push(s)
   }
   const shown = news.concat(active).slice(0, MAX_ICONS).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  return { shown, hidden: count - shown.length }
+  return { shown, hidden: count + finished - shown.length, active: count, waiting, finished,
+    status: (lead ?? shown[0])?.status, since: count === 1 && !waiting && !finished ? lead?.turnStartedAt : undefined }
+}
+
+/** Command text, context and event times do not change the collapsed view. */
+export function stripSelector() {
+  let previous: AgentStrip | undefined
+  return ({ agents }: { agents: AgentsState }): AgentStrip => {
+    const next = agentStrip(agents), last = previous
+    if (last && last.active === next.active && last.waiting === next.waiting && last.finished === next.finished &&
+        last.status === next.status && last.since === next.since && last.shown.length === next.shown.length &&
+        last.shown.every((s, i) => {
+          const row = next.shown[i]!
+          return row.id === s.id && row.status === s.status && row.provider === s.provider
+        })) return last
+    return previous = next
+  }
 }
 export function wingWidth(count: number): number {
   if (!count) return 0
@@ -34,8 +64,9 @@ export function wingWidth(count: number): number {
 export function wingOf(agents: AgentsState, on = true): number {
   if (!on) return 0
   let count = 0
+  const pending = agents.unseen.length > MAX_ICONS ? new Set(agents.unseen) : undefined
   for (const session of agents.sessions) {
-    if ((isActive(session) || agents.unseen.includes(session.id)) && ++count > MAX_ICONS) break
+    if ((isActive(session) || (pending ? pending.has(session.id) : agents.unseen.includes(session.id))) && ++count > MAX_ICONS) break
   }
   return wingWidth(count)
 }

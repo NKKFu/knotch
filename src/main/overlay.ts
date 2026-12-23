@@ -57,8 +57,12 @@ export class Overlay {
     // Native mouse moves can arrive between polling ticks, even while clicks
     // pass through the transparent part of the window. Keep polling as a fallback.
     const motion = (_event: unknown, mouse: MouseInputEvent) => {
-      if (!this.timer || this.interactive || this.expanded || this.hub.state.peeking) return
-      if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter') return
+      if (!this.timer || this.hub.state.peeking) return
+      if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter' && mouse.type !== 'mouseLeave') return
+      // Handle exits even if the polling timer is delayed after a long pause.
+      // Moving within an already active panel needs no additional OS cursor query.
+      if (this.expanded && this.interactive && this.cursorEntered && !this.outsideSince && mouse.type === 'mouseMove'
+          && isInside(this.shape, mouse.x - this.bounds.width / 2, mouse.y, 0)) return
       this.sample(this.cursor())
     }
     if (this.forwardsMoves) this.window.webContents.on('before-mouse-event', motion)
@@ -75,7 +79,7 @@ export class Overlay {
       const old = prefs
       if (patch.prefs) prefs = patch.prefs
       if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight) this.place()
-      else if (patch.notice !== undefined || old.agentCompact !== prefs.agentCompact || patch.agents?.sessions || patch.agents?.unseen) this.refresh()
+      else if (patch.notice !== undefined || old.agentCompact !== prefs.agentCompact || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
     })
     this.cleanup = () => {
       stopped = true

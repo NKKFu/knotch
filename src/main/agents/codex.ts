@@ -84,6 +84,8 @@ export class CodexWatcher {
   private watcher?: FSWatcher
   private dirty = new Set<string>()
   private flush?: NodeJS.Timeout
+  private pendingOwners = new Map<string, Log>()
+  private ownerQuery?: NodeJS.Immediate
   private stopped = false
   private scanning = false
   private lastScan = 0
@@ -108,6 +110,8 @@ export class CodexWatcher {
     this.stopped = true
     this.timers.forEach(clearInterval)
     clearTimeout(this.flush)
+    clearImmediate(this.ownerQuery)
+    this.pendingOwners.clear()
     this.watcher?.close()
   }
 
@@ -180,6 +184,25 @@ export class CodexWatcher {
     finally { this.scanning = false }
   }
 
+  /** Process the events immediately, then look up all new owners in one lsof call. */
+  private findOwner(log: Log): void {
+    this.pendingOwners.set(log.path, log)
+    this.ownerQuery ??= setImmediate(async () => {
+      this.ownerQuery = undefined
+      const batch = this.pendingOwners
+      this.pendingOwners = new Map()
+      const paths = [...batch.keys()].filter(path => this.logs.get(path) === batch.get(path))
+      const owners = await ownersOf(paths)
+      if (this.stopped) return
+      for (const [path, pid] of owners) {
+        const current = batch.get(path)
+        if (!current?.meta || this.logs.get(path) !== current) continue
+        current.pid = pid
+        this.sink({ provider: 'codex', sessionID: current.meta.id, pid, time: Date.now(), origin: 'passive', kind: { type: 'info' } })
+      }
+    })
+  }
+
   private check(path: string, mode: 'new' | 'live' | 'limits' = 'new', pid?: number): void {
     const info = fileInfo(path)
     if (!info) { this.logs.delete(path); this.offsets.delete(path); return }
@@ -199,17 +222,9 @@ export class CodexWatcher {
       if (this.logs.size > RECENT) {
         let oldest: Log | undefined
         for (const candidate of this.logs.values()) if (!oldest || candidate.time < oldest.time) oldest = candidate
-        if (oldest) { this.offsets.set(oldest.path, oldest.size); this.logs.delete(oldest.path) }
+        if (oldest) { this.offsets.set(oldest.path, oldest === log ? size : oldest.size); this.logs.delete(oldest.path) }
       }
-      if (mode === 'new' && meta) {
-        const current = log
-        void ownersOf([path]).then(found => {
-          const owner = found.get(path)
-          if (this.stopped || !owner || this.logs.get(path) !== current) return
-          current.pid = owner
-          this.sink({ provider: 'codex', sessionID: meta.id, pid: owner, time: Date.now(), origin: 'passive', kind: { type: 'info' } })
-        })
-      }
+      if (mode === 'new' && meta && process.platform !== 'win32') this.findOwner(log)
     }
     if (log.size === size) return
     if (!log.meta || !log.tail) { log.size = size; return }

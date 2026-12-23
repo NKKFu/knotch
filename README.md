@@ -44,7 +44,7 @@ Open **Settings → AI agents** and enable the providers you use. Local tracking
 | --- | --- |
 | `npm run check` | Type-check, run tests and build production bundles |
 | `npm run smoke` | Launch Electron with a temporary home and a synthetic Codex session on macOS or Linux with a display |
-| `npm run bench` | Measure batches of events, serialized patch sizes, strip calculations and detection of a newly created log |
+| `npm run bench` | Measure individual session updates, event batches, serialized patch sizes, strip calculations and detection of a newly created log |
 | `npm run bench:open` | Measure panel opening after 60 seconds of inactivity in an isolated Electron profile |
 | `npm run pack:mac` | Build a locally signed DMG for the current Mac architecture |
 | `npm run pack:win` | Build the Windows installer on Windows |
@@ -55,7 +55,7 @@ Packages go in `release/`. The default macOS build uses an ad hoc signature and 
 
 See [measurement results and reproduction steps](BENCHMARKS.md). The benchmark replays 100 bursts of 100 synthetic events across 64 sessions with 500 history entries. It reports medians after warm-up. JSON byte counts estimate payload size. The new-file measurement starts immediately after the watcher starts in an empty folder. It depends on the file system and scheduling. These measurements cover specific operations and do not represent total application speed.
 
-The opening benchmark needs a display on macOS or Linux. Use `npm run bench:open -- 180 --hover --verify` to simulate approaching the panel after three minutes and verify the session list and approval visibility. This briefly opens a separate window with test data. It leaves the system cursor and your provider settings alone.
+The opening benchmark needs a display on macOS or Linux. Use `npm run bench:open -- 180 --hover --verify` to simulate approaching the panel after three minutes and verify the session list and approval visibility. Add `--large` to check scrolling and live updates across 64 sessions. This briefly opens a separate window with test data. It leaves the system cursor and your provider settings alone.
 
 ## Platform notes
 

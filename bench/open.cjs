@@ -27,6 +27,7 @@ if (!process.versions.electron) {
     env.KNOTCH_PAUSE = String(idle)
     env.KNOTCH_HOVER_TEST = hover ? '1' : '0'
     env.KNOTCH_VERIFY_PANEL = process.argv.includes('--verify') ? '1' : '0'
+    env.KNOTCH_SESSION_COUNT = process.argv.includes('--large') ? '64' : '4'
     const child = spawnSync(require('electron'), [home], { env, stdio: 'inherit', timeout: (idle + 60) * 1000 })
     if (child.error) throw child.error
     process.exitCode = child.status ?? 1
@@ -60,11 +61,12 @@ if (!process.versions.electron) {
       depth = y
       window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: bounds.width / 2, y })
     }
-    for (let i = 1; i <= 4; i++) {
+    const count = Number(process.env.KNOTCH_SESSION_COUNT)
+    for (let i = 1; i <= count; i++) {
       await request({ provider: 'codex', payload: { session_id: String(i), hook_event_name: 'PreToolUse',
         cwd: '/example/project-' + i, tool_name: 'Bash', tool_input: { command: 'echo preview' } } })
     }
-    assert.match(await ctl('status'), /4 sessions/)
+    assert.ok((await ctl('status')).includes(' · ' + count + ' sessions · '))
     const idle = Number(process.env.KNOTCH_PAUSE)
     for (let i = 0; i < 8; i++) {
       const pause = i === 0 ? 2000 : i === 2 ? idle * 1000 : 1000
@@ -119,6 +121,22 @@ if (!process.versions.electron) {
         assert.fail('Expected ' + expression)
       }
       await until("!document.querySelector('header')?.getBoundingClientRect().height")
+      if (count > 4) {
+        await request({ provider: 'codex', payload: { session_id: '1', hook_event_name: 'PreToolUse',
+          tool_name: 'Bash', tool_input: { command: 'echo updated-row' } } })
+        await ctl('expand')
+        await until("document.body.innerText.includes('updated-row')")
+        const mounted = await evaluate("document.querySelectorAll('[role=listitem]').length")
+        assert.ok(mounted > 0 && mounted <= 20)
+        const scroll = "document.querySelector('[role=list]').parentElement"
+        await evaluate(scroll + '.scrollTop = 100000')
+        await until("!!document.querySelector('[aria-posinset=\"64\"]')")
+        await evaluate(scroll + '.scrollTop = 0')
+        await until("!!document.querySelector('[aria-posinset=\"1\"]')")
+        await ctl('collapse')
+        await until("!document.querySelector('header')?.getBoundingClientRect().height")
+        console.log('Verified sparse update and scrolling through', count, 'sessions with', mounted, 'rows mounted initially')
+      }
       const answer = request({ provider: 'codex', reply: true, payload: { session_id: '1',
         hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'echo test-only' } } })
       await wait(180)
@@ -131,7 +149,7 @@ if (!process.versions.electron) {
       await request({ provider: 'codex', payload: { session_id: '1', hook_event_name: 'SessionEnd' } })
       assert.equal(await answer, '')
       await ctl('expand')
-      await until("document.body.innerText.includes('project-2') && !document.body.innerText.includes('project-1')")
+      await until("document.body.innerText.includes('project-2') && !Array.from(document.querySelectorAll('span')).some(s => s.innerText === 'project-1')")
       console.log('Panel visibility, approval privacy and session refresh passed')
     }
   }
