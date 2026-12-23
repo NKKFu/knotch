@@ -85,8 +85,9 @@ export class ClaudeRemoteSessions {
     this.reading = true
     try {
       const rows = await this.read()
-      if (generation !== this.generation) return
-      const next = new Map((rows ?? []).map(row => [row.session, row]))
+      // A failed or timed out read says nothing about the sessions: keep them until the next one.
+      if (!rows || generation !== this.generation) return
+      const next = new Map(rows.map(row => [row.session, row]))
       const events = this.removed(next)
       for (const row of next.values()) {
         const old = this.seen.get(row.session)
