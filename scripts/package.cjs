@@ -3,6 +3,9 @@ const { execFileSync } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { join } = require('node:path')
 const [os, arch = os === 'mac' ? process.arch : 'x64'] = process.argv.slice(2)
+// Unset Actions secrets are passed as empty strings.
+for (const name of ['CSC_LINK', 'WIN_CSC_LINK', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'])
+  if (!process.env[name]) delete process.env[name]
 const dist = process.env.KNOTCH_DIST || 'release'
 const args = ['--publish', 'never', '-c.directories.output=' + dist]
 const run = (...options) => execFileSync(process.execPath, [require.resolve('electron-builder/cli.js'), ...args, ...options], { stdio: 'inherit' })

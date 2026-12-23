@@ -1,0 +1,134 @@
+name: Desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable package version without v
+        required: true
+        type: string
+      publish:
+        description: Publish to GitHub after the checks pass
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check version, release notes and tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$VERSION" = "$(node -p "require('./package.json').version")"
+          test -s "docs/releases/$VERSION.md"
+          test -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")"
+  checks:
+    needs: prepare
+    uses: ./.github/workflows/checks.yml
+  package:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, target: mac, arch: arm64, folder: mac-arm64 }
+          - { os: macos-15-intel, target: mac, arch: x64, folder: mac }
+          - { os: windows-2025, target: win, arch: x64 }
+          - { os: ubuntu-24.04, target: linux, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node scripts/package.cjs mac ${{ matrix.arch }}
+      - name: Verify the disk image and packaged application
+        if: runner.os == 'macOS'
+        run: |
+          app="release/${{ matrix.folder }}/Knotch Desktop.app"
+          hdiutil verify release/*.dmg
+          codesign --verify --deep --strict "$app"
+          node bench/smoke.mjs "$app/Contents/MacOS/Knotch Desktop"
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node scripts/package.cjs win
+      - name: Verify the packaged Windows executable
+        if: runner.os == 'Windows'
+        run: node bench/smoke.mjs "release/win-unpacked/Knotch Desktop.exe"
+      - name: Package Linux and test the extracted AppImage
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/package.cjs linux
+          release/*.AppImage --appimage-extract >/dev/null
+          cmp scripts/AppRun squashfs-root/AppRun
+          printf 'profile knotch-ci "%s" flags=(unconfined) {\n  userns,\n}\n' \
+            "$PWD/squashfs-root/knotch-desktop" | sudo apparmor_parser -r
+          xvfb-run -a node bench/smoke.mjs "$PWD/squashfs-root/AppRun"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: knotch-${{ matrix.target }}-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+          path: |
+            release/*.dmg
+            release/*.exe
+            release/*.exe.blockmap
+            release/*.zip
+            release/*.zip.blockmap
+            release/*.AppImage
+            release/*.tar.gz
+  release:
+    needs: [checks, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: knotch-*
+          path: dist
+          merge-multiple: true
+      - name: Prepare updater metadata and verify every file
+        run: |
+          node scripts/manifest.cjs dist
+          cd dist && sha256sum --check SHA256SUMS.txt
+      - name: Publish a new stable release at the tested commit
+        if: inputs.publish
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")"
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --latest \
+            --title "Knotch Desktop v$VERSION" --notes-file "docs/releases/$VERSION.md"
