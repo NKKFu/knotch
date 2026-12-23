@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import type { UsageWindow } from '@shared/types'
+import { ClaudeDesktopSessions } from './claude-desktop'
 import type { AgentEvent, EventKind } from './reducer'
 import { alive } from './store'
 import { asObject, redact, toolDetail, toolName } from './summary'
@@ -116,15 +117,22 @@ export class ClaudeWatcher {
   private watchers: FSWatcher[] = []
   private timer?: NodeJS.Timeout
   private debounce?: NodeJS.Timeout
-  constructor(private home: string, private ignore: (cwd: string) => boolean, private sink: (e: AgentEvent) => void) {}
+  private desktop: ClaudeDesktopSessions
+  constructor(private home: string, private ignore: (cwd: string) => boolean, private sink: (e: AgentEvent) => void, desktopRoots: string[] = []) {
+    this.desktop = new ClaudeDesktopSessions(desktopRoots, join(home, 'projects'), ignore, sink)
+  }
 
   start(): void {
     this.scan()
+    this.scanDesktop()
     const soon = () => { this.debounce ??= setTimeout(() => { this.debounce = undefined; this.scan() }, 40) }
     try { this.watchers.push(watch(join(this.home, 'sessions'), soon).on('error', () => {})) } catch { /* Not there yet: the timer finds it. */ }
     let round = 0
     this.timer = setInterval(() => {
-      if (++round % 10 === 0) this.scan()
+      if (++round % 10 === 0) {
+        this.scan()
+        this.scanDesktop()
+      }
       let changed = false
       for (const r of this.known.values()) {
         this.readTranscript(r)
@@ -135,6 +143,10 @@ export class ClaudeWatcher {
     }, 1000)
   }
   stop(): void { clearInterval(this.timer); clearTimeout(this.debounce); for (const w of this.watchers) w.close() }
+
+  private scanDesktop(): void {
+    this.desktop.scan(Date.now(), new Set([...this.known.values()].map(record => record.session)))
+  }
 
   private scan(): void {
     const folder = join(this.home, 'sessions'), present = new Set<string>()

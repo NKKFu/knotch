@@ -5,13 +5,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backgroundTask, ClaudeWatcher, parseRecord, replyEnd } from '../src/main/agents/claude'
+import { ClaudeDesktopSessions } from '../src/main/agents/claude-desktop'
 import { reduce } from '../src/main/agents/reducer'
 import { ADAPTERS } from '../src/main/agents/adapters'
 import { createServer } from 'node:http'
 import { antigravityAppUsage, antigravityEvent, antigravityState, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
-import { providerOf } from '../src/main/agents/processes'
+import { claudeSignedOut, providerOf } from '../src/main/agents/processes'
 import type { AgentEvent } from '../src/main/agents/reducer'
 import { HookServer, socketPath, type HookMessage } from '../src/main/agents/server'
 import { chatLink, replyText } from '../src/main/agents/service'
@@ -24,6 +25,42 @@ const temp = () => mkdtempSync(join(tmpdir(), 'knotch-'))
 const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise(r => setTimeout(r, 50)); expect(ok()).toBe(true) }
 let stop: (() => void) | undefined
 afterEach(() => { stop?.(); stop = undefined })
+
+it('only identifies Claude sign-out from an explicit authentication status', () => {
+  expect(claudeSignedOut('{"loggedIn":false}')).toBe(true)
+  for (const result of ['{"loggedIn":true}', '{}', 'null', '', 'Timed out']) expect(claudeSignedOut(result)).toBe(false)
+})
+
+it('follows current Claude Desktop turns without reviving history or duplicating the CLI registry', () => {
+  const home = temp(), root = join(home, 'claude-code-sessions'), folder = join(root, 'account', 'profile'), projects = join(home, 'projects')
+  const cwd = join(home, 'project'), transcriptFolder = join(projects, 'project')
+  mkdirSync(folder, { recursive: true })
+  mkdirSync(transcriptFolder, { recursive: true })
+  const session = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', host = 'local_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+  const transcript = join(transcriptFolder, session + '.jsonl'), now = Date.now(), events: AgentEvent[] = []
+  const line = (type: 'user' | 'assistant', time: number, stopReason?: string) =>
+    JSON.stringify({ type, sessionId: session, timestamp: new Date(time).toISOString(), message: { role: type, stop_reason: stopReason } }) + '\n'
+  writeFileSync(join(folder, host + '.json'), JSON.stringify({ sessionId: host, cliSessionId: session, cwd, title: 'Desktop task' }))
+  writeFileSync(transcript, line('user', now - 500) + line('assistant', now - 250, 'end_turn'))
+  const desktop = new ClaudeDesktopSessions([root], projects, () => false, event => events.push(event))
+  desktop.scan(now, new Set())
+  expect(events).toEqual([])
+
+  appendFileSync(transcript, line('user', now + 100))
+  desktop.scan(now + 100, new Set([session]))
+  expect(events).toEqual([])
+  desktop.scan(now + 100, new Set())
+  expect(events).toMatchObject([
+    { sessionID: session, host, cwd, kind: { type: 'thinking' } },
+    { sessionID: session, host, kind: { type: 'info', title: 'Desktop task' } }
+  ])
+  desktop.scan(now + 150, new Set())
+  expect(events).toHaveLength(2)
+
+  appendFileSync(transcript, line('assistant', now + 200, 'end_turn'))
+  desktop.scan(now + 200, new Set())
+  expect(events.at(-1)).toMatchObject({ sessionID: session, kind: { type: 'turnFinished' } })
+})
 
 describe('hook messages', () => {
   it('of every tool ignore what they do not know', () => {

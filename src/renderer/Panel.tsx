@@ -124,7 +124,7 @@ const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
   const lines = [...new Set(valid.map(w => w.label))].sort().slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
   const help = valid.map(w => `${[w.group, w.label].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}`).join('\n')
   return (
-    <button type="button" title={`${help || PROVIDER_TITLES[provider]}\n${t("Click to open")}`} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-0 flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
+    <button type="button" title={[help || (note.length ? note.map(t).join('\n') : PROVIDER_TITLES[provider]), t("Click to open")].join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-0 flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
         <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{PROVIDER_TITLES[provider]}</span>
         {running && <span className="size-[5px] rounded-full bg-green group-hover:hidden" />}<span className="hidden group-hover:block"><Symbol name="open" size={8} /></span>
@@ -139,7 +139,7 @@ const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
           </div>
         )
       })}
-      {!lines.length && (note.length ? note : [t(running ? 'Open' : 'Closed')]).map(text => <span key={text} className="block truncate leading-[13px]">{text}</span>)}
+      {!lines.length && (note.length ? note : [running ? 'Open' : 'Closed']).map(text => <span key={text} className="block truncate leading-[13px]">{t(text)}</span>)}
     </button>
   )
 })

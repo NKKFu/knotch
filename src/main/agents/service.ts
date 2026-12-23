@@ -131,10 +131,18 @@ export class AgentService {
           if (wanted()) this.store.setNote(p, note ?? ['Usage unavailable'])
           return
         }
-        const windows = await fetchUsage(p, this.folder).catch(() => null)
+        const usage = await fetchUsage(p, this.folder).catch(() => null)
         if (!wanted()) return
-        if (windows) this.store.setUsage(p, windows, Date.now())
-        this.store.setNote(p, windows ? [] : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable'])
+        if (Array.isArray(usage)) {
+          this.store.setUsage(p, usage, Date.now())
+          this.store.setNote(p, [])
+          return
+        }
+        if (usage === 'claude-signed-out' || usage === 'claude-cli-missing') this.store.clearUsage(p)
+        const notes = usage === 'claude-signed-out' ? ['Sign in to see limits', 'Run claude auth login']
+          : usage === 'claude-cli-missing' ? ['Claude Code CLI not found']
+          : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable']
+        this.store.setNote(p, notes)
       }))
     } finally { this.store.setFetching(false) }
   }

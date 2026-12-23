@@ -155,11 +155,19 @@ export function findTool(name: string): string | undefined {
 
 export const queryFolder = (folder: string) => join(folder, 'query')
 
+type UsageResult = UsageWindow[] | 'claude-signed-out' | 'claude-cli-missing' | null
+
+export function claudeSignedOut(output: string): boolean {
+  try { return (JSON.parse(output) as { loggedIn?: boolean } | null)?.loggedIn === false }
+  catch { return false }
+}
+
 /** Asks the tool itself for its limits: Antigravity's open app, or the tool's official command with its own login. No model is called. */
-export async function fetchUsage(provider: Provider, folder: string): Promise<UsageWindow[] | null> {
+export async function fetchUsage(provider: Provider, folder: string): Promise<UsageResult> {
   if (provider === 'antigravity') { const windows = await antigravityAppUsage(); if (windows) return windows }
   const tool = findTool(provider === 'antigravity' ? 'agy' : provider), cwd = queryFolder(folder)
-  if (!tool || !['claude', 'codex', 'antigravity'].includes(provider)) return null
+  if (!tool) return provider === 'claude' ? 'claude-cli-missing' : null
+  if (!['claude', 'codex', 'antigravity'].includes(provider)) return null
   mkdirSync(cwd, { recursive: true })
   if (provider === 'antigravity') return parseAntigravityUsage(await converse(tool, ['usage', '--json'], cwd))
   if (provider === 'codex') {
@@ -168,10 +176,12 @@ export async function fetchUsage(provider: Provider, folder: string): Promise<Us
   }
   const settings = join(cwd, 'settings.json')
   writeSecure(settings, '{"disableAllHooks":true}')
-  return parseClaudeUsage(await converse(tool, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--settings', settings], cwd))
+  const usage = parseClaudeUsage(await converse(tool, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--settings', settings], cwd))
+  if (usage) return usage
+  return claudeSignedOut(await converse(tool, ['auth', 'status', '--json'], cwd, undefined, undefined, 5000)) ? 'claude-signed-out' : null
 }
 
-function converse(tool: string, args: string[], cwd: string, input?: string, until?: RegExp): Promise<string> {
+function converse(tool: string, args: string[], cwd: string, input?: string, until?: RegExp, timeout = 25000): Promise<string> {
   return new Promise(resolve => {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: toolFolders().join(delimiter) }
     for (const key of Object.keys(env)) if (/^(CLAUDE(?!_CONFIG_DIR)|KNOTCH_|ELECTRON_)/.test(key)) delete env[key]
@@ -180,7 +190,7 @@ function converse(tool: string, args: string[], cwd: string, input?: string, unt
     const child = spawn(batch ? `"${tool}"` : tool, batch ? args.map(a => `"${a}"`) : args, { cwd, env, windowsHide: true, shell: batch, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'] })
     let out = '', finished = false
     const finish = () => { if (finished) return; finished = true; clearTimeout(timer); child.kill(); resolve(out) }
-    const timer = setTimeout(finish, 25000)
+    const timer = setTimeout(finish, timeout)
     child.stdout!.setEncoding('utf8')
     child.stdout!.on('data', (chunk: string) => { out += chunk; if (out.length > 4_000_000 || until?.test(out)) finish() })
     child.on('error', finish).on('close', finish)
