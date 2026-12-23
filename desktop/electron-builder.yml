@@ -1,0 +1,35 @@
+appId: app.knotch.desktop
+productName: Knotch Desktop
+artifactName: Knotch-Desktop-${version}-${os}-${arch}.${ext}
+directories: { output: release }
+publish: null
+files:
+  - out
+  - resources
+  - package.json
+  # Everything else the app uses is already bundled into `out`; koffi is for macOS only.
+  - '!node_modules/koffi/{lib,vendor,doc,build}/**'
+extraResources:
+  # Outside the archive, so it can be copied to where the hooks look for it.
+  - { from: src/hook/hook.cjs, to: hook.cjs }
+icon: resources/icon.png
+# The interface is in English; Chromium's other languages are dead weight.
+electronLanguages: [en, en-US]
+mac:
+  target: dmg
+  category: public.app-category.developer-tools
+  # Ad hoc signature: runs on the Mac that built it, with no Apple account.
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    LSUIElement: true
+    NSAppleEventsUsageDescription: Knotch selects the terminal tab of the session you click.
+win:
+  target: nsis
+  files: [out, resources, package.json, '!node_modules/**']
+linux:
+  target: [AppImage]
+  category: Development
+  files: [out, resources, package.json, '!node_modules/**']
+  executableArgs: ['--ozone-platform=x11']
+  syncDesktopName: true

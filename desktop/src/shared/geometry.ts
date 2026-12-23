@@ -1,0 +1,114 @@
+import type { Metrics, Phase, Prefs } from './types'
+
+/** Silhouette parameters, in points. `top` is the radius of the inverted curves that join the edge of the screen. */
+export interface Shape { width: number; height: number; top: number; bottom: number }
+export const toVector = (s: Shape): number[] => [s.width, s.height, s.top, s.bottom]
+export const fromVector = (v: number[]): Shape => ({ width: v[0]!, height: v[1]!, top: v[2]!, bottom: v[3]! })
+
+export const FOOTER = 12
+export const BANNER_HEIGHT = 52
+export const BANNER_WIDTH = 372
+/** Room around the panel for its shadow. */
+export const SHADOW = 60
+
+/** SVG path of the silhouette. `cx` is the horizontal center; y grows downward from the edge of the screen. */
+export function shapePath(s: Shape, cx: number): string {
+  const h = Math.max(0, s.height), half = Math.max(0, s.width / 2)
+  const t = Math.max(0, Math.min(s.top, h / 2))
+  // 1.528665 is the extent of a continuous corner: beyond it the sides cannot hold the curve.
+  const reach = 1.528665, k = 0.5523
+  const r = Math.max(0, Math.min(s.bottom, (h - t) / reach, half / reach))
+  const n = (v: number) => Math.round(v * 100) / 100
+  const at = (x: number, y: number) => `${n(cx + x)} ${n(y)}`
+  // Corner: `u` along the base, `v` along the side, measured from the vertex.
+  const p = (side: number, u: number, v: number) => at(side * (half - u * r), h - v * r)
+  return [
+    `M${at(-half - t, 0)}`,
+    `C${at(-half - t + t * k, 0)} ${at(-half, t - t * k)} ${at(-half, t)}`,
+    `L${p(-1, 0, reach)}`,
+    `C${p(-1, 0, 1.088493)} ${p(-1, 0, 0.868407)} ${p(-1, 0.074911, 0.631494)}`,
+    `C${p(-1, 0.16906, 0.372824)} ${p(-1, 0.372824, 0.16906)} ${p(-1, 0.631494, 0.074911)}`,
+    `C${p(-1, 0.868407, 0)} ${p(-1, 1.088493, 0)} ${p(-1, reach, 0)}`,
+    `L${p(1, reach, 0)}`,
+    `C${p(1, 1.088493, 0)} ${p(1, 0.868407, 0)} ${p(1, 0.631494, 0.074911)}`,
+    `C${p(1, 0.372824, 0.16906)} ${p(1, 0.16906, 0.372824)} ${p(1, 0.074911, 0.631494)}`,
+    `C${p(1, 0, 0.868407)} ${p(1, 0, 1.088493)} ${p(1, 0, reach)}`,
+    `L${at(half, t)}`,
+    `C${at(half, t - t * k)} ${at(half + t - t * k, 0)} ${at(half + t, 0)}`,
+    'Z'
+  ].join('')
+}
+
+// The same silhouette as pieces that only move and scale, so the graphics card can animate it alone.
+
+const REACH = 1.528665
+/** Side of the curve that joins the edge of the screen, as drawn; scaled to the size each moment needs. */
+export const FLARE = 16
+/** Bottom left corner of `size` points: the same continuous curve as `shapePath`. */
+export function cornerPath(size: number): string {
+  const p = (u: number, v: number) => `${((u / REACH) * size).toFixed(3)} ${(size - (v / REACH) * size).toFixed(3)}`
+  return `M${p(0, REACH)}C${p(0, 1.088493)} ${p(0, 0.868407)} ${p(0.074911, 0.631494)}C${p(0.16906, 0.372824)} ${p(0.372824, 0.16906)} ${p(0.631494, 0.074911)}C${p(0.868407, 0)} ${p(1.088493, 0)} ${p(REACH, 0)}V0Z`
+}
+/** Left flare: fills the space between the edge of the screen and the side, and goes a little under the body. */
+export const flarePath = (size: number) => `M0 0C${size * 0.5523} 0 ${size} ${size * 0.4477} ${size} ${size}H${size + 2}V0Z`
+
+export type Pieces = Record<'body' | 'base' | 'leftCorner' | 'rightCorner' | 'leftFlare' | 'rightFlare' | 'shadow' | 'clipLeft' | 'holdLeft' | 'clipRight' | 'holdRight', string>
+
+/** CSS transform of each piece, measured from the center of the screen's top edge. */
+export function piecesOf(s: Shape): Pieces {
+  const h = Math.max(0, s.height), half = Math.max(0, s.width / 2), t = Math.max(0, Math.min(s.top, h / 2))
+  const reach = Math.min(Math.max(0, s.bottom) * REACH, h - t, half)
+  const n = (v: number) => Math.round(v * 1000) / 1000
+  const put = (x: number, y: number, sx: number, sy: number) => `translate(${n(x)}px, ${n(y)}px) scale(${n(sx * 10) / 10}, ${n(sy * 10) / 10})`
+  // Neighbors overlap a little, where the curves are still straight, so no seam shows between them.
+  const lap = Math.min(2, reach / 8)
+  return {
+    body: put(-half, 0, half / 50, (h - reach + lap) / 100),
+    base: put(-half + reach - lap, 0, Math.max(0, half - reach + lap) / 50, h / 100),
+    leftCorner: put(-half, h - reach, reach / 64, reach / 64),
+    rightCorner: put(half, h - reach, -reach / 64, reach / 64),
+    leftFlare: put(-half - t, 0, t / FLARE, t / FLARE),
+    rightFlare: put(half + t, 0, -t / FLARE, t / FLARE),
+    shadow: put(-half + 1, 0, Math.max(0, half - 1) / 200, Math.max(0, h - 1) / 200),
+    // The window is wider than any shape: moving its frame in by the difference cuts at the side and at the base.
+    clipLeft: `translate(calc(50vw - ${n(half)}px), calc(${n(h)}px - 100vh))`, holdLeft: `translate(calc(${n(half)}px - 50vw), calc(100vh - ${n(h)}px))`,
+    clipRight: `translate(calc(${n(half)}px - 50vw), 0px)`, holdRight: `translate(calc(50vw - ${n(half)}px), 0px)`
+  }
+}
+
+export const expandedSize = (m: Metrics, prefs: Prefs) => ({
+  width: Math.max(prefs.expandedWidth, m.notch.width + 260),
+  height: Math.max(prefs.expandedHeight, m.notch.height + 150) + FOOTER
+})
+
+/** Turns state into the silhouette of each phase. `wing` is the width of the activity on each side. */
+export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0): Shape {
+  const { width: w, height: h } = m.notch
+  switch (phase) {
+    case 'idle':
+      // Without a physical notch, the hidden strip still keeps the edge sensitive to the cursor.
+      if (!m.physical && prefs.hideWhenIdle) return { width: w, height: 0, top: 0, bottom: 0 }
+      return { width: w, height: h, top: m.physical ? 0 : 5, bottom: 9 }
+    case 'hover': return { width: w + 2 * wing + 16, height: h + 5, top: 7, bottom: 13 }
+    case 'live': return { width: w + 2 * wing, height: h, top: 6, bottom: 12 }
+    case 'notification': return { width: Math.max(BANNER_WIDTH, w + 150), height: h + BANNER_HEIGHT, top: 10, bottom: 24 }
+    case 'expanded': {
+      const size = expandedSize(m, prefs)
+      return { width: size.width, height: size.height + extraHeight, top: 14, bottom: 30 }
+    }
+  }
+}
+
+/** `dx` from the center of the screen, `depth` from its top edge. */
+export const isInside = (s: Shape, dx: number, depth: number, margin: number) =>
+  Math.abs(dx) <= s.width / 2 + margin && depth <= Math.max(s.height, 2) + margin && depth >= -1
+
+/** `dx` and `depth` are the last position outside: beyond an end and at the menu bar's height. Anyone lower came from below. */
+export const enteredFromSide = (m: Metrics, s: Shape, dx: number, depth: number) => depth <= m.notch.height + 1 && Math.abs(dx) > s.width / 2
+export const isBehindBand = (m: Metrics, depth: number) => depth <= m.notch.height + 14
+
+/** Physical notch from the measures macOS reports, or a small pill on any other screen. */
+export function metricsFrom(notch: { width: number; height: number } | null, menuBar: number): Metrics {
+  if (notch && notch.height > 0 && notch.width > 0) return { notch, physical: true }
+  return { notch: { width: 176, height: Math.min(Math.max(24, menuBar), 32) }, physical: false }
+}

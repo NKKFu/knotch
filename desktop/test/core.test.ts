@@ -1,0 +1,120 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { NoticeCenter } from '../src/main/notices'
+import { defaults } from '../src/shared/defaults'
+import { merge, PrefsFile } from '../src/main/prefs'
+import { emptyAgents } from '../src/main/agents/store'
+import { clock, elapsed, untilReset, usagePercent } from '../src/shared/format'
+import { enteredFromSide, isInside, metricsFrom, piecesOf, shapeFor, shapePath } from '../src/shared/geometry'
+import { agentStrip, phaseOf, wingOf } from '../src/shared/phase'
+import { closing, evaluate, settling } from '../src/shared/spring'
+import type { AgentSession } from '../src/shared/types'
+
+const notch = metricsFrom({ width: 185, height: 32 }, 33), pill = metricsFrom(null, 0), prefs = defaults('darwin')
+const session = (id: string, status: AgentSession['status']): AgentSession => ({ id, provider: 'claude', sessionID: id, status, lastEventAt: 1 })
+
+describe('geometry', () => {
+  it('matches the physical notch exactly while idle', () => expect(shapeFor('idle', notch, 0, prefs)).toMatchObject({ width: 185, height: 32, top: 0 }))
+  it('is a pill, or nothing, on screens without a notch', () => {
+    expect(shapeFor('idle', pill, 0, { ...prefs, hideWhenIdle: false })).toMatchObject({ width: 176, height: 24 })
+    expect(shapeFor('idle', pill, 0, { ...prefs, hideWhenIdle: true }).height).toBe(0)
+  })
+  it('keeps the edge sensitive when the pill is hidden', () => {
+    const hidden = shapeFor('idle', pill, 0, prefs)
+    expect(isInside(hidden, 0, 0, 4)).toBe(true)
+    expect(isInside(hidden, 0, 20, 4)).toBe(false)
+  })
+  it('draws the same segments at any size, without invalid numbers', () => {
+    const count = (d: string) => d.replace(/[^A-Z]/g, '')
+    const paths = [shapeFor('idle', pill, 0, prefs), shapeFor('live', notch, 72, prefs), shapeFor('expanded', notch, 0, prefs)].map(s => shapePath(s, 400))
+    expect(new Set(paths.map(count)).size).toBe(1)
+    expect(paths.join()).not.toMatch(/NaN|Infinity/)
+  })
+  it('tells an end from below', () => {
+    const live = shapeFor('live', notch, 62, prefs)
+    expect([[200, 20], [-200, 20], [200, 60], [0, 60]].map(([dx, depth]) => enteredFromSide(notch, live, dx!, depth!))).toEqual([true, true, false, false])
+  })
+})
+
+describe('spring', () => {
+  it('starts where it was and settles on the target without overshooting when closing', () => {
+    const s = closing(prefs), end = settling(s, 400, 0)
+    expect(evaluate(s, 400, 30, 0)).toEqual([400, 30])
+    expect(Math.abs(evaluate(s, 400, 0, end)[0])).toBeLessThan(0.2)
+    for (let t = 0; t < end; t += 0.01) expect(evaluate(s, 400, 0, t)[0]).toBeGreaterThanOrEqual(0)
+  })
+  it('reports a velocity consistent with its position', () => {
+    const s = { response: 0.42, damping: 0.8 }, [a] = evaluate(s, 100, -50, 0.1), [b] = evaluate(s, 100, -50, 0.1001), [, v] = evaluate(s, 100, -50, 0.1)
+    expect((b - a) / 0.0001).toBeCloseTo(v, -1)
+  })
+})
+
+describe('phase and sides', () => {
+  it('has one order of precedence', () => {
+    const all = { expanded: true, hasNotice: true, hovering: true, hasLive: true }
+    expect(phaseOf(all)).toBe('expanded')
+    expect(phaseOf({ ...all, expanded: false })).toBe('notification')
+    expect(phaseOf({ ...all, expanded: false, hasNotice: false })).toBe('hover')
+    expect(phaseOf({ expanded: false, hasNotice: false, hovering: false, hasLive: true })).toBe('live')
+  })
+  it('never hides whoever is waiting behind +N', () => {
+    const sessions = [...Array.from({ length: 9 }, (_, i) => session(`a${i}`, 'working')), session('z', 'waiting')]
+    const { shown, hidden } = agentStrip({ ...emptyAgents(), sessions })
+    expect(shown.map(s => s.id)).toContain('z')
+    expect(hidden).toBe(2)
+  })
+  it('takes no room when every session is idle', () => expect(wingOf({ ...emptyAgents(), sessions: [session('a', 'idle')] })).toBe(0))
+})
+
+describe('format', () => {
+  it('writes times', () => { expect(clock(3723)).toBe('1:02:03'); expect(elapsed(185)).toBe('3m 05s'); expect(untilReset({ label: '', usedPercent: 0, resetsAt: 134 * 60000 }, 0)).toBe('2h14m') })
+  it('adds up to 100', () => { const w = { label: '', usedPercent: 33.5 }; expect(usagePercent(w, true) + usagePercent(w, false)).toBe(100) })
+})
+
+describe('preferences', () => {
+  it('drops the first format\'s default delays, but keeps what was chosen', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'knotch-')), file = new PrefsFile(folder)
+    writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ hoverDelay: 0.14, collapseDelay: 1, expandedHeight: 304 }))
+    expect(file.load('darwin')).toMatchObject({ hoverDelay: prefs.hoverDelay, collapseDelay: 1, expandedHeight: 304 })
+    writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ format: 2, agentProviders: ['codex'] }))
+    expect(file.load('darwin').agentProviders).toEqual(['codex', 'antigravity', 'opencode', 'cursor', 'gemini'])
+    file.save({ ...prefs, agentProviders: ['codex'] })
+    expect(file.load('darwin').agentProviders).toEqual(['codex'])
+    writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ format: 3, hoverDelay: 0.04, collapseDelay: 0.3 }))
+    expect(file.load('darwin')).toMatchObject({ hoverDelay: 0, collapseDelay: 0.3 })
+    file.save({ ...prefs, hoverDelay: 0.14 })
+    expect(file.load('darwin').hoverDelay).toBe(0.14)
+  })
+  it('ignores damaged values and unknown keys', () => {
+    const p = merge(prefs, { hoverDelay: 'x', expandedWidth: 99999, agentProviders: ['claude', 'nope'], sounds: false, extra: 1, animationSpeed: NaN })
+    expect(p).toMatchObject({ hoverDelay: prefs.hoverDelay, expandedWidth: 1000, agentProviders: ['claude'], sounds: false, animationSpeed: 1 })
+    expect(p).not.toHaveProperty('extra')
+  })
+})
+
+it('notices wait in line, and the same key updates in place', () => {
+  vi.useFakeTimers()
+  const seen: (string | undefined)[] = [], center = new NoticeCenter(n => seen.push(n?.title))
+  const post = (key: string, title: string) => center.post({ key, title, detail: '', kind: 'done', duration: 1 })
+  post('a', 'one'); post('b', 'two'); post('a', 'one again')
+  vi.advanceTimersByTime(2100)
+  expect(seen).toEqual(['one', 'one again', 'two', undefined])
+  vi.useRealTimers()
+})
+
+describe('the pieces of the silhouette', () => {
+  const read = (t: string) => { const [x, y, sx, sy] = [...t.matchAll(/-?[\d.]+/g)].map(Number) as [number, number, number, number]; return { x, y, sx, sy } }
+  it('cover the same outline as the path', () => {
+    for (const s of [shapeFor('live', notch, 72, prefs), shapeFor('expanded', pill, 0, prefs), shapeFor('notification', notch, 0, prefs)]) {
+      const p = piecesOf(s), body = read(p.body), base = read(p.base), left = read(p.leftCorner), right = read(p.rightCorner)
+      expect(body.x).toBeCloseTo(-s.width / 2); expect(body.x + body.sx * 100).toBeCloseTo(s.width / 2, 1)
+      expect(base.sy * 100).toBeCloseTo(s.height, 1)
+      expect(left.y + left.sy * 64).toBeCloseTo(s.height, 1); expect(right.x).toBeCloseTo(s.width / 2)
+      expect(base.x).toBeLessThan(left.x + left.sx * 64) // No seam between neighbors.
+      expect(body.y + body.sy * 100).toBeGreaterThan(left.y)
+    }
+  })
+  it('vanish with the shape', () => expect(JSON.stringify(piecesOf({ width: 176, height: 0, top: 0, bottom: 0 }))).not.toMatch(/NaN|Infinity/))
+})
