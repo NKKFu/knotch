@@ -33,9 +33,10 @@ jobs:
       - name: Exercise the running app on X11
         if: runner.os == 'Linux'
         run: |
-          # Use the hosted runner's installed Chrome sandbox for this test copy.
-          test -u /opt/google/chrome/chrome-sandbox
-          ln -sf /opt/google/chrome/chrome-sandbox node_modules/electron/dist/chrome-sandbox
+          # Allow Chromium's user namespace sandbox for this Electron binary only.
+          # The profile lives on the ephemeral runner and leaves host defaults intact.
+          printf 'profile knotch-ci "%s" flags=(unconfined) {\n  userns,\n}\n' \
+            "$PWD/node_modules/electron/dist/electron" | sudo apparmor_parser -r
           xvfb-run -a node bench/smoke.mjs
       - name: Check event and discovery performance
         env:
