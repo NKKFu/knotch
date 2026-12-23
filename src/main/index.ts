@@ -2,7 +2,9 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { translate } from '@shared/locale'
+import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
 import { PROVIDERS, type Command, type HookInfo, type Prefs, type Provider, type SoundName } from '@shared/types'
 import { ADAPTERS } from './agents/adapters'
@@ -60,6 +62,33 @@ async function main(): Promise<void> {
   const agents = new AgentService(hub, store, folder, control)
   const overlay = new Overlay(hub, open => agents.setVisible(open))
 
+  const text = (label: string) => translate(hub.state.prefs.language, label)
+  const packaged = app.isPackaged && !process.env['KNOTCH_DATA']
+  let notifiedVersion: string | undefined
+  const updates = new Updates({
+    lookup: async () => (await import('./updateSource')).lookup(),
+    change: update => {
+      hub.set({ update })
+      if ((update.status === 'ready' || update.status === 'manual') && update.version !== notifiedVersion &&
+          !settings?.isVisible() && Notification.isSupported()) {
+        notifiedVersion = update.version
+        const alert = new Notification({ title: 'Knotch Desktop ' + update.version, body: text('A new version is available.') })
+        alert.on('click', () => openSettings('updates'))
+        alert.show()
+      }
+    },
+    pending: () => hub.state.agents.pending.length > 0,
+    confirm: async installer => {
+      const result = await dialog.showMessageBox({
+        type: 'question', title: 'Knotch Desktop',
+        message: text(installer ? 'Open the verified disk image?' : 'Restart Knotch to install the update?'),
+        buttons: [text('Cancel'), text(installer ? 'Open installer' : 'Restart and install')], defaultId: 0, cancelId: 0
+      })
+      return result.response === 1
+    },
+    releases: () => shell.openExternal(REPOSITORY + '/releases/latest')
+  })
+
   // MARK: Windows
 
   hub.onPatch(patch => {
@@ -72,7 +101,7 @@ async function main(): Promise<void> {
   function openSettings(pane = 'general'): void {
     if (settings) { settings.webContents.send('pane', pane); settings.show(); settings.focus(); return }
     const window = settings = new BrowserWindow({
-      width: 720, height: 560, minWidth: 620, minHeight: 420, show: false, title: 'Knotch Settings', backgroundColor: '#161618', autoHideMenuBar: true,
+      width: 750, height: 590, minWidth: 660, minHeight: 440, show: false, title: text('Knotch Settings'), backgroundColor: '#161618', autoHideMenuBar: true,
       webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
     })
     secure(window)
@@ -126,13 +155,18 @@ async function main(): Promise<void> {
   /** Only Knotch's own two windows may talk to the main process. */
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent) => e.sender === overlay.window.webContents || e.sender === settings?.webContents
   ipcMain.on('command', (e, c: Command) => { if (trusted(e)) handle(c) })
+  ipcMain.handle('update', (e, action) => {
+    if (e.sender !== settings?.webContents || e.senderFrame !== settings.webContents.mainFrame ||
+        !['check', 'download', 'install', 'releases'].includes(action)) throw new Error('Not allowed')
+    return updates.run(action)
+  })
   const answer = <A extends unknown[], R>(channel: string, action: (...args: A) => R) =>
     ipcMain.handle(channel, (e, ...args) => { if (!trusted(e)) throw new Error('Not allowed'); return action(...(args as A)) })
   ipcMain.handle('snapshot', e => {
     if (!trusted(e)) throw new Error('Not allowed')
     if (e.sender !== settings?.webContents) return hub.state
     const { agents } = hub.state
-    return { ...hub.state, notice: null, agents: { ...emptyAgents(), problem: agents.problem }, historyCount: agents.history.length }
+    return { ...hub.state, notice: null, agents: { ...emptyAgents(), problem: agents.problem }, historyCount: agents.history.length, pendingCount: agents.pending.length }
   })
   answer('displays', listDisplays)
   answer('sounds', soundNames)
@@ -154,6 +188,8 @@ async function main(): Promise<void> {
       bind(old)
     }
     hub.set({ prefs: next })
+    if (next.autoUpdate !== old.autoUpdate) updates.configure(packaged && next.autoUpdate)
+    if (next.language !== old.language) { settings?.setTitle(text('Knotch Settings')); refreshTray() }
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
     file.schedule(next)
     if (next.launchAtLogin !== old.launchAtLogin) launchAtLogin(next.launchAtLogin)
@@ -180,12 +216,18 @@ async function main(): Promise<void> {
   if (mac) image.setTemplateImage(true)
   const tray = new Tray(image)
   tray.setToolTip('Knotch')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open or close Knotch', click: () => overlay.toggle() },
-    { label: 'Settings…', click: () => openSettings() },
-    { type: 'separator' },
-    { label: 'Quit Knotch', click: () => app.quit() }
-  ]))
+  function refreshTray() {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: text('Open or close Knotch'), click: () => overlay.toggle() },
+      { label: text('Settings…'), click: () => openSettings() },
+      { label: text('Updates'), click: () => openSettings('updates') },
+      { type: 'separator' },
+      { label: text('Quit Knotch'), click: () => app.quit() }
+    ]))
+  }
+  refreshTray()
+  updates.configure(packaged && prefs.autoUpdate)
+  app.once('will-quit', () => updates.configure(false))
 
   app.on('second-instance', () => openSettings())
   app.on('activate', () => openSettings())

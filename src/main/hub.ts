@@ -5,6 +5,8 @@ type Listener = (patch: StatePatch) => void
 
 export function settingsPatch(patch: StatePatch): StatePatch {
   const result: StatePatch = {}
+  if (patch.agents?.pending) result.pendingCount = patch.agents.pending.length
+  if (patch.update) result.update = patch.update
   if (patch.prefs) result.prefs = patch.prefs
   if (patch.metrics) result.metrics = patch.metrics
   if (patch.art) result.art = patch.art

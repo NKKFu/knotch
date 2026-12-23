@@ -1,0 +1,32 @@
+// One build per runner. Only the release job can publish the finished set.
+const { execFileSync } = require('node:child_process')
+const { existsSync } = require('node:fs')
+const { join } = require('node:path')
+const [os, arch = os === 'mac' ? process.arch : 'x64'] = process.argv.slice(2)
+const dist = process.env.KNOTCH_DIST || 'release'
+const args = ['--publish', 'never', '-c.directories.output=' + dist]
+const run = (...options) => execFileSync(process.execPath, [require.resolve('electron-builder/cli.js'), ...args, ...options], { stdio: 'inherit' })
+
+if (os === 'mac' && ['arm64', 'x64'].includes(arch)) {
+  if (!existsSync('node_modules/@koromix/koffi-darwin-' + arch))
+    throw Error('Install the Koffi binary for the requested Mac architecture first')
+  if (process.env.CSC_LINK) {
+    for (const key of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'])
+      if (!process.env[key]) throw Error('Notarization requires ' + key)
+    run('--mac', 'dmg', 'zip', '--' + arch, '-c.forceCodeSigning=true', '-c.mac.hardenedRuntime=true', '-c.mac.notarize=true')
+  } else {
+    run('--mac', 'dmg', '--' + arch, '-c.mac.identity=-', '-c.mac.hardenedRuntime=false')
+  }
+} else if (os === 'win' && arch === 'x64') {
+  if (process.env.WIN_CSC_LINK) args.push('-c.forceCodeSigning=true')
+  run('--win', 'nsis', 'zip', '--x64')
+} else if (os === 'linux' && arch === 'x64') {
+  run('--linux', 'AppImage', 'tar.gz', '--x64')
+} else {
+  throw Error('Expected mac [arm64|x64], win or linux')
+}
+
+const folder = os === 'mac' ? ['mac' + (arch === 'arm64' ? '-arm64' : ''), 'Knotch Desktop.app', 'Contents', 'Resources']
+  : [os + '-unpacked', 'resources']
+if ((os !== 'mac' || process.env.CSC_LINK) && !existsSync(join(dist, ...folder, 'app-update.yml')))
+  throw Error('Missing embedded updater configuration')

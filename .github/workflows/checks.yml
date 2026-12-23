@@ -4,17 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, windows-2025, ubuntu-24.04]
+        os: [macos-26, macos-15-intel, windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -42,6 +43,9 @@ jobs:
         env:
           KNOTCH_BUDGETS: '1'
         run: npm run bench
+      - name: Verify language switching and update controls
+        if: runner.os == 'macOS'
+        run: node bench/desktop.cjs
       - name: Verify reopening, permissions and virtual scrolling
-        if: matrix.os == 'macos-15'
+        if: runner.os == 'macOS'
         run: node bench/open.cjs 12 --hover --verify --large

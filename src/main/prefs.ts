@@ -14,6 +14,7 @@ export function merge(base: Prefs, patch: unknown): Prefs {
   const next = { ...base } as Record<string, unknown>
   for (const [key, value] of Object.entries(patch)) {
     if (!Object.hasOwn(next, key)) continue
+    if (key === 'language' && value !== 'en' && value !== 'pt-BR') continue
     if (key === 'motion' && !['calm', 'natural', 'lively'].includes(value)) continue
     if (key === 'trigger' && !['hover', 'click'].includes(value)) continue
     const current = next[key]

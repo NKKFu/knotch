@@ -1,3 +1,4 @@
+import { translate } from '@shared/locale'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { baseName, elapsed } from '@shared/format'
@@ -92,18 +93,19 @@ export class AgentStore {
   }
 
   private transition(s: AgentSession, old: AgentSession): void {
+    const t = (text: string) => translate(this.prefs.language, text)
     const where = [project(s), s.title].filter(Boolean).join(' · '), title = PROVIDER_TITLES[s.provider], seconds = s.turnStartedAt ? ((s.turnEndedAt ?? Date.now()) - s.turnStartedAt) / 1000 : 0
     if (s.status === 'waiting') {
       this.forget(s.id)
-      if (this.prefs.agentNotifyWaiting) this.notify(s, 'waiting', `${title} is waiting for you`, where, 7)
+      if (this.prefs.agentNotifyWaiting) this.notify(s, 'waiting', `${title} ${t("is waiting for you")}`, where, 7)
     } else if (s.status === 'done' || s.status === 'background') {
       if (s.status === 'done') this.keep(s.id)
       else this.forget(s.id)
       // Going on in the background, the reply was already announced.
-      if (isActive(old) && old.status !== 'background' && this.prefs.agentNotifyDone && seconds >= this.prefs.agentMinimumDuration) this.notify(s, 'done', `${title} finished`, `${where} · ${elapsed(seconds)}${s.status === 'background' ? ' · still running in the background' : ''}`, 4)
+      if (isActive(old) && old.status !== 'background' && this.prefs.agentNotifyDone && seconds >= this.prefs.agentMinimumDuration) this.notify(s, 'done', `${title} ${t("finished")}`, `${where} · ${elapsed(seconds)}${s.status === 'background' ? ' · ' + t('still running in the background') : ''}`, 4)
     } else if (s.status === 'error') {
       this.keep(s.id)
-      if (this.prefs.agentNotifyError) this.notify(s, 'error', `${title} hit an error`, [project(s), s.activity].filter(Boolean).join(' · '), 7)
+      if (this.prefs.agentNotifyError) this.notify(s, 'error', `${title} ${t("hit an error")}`, [project(s), s.activity].filter(Boolean).join(' · '), 7)
     } else {
       this.forget(s.id)
       if (old.status === 'waiting') this.dismiss('agent-' + s.id)
@@ -219,7 +221,7 @@ export class AgentStore {
     this.set({ pending: [...this.state.pending, request] })
     const s = this.sessions.get(`${request.provider}:${request.sessionID}`)
     // Full arguments belong only in the card opened deliberately by the user.
-    if (s && this.prefs.agentNotifyWaiting) this.notify(s, 'waiting', `${PROVIDER_TITLES[request.provider]} asks for permission`, request.tool, 9, true)
+    if (s && this.prefs.agentNotifyWaiting) this.notify(s, 'waiting', `${PROVIDER_TITLES[request.provider]} ${translate(this.prefs.language, "asks for permission")}`, request.tool, 9, true)
   }
   decide(id: string, decision: Decision): void {
     const request = this.take(id), reply = this.replies.get(id)

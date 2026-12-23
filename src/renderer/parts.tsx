@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, ChevronRight, Hand, History, Link, RotateCw, Spark
 import { STATUS_TINT, STATUS_TITLE } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentStatus, type Provider, type SymbolName } from '@shared/types'
 import { Brand, SOLID } from './brands'
-import { useKnotch } from './state'
+import { useKnotch, useText } from './state'
 
 const LINES: Partial<Record<SymbolName, typeof Check>> = { sparkles: Sparkles, history: History, refresh: RotateCw, close: X, open: ArrowUpRight, check: Check, hand: Hand, next: ChevronRight, link: Link }
 
@@ -59,10 +59,11 @@ function Comet({ size, line, color, dash, seconds }: { size: number; line: numbe
 
 /** The tool's icon with an outline that shows its state. The badge repeats it, so state never depends on color alone. */
 export const StatusOrb = memo(function StatusOrb({ status, provider, size }: { status: AgentStatus; provider: Provider; size: number }) {
+  const t = useText()
   const line = Math.max(1.5, size * 0.07), inset = line + Math.max(1, size * 0.05), color = STATUS_TINT[status]
   const moving = status === 'working' || status === 'processing' || status === 'background', badge = Math.max(9, size * 0.42), mark = MARK[status]
   return (
-    <span role="img" aria-label={`${PROVIDER_TITLES[provider]}: ${STATUS_TITLE[status]}`} className="relative block shrink-0" style={{ width: size, height: size }}>
+    <span role="img" aria-label={`${PROVIDER_TITLES[provider]}: ${t(STATUS_TITLE[status])}`} className="relative block shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} className={`absolute inset-0 ${status === 'waiting' ? 'ring-pulse' : ''}`}>
         <path d={outline(size, line)} fill="none" strokeWidth={line} style={{ stroke: status === 'idle' ? 'transparent' : color, strokeOpacity: moving ? 0.28 : 1, transition: 'stroke .35s, stroke-opacity .35s' }} />
       </svg>
@@ -97,15 +98,18 @@ export function Middle({ children: text }: { children: string }) {
   return <span className="flex min-w-0"><span className="truncate whitespace-pre">{text.slice(0, cut)}</span><span className={`whitespace-pre ${cut ? 'shrink-0' : 'truncate'}`}>{text.slice(cut)}</span></span>
 }
 export function Spinner() {
-  return <svg role="status" aria-label="Reading limits" viewBox="-8 -8 16 16" className="spokes size-3 text-white">{Array.from({ length: 8 }, (_, i) => <path key={i} d="M0-3.6V-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" transform={`rotate(${i * 45})`} opacity={0.15 + i * 0.09} />)}</svg>
+  const t = useText()
+  return <svg role="status" aria-label={t('Reading limits')} viewBox="-8 -8 16 16" className="spokes size-3 text-white">{Array.from({ length: 8 }, (_, i) => <path key={i} d="M0-3.6V-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" transform={`rotate(${i * 45})`} opacity={0.15 + i * 0.09} />)}</svg>
 }
 
 export function IconButton({ label, onClick, symbol, size, tint = 'text-secondary' }: { label: string; onClick: () => void; symbol: SymbolName; size: number; tint?: string }) {
-  return <button type="button" aria-label={label} title={label} onClick={e => { e.stopPropagation(); onClick() }} className={`press grid shrink-0 place-items-center rounded-full hover:bg-fill-strong ${tint}`} style={{ width: size * 2.1, height: size * 2.1 }}><Symbol name={symbol} size={size} /></button>
+  const t = useText()
+  return <button type="button" aria-label={t(label)} title={t(label)} onClick={e => { e.stopPropagation(); onClick() }} className={`press grid shrink-0 place-items-center rounded-full hover:bg-fill-strong ${tint}`} style={{ width: size * 2.1, height: size * 2.1 }}><Symbol name={symbol} size={size} /></button>
 }
 const PILL = { plain: 'bg-white/10 hover:bg-white/18', deny: 'bg-white/10 text-red hover:bg-white/18', allow: 'bg-green/90 text-black hover:bg-green' }
 export function Pill({ onClick, children, kind = 'plain', disabled }: { onClick: () => void; children: ReactNode; kind?: keyof typeof PILL; disabled?: boolean }) {
-  return <button type="button" disabled={disabled} onClick={onClick} className={`press h-[25px] shrink-0 rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-40 ${PILL[kind]}`}>{children}</button>
+  const t = useText()
+  return <button type="button" disabled={disabled} onClick={onClick} className={`press h-[25px] shrink-0 rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-40 ${PILL[kind]}`}>{typeof children === 'string' ? t(children) : children}</button>
 }
 export function Switch({ on, onChange, label, small }: { on: boolean; onChange: (on: boolean) => void; label: string; small?: boolean }) {
   return (

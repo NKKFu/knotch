@@ -1,32 +1,33 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defaults } from '@shared/defaults'
-import { Bot, Check, ChevronDown, Minus, Palette, SlidersHorizontal } from 'lucide-react'
+import { Bot, Check, ChevronDown, Download, Minus, Palette, SlidersHorizontal } from 'lucide-react'
 import { PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs } from '@shared/types'
 import './style.css'
 import { Pill, ProviderIcon, Switch } from './parts'
-import { connect, send, useKnotch } from './state'
+import { connect, send, useKnotch, useText } from './state'
 
-const PANES = { general: { title: 'General', icon: SlidersHorizontal, view: General }, agents: { title: 'AI agents', icon: Bot, view: Agents }, motion: { title: 'Appearance', icon: Palette, view: Appearance } }
+const PANES = { general: { title: 'General', icon: SlidersHorizontal, view: General }, agents: { title: 'AI agents', icon: Bot, view: Agents }, motion: { title: 'Appearance', icon: Palette, view: Appearance }, updates: { title: 'Updates', icon: Download, view: Updates } }
 type Pane = keyof typeof PANES
-const paneFrom = (name: string): Pane => (name in PANES ? (name as Pane) : 'general')
+const paneFrom = (name: string): Pane => (Object.hasOwn(PANES, name) ? (name as Pane) : 'general')
 
 function SettingsWindow() {
+  const t = useText()
   const [pane, setPane] = useState<Pane>(paneFrom(location.hash.slice(1)))
   useEffect(() => window.knotch.onPane(name => setPane(paneFrom(name))), [])
   const { title, view: View } = PANES[pane], version = useKnotch(s => s.version)
   return (
     <div className="flex h-full">
-      <nav className="flex w-[170px] shrink-0 flex-col gap-0.5 border-r border-white/8 bg-white/3 p-3">
+      <nav className="flex w-[182px] shrink-0 flex-col gap-0.5 border-r border-white/8 bg-white/3 p-3">
         {(Object.keys(PANES) as Pane[]).map(p => {
           const { title, icon: Icon } = PANES[p]
-          return <button key={p} type="button" aria-current={p === pane ? 'page' : undefined} onClick={() => setPane(p)} className={`flex h-8 items-center gap-2 rounded-lg px-2.5 text-left ${p === pane ? 'bg-fill-strong font-medium' : 'text-secondary hover:bg-fill'}`}><Icon size={15} />{title}</button>
+          return <button key={p} type="button" aria-current={p === pane ? 'page' : undefined} onClick={() => setPane(p)} className={`flex h-8 items-center gap-2 rounded-lg px-2.5 text-left ${p === pane ? 'bg-fill-strong font-medium' : 'text-secondary hover:bg-fill'}`}><Icon size={15} />{t(title)}</button>
         })}
         <span className="flex-1" />
         <span className="px-2.5 text-[11px] text-tertiary">Knotch Desktop {version}</span>
-        <button type="button" onClick={() => send({ type: 'quit' })} className="h-8 rounded-lg px-2.5 text-left text-secondary hover:bg-fill">Quit Knotch</button>
+        <button type="button" onClick={() => send({ type: 'quit' })} className="h-8 rounded-lg px-2.5 text-left text-secondary hover:bg-fill">{t('Quit Knotch')}</button>
       </nav>
-      <main className="flex-1 overflow-y-auto p-6"><h1 className="mb-4 text-lg font-semibold">{title}</h1><View /></main>
+      <main className="flex-1 overflow-y-auto p-6"><h1 className="mb-4 text-lg font-semibold">{t(title)}</h1><View /></main>
     </div>
   )
 }
@@ -35,35 +36,41 @@ function SettingsWindow() {
 
 /** `keys`: the settings inside, to offer their defaults once any of them changes. */
 function Group({ title, keys = [], children }: { title?: string; keys?: (keyof Prefs)[]; children: ReactNode }) {
+  const t = useText()
   const prefs = useKnotch(s => s.prefs), original = defaults(useKnotch(s => s.platform)), changed = keys.filter(k => String(prefs[k]) !== String(original[k]))
   const restore = () => void save(Object.fromEntries(changed.map(k => [k, original[k]])))
-  return <section className="mb-5">{title && <h2 className="mb-1.5 flex h-4 items-center justify-between text-[12px] font-medium text-secondary">{title}{changed.length > 0 && <button type="button" onClick={restore} className="rounded text-blue hover:underline">Restore defaults</button>}</h2>}<div className="divide-y divide-white/8 rounded-xl bg-white/5">{children}</div></section>
+  return <section className="mb-5">{title && <h2 className="mb-1.5 flex h-4 items-center justify-between text-[12px] font-medium text-secondary">{t(title)}{changed.length > 0 && <button type="button" onClick={restore} className="rounded text-blue hover:underline">{t('Restore defaults')}</button>}</h2>}<div className="divide-y divide-white/8 rounded-xl bg-white/5">{children}</div></section>
 }
 function Item({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
-  return <div className="flex min-h-11 items-center gap-4 px-3.5 py-2"><span className="flex-1">{label}{note && <span className="block text-[11.5px] text-secondary">{note}</span>}</span>{children}</div>
+  const t = useText()
+  return <div className="flex min-h-11 items-center gap-4 px-3.5 py-2"><span className="flex-1">{t(label)}{note && <span className="block text-[11.5px] text-secondary">{t(note)}</span>}</span>{children}</div>
 }
 type Keys<T> = { [K in keyof Prefs]: Prefs[K] extends T ? K : never }[keyof Prefs]
 const save = (patch: Partial<Prefs>) => window.knotch.setPrefs(patch)
 
 function Toggle({ k, label, note }: { k: Keys<boolean>; label: string; note?: string }) {
+  const t = useText()
   const on = useKnotch(s => s.prefs[k])
-  return <Item label={label} note={note}><Switch label={label} on={on} onChange={v => void save({ [k]: v })} /></Item>
+  return <Item label={label} note={note}><Switch label={t(label)} on={on} onChange={v => void save({ [k]: v })} /></Item>
 }
 function Range({ k, label, min, max, step, show }: { k: Keys<number>; label: string; min: number; max: number; step: number; show: (v: number) => string }) {
+  const t = useText()
   const value = useKnotch(s => s.prefs[k])
-  return <Item label={label}><input type="range" aria-label={label} aria-valuetext={show(value)} min={min} max={max} step={step} value={value} onChange={e => void save({ [k]: Number(e.target.value) })} className="w-40 accent-blue" /><span className="w-16 text-right text-secondary tabular-nums">{show(value)}</span></Item>
+  return <Item label={label}><input type="range" aria-label={t(label)} aria-valuetext={show(value)} min={min} max={max} step={step} value={value} onChange={e => void save({ [k]: Number(e.target.value) })} className="w-40 accent-blue" /><span className="w-16 text-right text-secondary tabular-nums">{show(value)}</span></Item>
 }
 function Select({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+  const t = useText()
   return (
     <span className="relative">
-      <select aria-label={label} value={value} onChange={e => onChange(e.target.value)} className="h-7 max-w-60 appearance-none truncate rounded-md bg-white/12 pr-7 pl-2.5 hover:bg-white/18">{children}</select>
+      <select aria-label={t(label)} value={value} onChange={e => onChange(e.target.value)} className="h-7 max-w-60 appearance-none truncate rounded-md bg-white/12 pr-7 pl-2.5 hover:bg-white/18">{children}</select>
       <ChevronDown aria-hidden size={13} className="pointer-events-none absolute top-[7.5px] right-2 text-secondary" />
     </span>
   )
 }
 function Choice({ k, label, note, options }: { k: Keys<string>; label: string; note?: string; options: [string, string][] }) {
   const value = useKnotch(s => s.prefs[k])
-  return <Item label={label} note={note}><Select label={label} value={value} onChange={v => void save({ [k]: v })}>{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</Select></Item>
+  const translateOption = useText()
+  return <Item label={label} note={note}><Select label={label} value={value} onChange={v => void save({ [k]: v })}>{options.map(([v, t]) => <option key={v} value={v}>{translateOption(t)}</option>)}</Select></Item>
 }
 
 // MARK: Panes
@@ -74,6 +81,7 @@ function General() {
   return (
     <>
       <Group>
+        <Choice k="language" label="Language" options={[['en', 'English'], ['pt-BR', 'Português (Brasil)']]} />
         <Toggle k="launchAtLogin" label="Open at login" />
         <Choice k="display" label="Display" options={[['builtIn', 'Built-in, or the main one'], ['primary', 'Main'], ...displays.map((d): [string, string] => [d.id, d.label])]} />
         {!metrics.physical && <Toggle k="hideWhenIdle" label="Hide when nothing is happening" note="Moving up to the top edge of the screen still opens it." />}
@@ -102,6 +110,7 @@ function RestoreAll() {
 
 const NAMED: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space', Enter: 'Return', Tab: 'Tab' }
 function Hotkey({ k, label }: { k: 'hotkey' | 'hotkeyWaiting'; label: string }) {
+  const t = useText()
   const hotkey = useKnotch(s => s.prefs[k]), mac = useKnotch(s => s.platform === 'darwin'), [recording, setRecording] = useState(false), [problem, setProblem] = useState<string | null>(null)
   const record = (e: KeyboardEvent) => {
     if (!recording) return
@@ -115,13 +124,14 @@ function Hotkey({ k, label }: { k: 'hotkey' | 'hotkeyWaiting'; label: string }) 
   }
   return (
     <Item label={label} note={problem ?? (recording ? 'Press the keys, or Esc to cancel.' : undefined)}>
-      <button type="button" onKeyDown={record} onBlur={() => setRecording(false)} onClick={() => { setProblem(null); setRecording(true) }} className="h-7 min-w-28 rounded-md bg-white/12 px-2.5">{recording ? 'Recording…' : hotkey || 'Record'}</button>
+      <button type="button" onKeyDown={record} onBlur={() => setRecording(false)} onClick={() => { setProblem(null); setRecording(true) }} className="h-7 min-w-28 rounded-md bg-white/12 px-2.5">{recording ? t('Recording…') : hotkey || t('Record')}</button>
       {hotkey && !recording && <Pill onClick={() => void save({ [k]: '' }).then(setProblem)}>Clear</Pill>}
     </Item>
   )
 }
 
 function Agents() {
+  const t = useText()
   const problem = useKnotch(s => s.agents.problem), entries = useKnotch(s => s.historyCount ?? 0), usage = useKnotch(s => s.prefs.agentUsage), sounds = useKnotch(s => s.prefs.sounds)
   const [tools, setTools] = useState<HookInfo[]>([]), [names, setNames] = useState<string[]>([])
   const reload = () => void window.knotch.hooks().then(setTools)
@@ -129,7 +139,7 @@ function Agents() {
   return (
     <>
       {problem && <p role="alert" className="mb-3 text-yellow">{problem}</p>}
-      <p className="mb-4 text-secondary">Knotch never changes a tool's configuration without your confirmation, does not read credentials and approves nothing on its own.</p>
+      <p className="mb-4 text-secondary">{t('Knotch only changes a tool’s configuration when you confirm. Approval requests always require a decision.')}</p>
       {tools.map(t => <ToolSettings key={t.provider} info={t} reload={reload} />)}
       <Group title="Tracking" keys={['agentPassive', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining']}>
         <Toggle k="agentPassive" label="Detect sessions without any setup" note="Reads each tool's local logs: state, folder and step. Conversation text is discarded." />
@@ -151,23 +161,25 @@ function Agents() {
         {sounds && <><SoundChoice k="soundWaiting" label="Sound when waiting for you" names={names} /><SoundChoice k="soundDone" label="Sound when finished" names={names} /><SoundChoice k="soundError" label="Sound on errors" names={names} /></>}
       </Group>
       <Group title="History" keys={['agentHistoryDays']}>
-        <Range k="agentHistoryDays" label="Keep for" min={1} max={90} step={1} show={v => `${v} days`} />
-        <Item label={entries === 1 ? '1 finished task' : `${entries} finished tasks`}><Pill disabled={!entries} onClick={() => send({ type: 'clearHistory' })}>Clear</Pill></Item>
+        <Range k="agentHistoryDays" label="Keep for" min={1} max={90} step={1} show={v => `${v} ${t(v === 1 ? 'day' : 'days')}`} />
+        <Item label={entries === 1 ? '1 finished task' : `${entries} ${t('finished tasks')}`}><Pill disabled={!entries} onClick={() => send({ type: 'clearHistory' })}>Clear</Pill></Item>
       </Group>
     </>
   )
 }
 function SoundChoice({ k, label, names }: { k: 'soundDone' | 'soundWaiting' | 'soundError'; label: string; names: string[] }) {
+  const t = useText()
   const value = useKnotch(s => s.prefs[k]), play = (name: string) => send({ type: 'playSound', name })
   return (
     <Item label={label}>
-      <Select label={label} value={value} onChange={v => { void save({ [k]: v }); play(v) }}><option value="">None</option>{names.map(n => <option key={n}>{n}</option>)}</Select>
+      <Select label={label} value={value} onChange={v => { void save({ [k]: v }); play(v) }}><option value="">{t('None')}</option>{names.map(n => <option key={n}>{n}</option>)}</Select>
       <Pill disabled={!value} onClick={() => play(value)}>Listen</Pill>
     </Item>
   )
 }
 /** One tool: whether to follow it, what it allows, and its hooks. */
 function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) {
+  const t = useText()
   const providers = useKnotch(s => s.prefs.agentProviders), passive = useKnotch(s => s.prefs.agentPassive)
   const [review, setReview] = useState(false), [problem, setProblem] = useState<string | null>(null)
   const { provider, status: { state } } = info, title = PROVIDER_TITLES[provider], on = providers.includes(provider)
@@ -179,34 +191,68 @@ function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) 
     <section className="mb-3 rounded-xl bg-white/5 p-3.5">
       <div className="flex items-center gap-3">
         <span className={state === 'missing' ? 'opacity-45' : ''}><ProviderIcon provider={provider} size={26} /></span>
-        <span className="flex-1"><strong className="font-medium">{title}</strong><span className={`block text-[11.5px] ${state === 'installed' ? 'text-green' : state === 'outdated' || state === 'blocked' ? 'text-yellow' : 'text-secondary'}`}>{status}</span></span>
+        <span className="flex-1"><strong className="font-medium">{title}</strong><span className={`block text-[11.5px] ${state === 'installed' ? 'text-green' : state === 'outdated' || state === 'blocked' ? 'text-yellow' : 'text-secondary'}`}>{t(status)}</span></span>
         {(state === 'installed' || state === 'outdated') && <Pill onClick={() => void apply(false)}>Disconnect</Pill>}
         {(state === 'notInstalled' || state === 'outdated') && !review && <Pill disabled={!on} onClick={() => setReview(true)}>{state === 'outdated' ? 'Update…' : 'Connect…'}</Pill>}
-        {state !== 'missing' && <Switch label={`Follow ${title}`} on={on} onChange={v => void save({ agentProviders: PROVIDERS.filter(x => (x === provider ? v : providers.includes(x))) })} />}
+        {state !== 'missing' && <Switch label={`${t('Follow')} ${title}`} on={on} onChange={v => void save({ agentProviders: PROVIDERS.filter(x => (x === provider ? v : providers.includes(x))) })} />}
       </div>
       {state !== 'missing' && (
         <>
           <ul className="mt-2.5 flex gap-4 text-[11.5px]">
             {([['Activity', 'activity'], ['Waiting', 'waiting'], ['Approval', 'approvals'], ['Usage', 'usage']] as const).map(([name, key]) => {
               const Mark = info.features[key] ? Check : Minus
-              return <li key={key} aria-label={`${name}: ${info.features[key] ? 'available' : 'unavailable'}`} className={`flex items-center gap-1 ${info.features[key] ? '' : 'text-tertiary'}`}><Mark size={12} strokeWidth={2.6} />{name}</li>
+              return <li key={key} aria-label={`${t(name)}: ${t(info.features[key] ? 'available' : 'unavailable')}`} className={`flex items-center gap-1 ${info.features[key] ? '' : 'text-tertiary'}`}><Mark size={12} strokeWidth={2.6} />{t(name)}</li>
             })}
           </ul>
-          <p className="mt-1.5 text-[11.5px] text-secondary">{info.about}</p>
+          <p className="mt-1.5 text-[11.5px] text-secondary">{t(info.about)}</p>
         </>
       )}
       {problem && <p role="alert" className="mt-2 text-red">{problem}</p>}
-      {state === 'installed' && <p className="mt-1.5 text-[11.5px] text-secondary">{info.note}</p>}
+      {state === 'installed' && <p className="mt-1.5 text-[11.5px] text-secondary">{t(info.note)}</p>}
       {review && (
         <div className="mt-3">
-          <p className="text-secondary">{provider === 'opencode' ? <>This plugin is saved as <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. Disconnecting deletes only that file.</>
-            : <>This is added to <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. Your own entries stay as they are, and a copy of the file is saved first.</>}</p>
+          <p className="text-secondary">{provider === 'opencode' ? <>{t('This plugin is saved as')} <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. {t('Disconnecting deletes only that file.')}</>
+            : <>{t('This is added to')} <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. {t('Your own entries stay as they are, and a copy of the file is saved first.')}</>}</p>
           <pre className="my-2 max-h-44 overflow-auto rounded-lg bg-black/40 p-2.5 font-mono text-[11px] select-text">{info.addition}</pre>
           <div className="flex justify-end gap-2"><Pill onClick={() => setReview(false)}>Cancel</Pill><Pill kind="allow" onClick={() => void apply(true)}>Connect</Pill></div>
         </div>
       )}
     </section>
   )
+}
+
+function Updates() {
+  const t = useText()
+  const { update, version, pendingCount } = useKnotch()
+  const status = update?.status ?? 'idle', ready = status === 'ready', busy = ['checking', 'downloading', 'installing'].includes(status)
+  const message = {
+    idle: 'Ready to check for updates.', checking: 'Checking for updates…', current: 'Knotch is up to date.',
+    available: 'A new version is available.', downloading: 'Downloading…',
+    ready: pendingCount ? 'Finish pending approvals before installing.' : update?.installer
+      ? 'Open the verified DMG and drag Knotch Desktop to Applications to finish.' : 'Update ready to install.',
+    installing: 'Installing…', failed: 'Update failed. Check your connection or open the release page.',
+    manual: 'Download the new version from GitHub for this installation.'
+  }[status]
+  const action = ready ? 'install' : status === 'available' ? 'download' : 'check'
+  const label = ready ? update?.installer ? 'Open installer' : 'Restart and install'
+    : status === 'available' ? 'Download update' : status === 'failed' ? 'Retry' : 'Check for updates'
+  return <>
+    <Group>
+      <Item label="Installed version"><span className="tabular-nums">{version}</span></Item>
+      <Toggle k="autoUpdate" label="Automatic updates" note="Check GitHub after launch and every six hours. Download supported updates automatically. Restart only with your permission." />
+    </Group>
+    <section className="rounded-xl bg-white/5 p-4">
+      <div role="status" className="mb-3">
+        {update?.version && <strong className="mb-1 block">Knotch Desktop {update.version}</strong>}
+        <p className={status === 'failed' ? 'text-yellow' : 'text-secondary'}>{t(message)} {status === 'downloading' && update?.percent + '%'}</p>
+        {status === 'downloading' && <progress className="mt-3 h-2 w-full accent-blue" max={100} value={update?.percent} />}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Pill disabled={busy || (ready && !!pendingCount)} kind="allow" onClick={() => void window.knotch.update(action)}>{label}</Pill>
+        <Pill onClick={() => void window.knotch.update('releases')}>View releases</Pill>
+      </div>
+    </section>
+  </>
 }
 
 function Appearance() {

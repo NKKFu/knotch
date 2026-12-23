@@ -6,11 +6,12 @@ import { extraHeight, isActive } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentSession, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { IconButton, Middle, Pill, ProviderIcon, Spinner, StatusOrb, Swap, Symbol } from './parts'
-import { send, useKnotch, useNow } from './state'
+import { send, useKnotch, useNow, useText } from './state'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
 
 export const Panel = memo(function Panel() {
+  const t = useText()
   const { metrics, prefs, pending, extra, fetchingUsage, pinned } = useKnotch(useShallow(({ metrics, prefs, agents, pinned }) => ({
     metrics, prefs, pinned, pending: agents.pending, extra: extraHeight(agents), fetchingUsage: agents.fetchingUsage
   })))
@@ -22,7 +23,7 @@ export const Panel = memo(function Panel() {
     <div className="flex flex-col" style={{ width: size.width, height: size.height + extra }}>
       <header className="flex shrink-0 items-center pt-[3px]" style={{ height: Math.max(metrics.notch.height, 30) + 3 }}>
         <div role="tablist" className="pl-[14px]" style={{ width: side }}>
-          <button type="button" role="tab" aria-selected aria-label="Agents" title="Agents" onClick={() => setHistory(false)} className="grid h-[23px] w-[30px] place-items-center rounded-full bg-fill-strong"><Symbol name="agents" size={12} /></button>
+          <button type="button" role="tab" aria-selected aria-label={t('Agents')} title={t('Agents')} onClick={() => setHistory(false)} className="grid h-[23px] w-[30px] place-items-center rounded-full bg-fill-strong"><Symbol name="agents" size={12} /></button>
         </div>
         <div style={{ width: metrics.notch.width }} />
         <div className="flex justify-end pr-[14px]" style={{ width: side }}><IconButton label="Settings" symbol="gear" size={12} onClick={() => send({ type: 'openSettings' })} /></div>
@@ -30,8 +31,8 @@ export const Panel = memo(function Panel() {
       <main className="flex min-h-0 flex-1 flex-col gap-2 px-[18px] pt-2">
         <div className="flex h-[22px] shrink-0 items-center justify-between">
           <div role="tablist" className="flex gap-0.5">
-            <Segment on={!history} onClick={() => setHistory(false)}>Sessions</Segment>
-            <Segment on={history} onClick={() => setHistory(true)}>History</Segment>
+            <Segment on={!history} onClick={() => setHistory(false)}>{t('Sessions')}</Segment>
+            <Segment on={history} onClick={() => setHistory(true)}>{t('History')}</Segment>
           </div>
           {prefs.agentUsage && (fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
             : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />)}
@@ -43,9 +44,9 @@ export const Panel = memo(function Panel() {
         </div>
       </main>
       <footer className="flex h-7 shrink-0 items-center justify-center text-[10px] font-medium">
-        <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again'}
+        <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
           className={`press group flex h-5 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
-          Keep open<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full bg-white transition-transform duration-200 ${pinned ? 'translate-x-2' : ''}`} /></span>
+          {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full bg-white transition-transform duration-200 ${pinned ? 'translate-x-2' : ''}`} /></span>
         </button>
       </footer>
     </div>
@@ -56,10 +57,11 @@ function Segment({ on, onClick, children }: { on: boolean; onClick: () => void; 
   return <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`h-[21px] rounded-full px-[9px] text-[11.5px] font-semibold ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-secondary'}`}>{children}</button>
 }
 function Empty({ symbol, title, children }: { symbol: SymbolName; title: string; children: string }) {
+  const t = useText()
   return <div className="flex min-h-0 flex-1 items-center justify-center gap-3 px-2">
     <span className="shrink-0 text-tertiary"><Symbol name={symbol} size={22} /></span>
-    <div className="min-w-0"><strong className="block text-[13px] font-semibold">{title}</strong><span className="block text-[11.5px] text-secondary">{children}</span></div>
-    {symbol === 'sparkles' && <Pill onClick={() => send({ type: 'openSettings', pane: 'agents' })}><span className="flex items-center gap-[5px]"><Symbol name="link" size={10} />Connect agents</span></Pill>}
+    <div className="min-w-0"><strong className="block text-[13px] font-semibold">{t(title)}</strong><span className="block text-[11.5px] text-secondary">{t(children)}</span></div>
+    {symbol === 'sparkles' && <Pill onClick={() => send({ type: 'openSettings', pane: 'agents' })}><span className="flex items-center gap-[5px]"><Symbol name="link" size={10} />{t("Connect agents")}</span></Pill>}
   </div>
 }
 
@@ -77,6 +79,7 @@ const Tools = memo(function Tools() {
   return <div className="flex shrink-0 gap-1.5">{tools.map(p => <ToolCard key={p} provider={p} />)}</div>
 })
 const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
+  const t = useText()
   const { windows, note, remaining, running } = useKnotch(useShallow(({ prefs, agents }) => ({
     windows: prefs.agentUsage ? agents.usage[provider] ?? NO_LIMITS : NO_LIMITS,
     note: prefs.agentUsage ? agents.notes[provider] ?? NO_NOTES : NO_NOTES,
@@ -86,9 +89,9 @@ const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
   const now = useNow(30000), valid = windows.filter(w => !w.resetsAt || w.resetsAt > now)
   // One line per window; when there are model families, the most used one counts.
   const lines = [...new Set(valid.map(w => w.label))].sort().slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
-  const help = valid.map(w => `${[w.group, w.label].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% left, ${usagePercent(w, false)}% used${w.resetsAt ? `, resets ${formatReset(w.resetsAt)}` : ''}`).join('\n')
+  const help = valid.map(w => `${[w.group, w.label].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}`).join('\n')
   return (
-    <button type="button" title={`${help || PROVIDER_TITLES[provider]}\nClick to open`} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-0 flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
+    <button type="button" title={`${help || PROVIDER_TITLES[provider]}\n${t("Click to open")}`} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-0 flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
         <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{PROVIDER_TITLES[provider]}</span>
         {running && <span className="size-[5px] rounded-full bg-green group-hover:hidden" />}<span className="hidden group-hover:block"><Symbol name="open" size={8} /></span>
@@ -103,7 +106,7 @@ const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
           </div>
         )
       })}
-      {!lines.length && (note.length ? note : [running ? 'Open' : 'Closed']).map(text => <span key={text} className="block truncate leading-[13px]">{text}</span>)}
+      {!lines.length && (note.length ? note : [t(running ? 'Open' : 'Closed')]).map(text => <span key={text} className="block truncate leading-[13px]">{text}</span>)}
     </button>
   )
 })
@@ -134,11 +137,12 @@ const Sessions = memo(function Sessions() {
   )
 })
 const Row = memo(function Row({ session: s, showActivity, index, total }: { session: AgentSession; showActivity: boolean; index: number; total: number }) {
+  const t = useText()
   const urgent = s.status === 'waiting' || s.status === 'error'
-  const subtitle = s.activity && (showActivity || urgent) ? s.activity : isActive(s) ? STATUS_TITLE[s.status] : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
+  const subtitle = s.activity && (showActivity || urgent) ? s.activity : isActive(s) ? t(STATUS_TITLE[s.status]) : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
   return (
     <div role="listitem" aria-posinset={index + 1} aria-setsize={total} className="group relative shrink-0">
-      <button type="button" title={`${PROVIDER_TITLES[s.provider]}\nClick to open the window`} onClick={() => send({ type: 'openSession', id: s.id })}
+      <button type="button" title={`${PROVIDER_TITLES[s.provider]}\n${t("Click to open the window")}`} onClick={() => send({ type: 'openSession', id: s.id })}
         className="press flex h-[44px] w-full items-center gap-[11px] rounded-xl bg-white/6 px-2.5 text-left group-hover:bg-white/12">
         <StatusOrb status={s.status} provider={s.provider} size={30} />
         <span className="min-w-0 flex-1">
@@ -146,8 +150,8 @@ const Row = memo(function Row({ session: s, showActivity, index, total }: { sess
           <span className="mt-px block text-[11.5px] text-secondary" style={urgent ? { color: STATUS_TINT[s.status] } : undefined}><Middle>{subtitle}</Middle></span>
         </span>
         <span className="shrink-0 text-right text-[11.5px] font-semibold tabular-nums group-hover:hidden" style={{ color: STATUS_TINT[s.status] }}>
-          {isActive(s) && s.turnStartedAt ? <Elapsed since={s.turnStartedAt} /> : STATUS_TITLE[s.status]}
-          {s.contextPercent !== undefined && <span className="block text-[10.5px] font-normal text-tertiary">context {Math.round(s.contextPercent)}%</span>}
+          {isActive(s) && s.turnStartedAt ? <Elapsed since={s.turnStartedAt} /> : t(STATUS_TITLE[s.status])}
+          {s.contextPercent !== undefined && <span className="block text-[10.5px] font-normal text-tertiary">{t("context")} {Math.round(s.contextPercent)}%</span>}
         </span>
         <span className="hidden shrink-0 text-secondary group-hover:block"><Symbol name="open" size={11} /></span>
       </button>
@@ -160,6 +164,7 @@ export function Elapsed({ since }: { since: number }) { return <>{clock((useNow(
 const ROW_HEIGHT = 27
 let shortTime: Intl.DateTimeFormat | undefined, shortDate: Intl.DateTimeFormat | undefined
 const HistoryList = memo(function HistoryList() {
+  const t = useText()
   const entries = useKnotch(s => s.agents.history)
   const { first, end: endIndex, scroll } = useRowWindow(entries.length, ROW_HEIGHT, 24)
   if (!entries.length) return <Empty symbol="history" title="No history yet">Finished tasks are kept on this computer only.</Empty>
@@ -173,7 +178,7 @@ const HistoryList = memo(function HistoryList() {
         const end = new Date(e.endedAt)
         return (
           <li key={e.id} aria-posinset={first + i + 1} aria-setsize={entries.length} className="flex items-center gap-[9px] px-2.5" style={{ height: ROW_HEIGHT }}>
-            <ProviderIcon provider={e.provider} size={16} /><span role="img" aria-label={STATUS_TITLE[e.outcome]} className="size-1.5 rounded-full" style={{ background: STATUS_TINT[e.outcome] }} />
+            <ProviderIcon provider={e.provider} size={16} /><span role="img" aria-label={t(STATUS_TITLE[e.outcome])} className="size-1.5 rounded-full" style={{ background: STATUS_TINT[e.outcome] }} />
             <span className="max-w-[38%] truncate text-[12.5px] font-semibold">{e.project}</span><span className="min-w-0 flex-1 truncate text-secondary">{e.message ?? PROVIDER_TITLES[e.provider]}</span>
             <span className="text-secondary">{elapsed((e.endedAt - e.startedAt) / 1000)}</span>
             <span className="text-tertiary">{(end.toDateString() === today ? time : date).format(end)}</span>
@@ -189,6 +194,7 @@ const HistoryList = memo(function HistoryList() {
 
 /** Shows the whole command; nothing is approved without a click. */
 function Permission({ request: r, more }: { request: PermissionRequest; more: number }) {
+  const t = useText()
   const session = useKnotch(s => s.agents.sessions.find(x => x.id === `${r.provider}:${r.sessionID}`)), now = useNow()
   // A click meant for whatever was here a moment ago must not approve anything.
   const [ready, setReady] = useState(false)
@@ -198,14 +204,14 @@ function Permission({ request: r, more }: { request: PermissionRequest; more: nu
     <>
       <div className="flex shrink-0 items-center gap-2">
         <StatusOrb status="waiting" provider={r.provider} size={24} />
-        <span className="max-w-[60%] truncate text-[12.5px] font-semibold" title={`${r.tool} in ${project(session, r.provider)}`}>{r.tool} in {project(session, r.provider)}</span>
+        <span className="max-w-[60%] truncate text-[12.5px] font-semibold" title={`${r.tool} ${t("in")} ${project(session, r.provider)}`}>{r.tool} {t("in")} {project(session, r.provider)}</span>
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-secondary">{r.reason}</span>
-        {more > 0 && <span className="text-[11px] font-medium text-yellow">+{more} queued</span>}
-        <span title={`After that, the question goes back to ${PROVIDER_TITLES[r.provider]}`} className="text-[11px] text-tertiary tabular-nums">{clock(Math.ceil((r.deadline - now) / 1000))}</span>
+        {more > 0 && <span className="text-[11px] font-medium text-yellow">+{more} {t("queued")}</span>}
+        <span title={`${t("After that, the question goes back to")} ${PROVIDER_TITLES[r.provider]}`} className="text-[11px] text-tertiary tabular-nums">{clock(Math.ceil((r.deadline - now) / 1000))}</span>
       </div>
-      <pre tabIndex={0} aria-label="Full request" className="scroll min-h-0 flex-1 rounded-[9px] bg-fill p-[9px] font-mono text-[11.5px] break-words whitespace-pre-wrap select-text">{r.detail}</pre>
+      <pre tabIndex={0} aria-label={t('Full request')} className="scroll min-h-0 flex-1 rounded-[9px] bg-fill p-[9px] font-mono text-[11.5px] break-words whitespace-pre-wrap select-text">{r.detail}</pre>
       <div className="flex shrink-0 gap-2">
-        <Pill onClick={() => decide('defer')}>Answer in {PROVIDER_TITLES[r.provider]}</Pill><span className="flex-1" />
+        <Pill onClick={() => decide('defer')}>{t('Answer in')} {PROVIDER_TITLES[r.provider]}</Pill><span className="flex-1" />
         <Pill kind="deny" disabled={!ready} onClick={() => decide('deny')}>Deny</Pill><Pill kind="allow" disabled={!ready} onClick={() => decide('allow')}>Allow once</Pill>
       </div>
     </>

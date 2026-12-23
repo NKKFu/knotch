@@ -9,7 +9,7 @@ import './style.css'
 import { Elapsed, Panel } from './Panel'
 import { StatusOrb, Swap, Symbol } from './parts'
 import { play } from './sounds'
-import { connect, send, useKnotch } from './state'
+import { connect, send, useKnotch, useText } from './state'
 import { Surface } from './Surface'
 
 function Overlay() {
@@ -120,13 +120,14 @@ function Sides() {
   )
 }
 function Summary({ active, waiting, finished, status, since }: AgentStrip) {
+  const t = useText()
   if (!status) return null
-  if (waiting) return <span style={{ color: TINT.yellow }}>{waiting === 1 ? 'Your turn' : `${waiting} waiting`}</span>
+  if (waiting) return <span style={{ color: TINT.yellow }}>{waiting === 1 ? t('Your turn') : `${waiting} ${t('waiting')}`}</span>
   if (!active && finished <= 1 && status === 'done') return <span style={{ color: TINT.green }}><Symbol name="check" size={11} /></span>
   if (!active && finished <= 1 && status === 'error') return <span style={{ color: TINT.red }}><Symbol name="alert" size={12} /></span>
   // Some finished, others are still going.
-  if (finished) return <span className="flex items-center gap-[3px]" style={{ color: TINT.green }}><Symbol name="check" size={9} />{finished} of {active + finished}</span>
-  return <span style={{ color: STATUS_TINT[status] }}>{active > 1 ? `${active} active` : since ? <Elapsed since={since} /> : null}</span>
+  if (finished) return <span className="flex items-center gap-[3px]" style={{ color: TINT.green }}><Symbol name="check" size={9} />{finished} {t("of")} {active + finished}</span>
+  return <span style={{ color: STATUS_TINT[status] }}>{active > 1 ? `${active} ${t("active")}` : since ? <Elapsed since={since} /> : null}</span>
 }
 
 const NOTICE_SYMBOL = { done: 'check', waiting: 'hand', error: 'alert' } as const

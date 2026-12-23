@@ -2,6 +2,8 @@ export type Phase = 'idle' | 'live' | 'hover' | 'notification' | 'expanded'
 
 export interface Prefs {
   // General
+  language: 'en' | 'pt-BR'
+  autoUpdate: boolean
   hideWhenIdle: boolean
   /** 'builtIn', 'primary' or a display id. */
   display: string
@@ -105,7 +107,16 @@ export type SymbolName = 'agents' | 'sparkles' | 'history' | 'gear' | 'refresh' 
 /** Images read from this computer. Symbol sizes are relative to the font size. */
 export interface Art { apps: Partial<Record<Provider, string>>; symbols: Partial<Record<SymbolName, { width: number; height: number; image: string }>> }
 
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'failed' | 'manual'
+  version?: string
+  percent?: number
+  installer?: boolean
+}
+export type UpdateAction = 'check' | 'download' | 'install' | 'releases'
+
 export interface Snapshot {
+  update?: UpdateState
   platform: string
   version: string
   metrics: Metrics
@@ -118,6 +129,7 @@ export interface Snapshot {
   agents: AgentsState
   /** Settings receives just the count, without private session data. */
   historyCount?: number
+  pendingCount?: number
   art: Art
 }
 
@@ -140,6 +152,7 @@ export type Command =
 
 export interface DisplayInfo { id: string; label: string }
 export interface KnotchAPI {
+  update(action: UpdateAction): Promise<void>
   snapshot(): Promise<Snapshot>
   onPatch(listener: (patch: StatePatch) => void): () => void
   onPrepare(listener: () => void): () => void

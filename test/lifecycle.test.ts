@@ -74,7 +74,7 @@ it('coalesces changes without transferring history, unrelated fields or private 
   await tick()
   expect(patches).toEqual([{ agents: { fetchingUsage: true, problem: 'offline' }, phase: 'live' }])
   expect(settingsPatch(patches[0]!)).toEqual({ agents: { problem: 'offline' } })
-  expect(settingsPatch({ agents: { sessions: [], pending: [], history: [] }, notice: null })).toEqual({ historyCount: 0 })
+  expect(settingsPatch({ agents: { sessions: [], pending: [], history: [] }, notice: null })).toEqual({ historyCount: 0, pendingCount: 0 })
   hub.set({ agents: { ...hub.state.agents } })
   await tick()
   expect(patches).toHaveLength(1)
