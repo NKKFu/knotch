@@ -116,7 +116,10 @@ export class AgentService {
     await Promise.all(this.hub.state.agents.tools.map(async p => {
       if (p === 'opencode') { const note = openCodeToday(openCodeDatabase()); if (note) this.store.setNote(p, note); return }
       const windows = await fetchUsage(p, this.folder).catch(() => null)
-      if (windows && this.hub.state.prefs.agentProviders.includes(p)) this.store.setUsage(p, windows, Date.now())
+      if (!this.hub.state.prefs.agentProviders.includes(p)) return
+      if (windows) this.store.setUsage(p, windows, Date.now())
+      // Cursor and Gemini have no limits to ask for.
+      if (p === 'claude' || p === 'codex' || p === 'antigravity') this.store.setNote(p, windows ? [] : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable'])
     }))
     this.store.setFetching(false)
   }

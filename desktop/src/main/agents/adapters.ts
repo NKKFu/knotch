@@ -48,7 +48,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
   },
   antigravity: {
     features: { activity: true, waiting: true, approvals: false, usage: true },
-    note: 'Shows up without setup, with every step and when it waits for you. The answer can only be given in Antigravity. Limits come from the agy usage command.',
+    note: 'Shows up without setup, with every step and when it waits for you. The answer can only be given in Antigravity. Limits come from the open app, or from the agy command.',
     installed: () => !!findTool('agy') || macApp('Antigravity') || elsewhere(join(geminiHome(), 'antigravity')),
     session: p => str(p['rootConversationId']) ?? str(p['conversationId']), cwd: p => str(p['cwd']) ?? first(p['workspacePaths']),
     events(p) {

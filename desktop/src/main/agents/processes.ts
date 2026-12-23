@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { delimiter, extname, join } from 'node:path'
 import type { Provider, UsageWindow } from '@shared/types'
 import { writeSecure } from '../files'
-import { parseAntigravityUsage } from './antigravity'
+import { antigravityAppUsage, parseAntigravityUsage } from './antigravity'
 import { parseClaudeUsage } from './claude'
 import { parseCodexUsage } from './codex'
 
@@ -151,8 +151,9 @@ export function findTool(name: string): string | undefined {
 
 export const queryFolder = (folder: string) => join(folder, 'query')
 
-/** Asks the tool itself for its limits, with its official command and its own login. No model is called. */
+/** Asks the tool itself for its limits: Antigravity's open app, or the tool's official command with its own login. No model is called. */
 export async function fetchUsage(provider: Provider, folder: string): Promise<UsageWindow[] | null> {
+  if (provider === 'antigravity') { const windows = await antigravityAppUsage(); if (windows) return windows }
   const tool = findTool(provider === 'antigravity' ? 'agy' : provider), cwd = queryFolder(folder)
   if (!tool || !['claude', 'codex', 'antigravity'].includes(provider)) return null
   mkdirSync(cwd, { recursive: true })

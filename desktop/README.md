@@ -17,7 +17,7 @@ The ring around each icon shows its state: purple while thinking, blue while usi
 | Tool | Without setup | With its hooks or plugin | Usage |
 | --- | --- | --- | --- |
 | Claude Code, Codex | Sessions and steps | Waiting and approvals | Plan limits |
-| Antigravity | Sessions, steps and waiting | More immediate steps | Plan limits, when its `agy` command is installed |
+| Antigravity | Sessions, steps and waiting | More immediate steps | Plan limits, while its app is open or with its `agy` command |
 | OpenCode 2.x | Sessions and steps | Waiting and approvals | Tokens and cost today |
 | Cursor | Nothing | Sessions and steps | Not published |
 | Gemini CLI | Nothing | Sessions, steps and waiting | Not published |
@@ -47,7 +47,7 @@ npm run dev
 - **Position.** macOS gives the exact notch size to its own scripting tool, `osascript`. The window never changes size: it lets clicks through except where Knotch is drawn.
 - **Sessions.** Read from the tools' local logs in `~/.claude`, `~/.codex` and `~/.gemini`, from OpenCode's session tables, and from the state of the latest steps in Antigravity's database. Only the tool name and its target are used, with secrets hidden.
 - **Approvals.** The hooks run a small script on Knotch's own Electron, which talks to the app over a Unix socket, or a named pipe on Windows. If Knotch is closed, the agent asks as usual.
-- **Limits.** Asked to each tool's own command (`claude -p /usage`, `codex app-server`, `agy usage`). Knotch reads no credentials.
+- **Limits.** Asked to each tool's own command (`claude -p /usage`, `codex app-server`, `agy usage`), with the tool's own login. Antigravity's open app is asked directly, through its local server: Knotch reads the port and key the app leaves in `~/.gemini/antigravity/daemon`, uses the key only for that request on this computer and does not keep it. This is not a documented interface, so an update of Antigravity may stop it. No account credentials are read.
 
 ## Limits of this version
 

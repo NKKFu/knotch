@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backgroundTask, ClaudeWatcher, parseRecord, replyEnd } from '../src/main/agents/claude'
 import { reduce } from '../src/main/agents/reducer'
 import { ADAPTERS } from '../src/main/agents/adapters'
-import { antigravityEvent, antigravityWaiting, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
+import { createServer } from 'node:http'
+import { antigravityAppUsage, antigravityEvent, antigravityState, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
 import { providerOf } from '../src/main/agents/processes'
@@ -100,6 +101,52 @@ describe('Antigravity', () => {
     expect(antigravityEvent('{')).toBeNull(); expect(antigravityEvent('null')).toBeNull()
     expect(parseAntigravityUsage('{"command":{"data":{"groups":[{"name":"G","buckets":[{"window":"weekly","remaining_fraction":0.75}]}]}}}')).toEqual([{ label: 'Weekly', group: 'G', usedPercent: 25, resetsAt: undefined }])
   })
+  it('tells when the work stopped at the quota or was cancelled, and when it goes on', async () => {
+    const root = join(temp(), 'antigravity'), logs = join(root, 'brain/c1/.system_generated/logs'), seen: AgentEvent[] = [], last = () => seen.at(-1)?.kind
+    mkdirSync(logs, { recursive: true }); mkdirSync(join(root, 'conversations'))
+    writeFileSync(join(logs, 'transcript.jsonl'), line({ type: 'USER_INPUT' }))
+    const path = join(root, 'conversations/c1.db'), db = new DatabaseSync(path)
+    db.exec('pragma journal_mode = wal; create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)')
+    const add = db.prepare('insert into steps values (?, ?, ?, ?)')
+    add.run(1, 132, 3, Buffer.from('all about a quota')) // Only the error itself counts.
+    const w = new AntigravityWatcher(join(root, '..'), e => seen.push(e))
+    stop = () => { w.stop(); db.close() }
+    await w.start()
+    await until(() => seen.some(e => e.kind.type === 'turnStarted'))
+    expect(antigravityState(path)).toBeNull()
+    add.run(2, 17, 3, Buffer.from([0, 1, ...Buffer.from('Individual quota reached'), 0]))
+    await until(() => last()?.type === 'failed')
+    expect(last()).toEqual({ type: 'failed', message: 'Usage limit reached' })
+    appendFileSync(join(logs, 'transcript.jsonl'), line({ type: 'USER_INPUT', created_at: new Date().toISOString() })); add.run(3, 14, 3, null)
+    await until(() => last()?.type === 'turnStarted')
+    add.run(4, 17, 3, Buffer.from('Other'))
+    expect(antigravityState(path)).toEqual({ type: 'failed', message: 'The task stopped with an error' })
+    add.run(5, 21, 6, null)
+    await until(() => last()?.type === 'interrupted')
+  }, 20000)
+  it('asks the open app for its limits, and only with the key it left', async () => {
+    const home = temp(), folder = join(home, 'antigravity/daemon'), asked: (string | undefined)[] = []
+    const server = createServer((q, r) => {
+      asked.push(q.url); const ok = q.headers['x-codeium-csrf-token'] === 'key' && q.method === 'POST'
+      r.writeHead(ok ? 200 : 401).end(JSON.stringify({ response: { groups: [{ displayName: 'Gemini Models', buckets: [
+        { window: '5h', remainingFraction: 0.25, resetTime: '2026-01-01T00:00:00Z' }, { window: 'weekly', remainingFraction: 0, resetTime: '2026-01-02T00:00:00Z' }, { window: 'unknown', resetTime: '2026-01-02T00:00:00Z' }] }] } }))
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    stop = () => server.close()
+    const httpPort = (server.address() as { port: number }).port, write = (o: object) => writeFileSync(join(folder, 'hub.json'), JSON.stringify({ pid: process.pid, httpPort, csrfToken: 'key', ...o }))
+    expect(await antigravityAppUsage(home)).toBeNull()
+    mkdirSync(folder, { recursive: true }); write({ pid: 99999999 })
+    expect(await antigravityAppUsage(home)).toBeNull()
+    write({ httpPort: '1@example.com' })
+    expect(await antigravityAppUsage(home)).toBeNull()
+    writeFileSync(join(folder, 'broken.json'), '{')
+    expect(asked).toEqual([])
+    write({ csrfToken: 'old' })
+    expect(await antigravityAppUsage(home)).toBeNull()
+    write({})
+    expect(await antigravityAppUsage(home)).toEqual([
+      { label: '5 hours', group: 'Gemini Models', usedPercent: 75, resetsAt: Date.parse('2026-01-01') }, { label: 'Weekly', group: 'Gemini Models', usedPercent: 100, resetsAt: Date.parse('2026-01-02') }])
+  })
   it('follows an open conversation, with its title and folder', async () => {
     const root = join(temp(), 'antigravity'), logs = join(root, 'brain/c1/.system_generated/logs'), seen: AgentEvent[] = []
     mkdirSync(logs, { recursive: true }); mkdirSync(join(root, 'presence'))
@@ -120,12 +167,12 @@ describe('Antigravity', () => {
     mkdirSync(logs, { recursive: true }); mkdirSync(join(root, 'conversations'))
     writeFileSync(join(logs, 'transcript.jsonl'), line({ type: 'USER_INPUT' }))
     const path = join(root, 'conversations/c1.db'), db = new DatabaseSync(path)
-    db.exec('pragma journal_mode = wal; create table steps (idx integer primary key, step_type integer, status integer)')
-    const step = db.prepare('insert or replace into steps values (?, ?, ?)')
+    db.exec('pragma journal_mode = wal; create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)')
+    const step = db.prepare('insert or replace into steps (idx, step_type, status) values (?, ?, ?)')
     step.run(0, 132, 9) // Abandoned long ago.
     for (let i = 1; i < 20; i++) step.run(i, 132, 3)
-    expect(antigravityWaiting(path)).toBeNull()
-    expect(antigravityWaiting('/missing')).toBeNull()
+    expect(antigravityState(path)).toBeNull()
+    expect(antigravityState('/missing')).toBeNull()
     const w = new AntigravityWatcher(join(root, '..'), e => seen.push(e))
     stop = () => { w.stop(); db.close() }
     await w.start()
@@ -140,7 +187,7 @@ describe('Antigravity', () => {
     step.run(20, 132, 3)
     await until(() => kinds().includes('thinking'))
     step.run(21, 138, 9)
-    expect(antigravityWaiting(path)).toBe('Has a question for you')
+    expect(antigravityState(path)).toEqual({ type: 'waiting', reason: 'Has a question for you' })
   }, 15000)
 })
 
