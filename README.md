@@ -26,14 +26,14 @@ Knotch sits at the top of one display, around the camera housing on a MacBook or
 
 ## Download
 
-| Platform | Install v0.3.0 | Portable download |
+| Platform | Install v0.4.0 | Portable download |
 | --- | --- | --- |
-| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-mac-arm64.dmg)** | — |
-| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-mac-x64.dmg)** | — |
-| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-win-x64.zip) |
-| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-linux-x64.tar.gz) |
+| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.0/Knotch-Desktop-0.4.0-mac-arm64.dmg)** | — |
+| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.0/Knotch-Desktop-0.4.0-mac-x64.dmg)** | — |
+| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.4.0/Knotch-Desktop-0.4.0-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.4.0/Knotch-Desktop-0.4.0-win-x64.zip) |
+| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.4.0/Knotch-Desktop-0.4.0-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.4.0/Knotch-Desktop-0.4.0-linux-x64.tar.gz) |
 
-[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.3.0/SHA256SUMS.txt)
+[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.4.0/SHA256SUMS.txt)
 
 - **macOS** — Open the DMG and drag Knotch Desktop to Applications. The Mac builds use ad hoc signatures without Apple notarization.
 - **Windows** — Run the installer or extract the entire ZIP. The Windows builds are unsigned.
