@@ -3,6 +3,7 @@ import { shell } from 'electron'
 import { PROVIDERS, type AgentSession, type Decision, type Provider } from '@shared/types'
 import type { Hub } from '../hub'
 import { ADAPTERS } from './adapters'
+import { ClaudeRemoteSessions } from './claude-remote'
 import { KNOTCH_HOME } from './hooks'
 import { Monitor } from './monitor'
 import { agentPid, fetchUsage, focusProcess, insideApp, openApp, queryFolder, runningTools } from './processes'
@@ -28,6 +29,7 @@ export function chatLink(s: Pick<AgentSession, 'provider' | 'host' | 'sessionID'
 /** Connects the tools' logs and hooks to the store. */
 export class AgentService {
   private monitor: Monitor
+  private claudeRemote: ClaudeRemoteSessions
   private opening?: NodeJS.Timeout
   private stopped = false
   private server: HookServer
@@ -37,6 +39,7 @@ export class AgentService {
   private looking?: NodeJS.Timeout
   constructor(private hub: Hub, private store: AgentStore, private folder: string, private control: (args: string[]) => string) {
     this.monitor = new Monitor(queryFolder(folder), events => this.store.applyBatch(events), message => this.store.setProblem(message))
+    this.claudeRemote = new ClaudeRemoteSessions(events => this.store.applyBatch(events))
     this.server = new HookServer(KNOTCH_HOME, (m, r) => this.receive(m, r))
   }
   async start(): Promise<void> {
@@ -51,6 +54,7 @@ export class AgentService {
     clearTimeout(this.opening)
     clearInterval(this.looking)
     this.monitor.stop()
+    this.claudeRemote.clear()
     this.store.deferAll()
     this.server.stop()
   }
@@ -59,6 +63,7 @@ export class AgentService {
   update(): void {
     const { agentProviders: wanted, agentPassive } = this.hub.state.prefs
     this.monitor.update(agentPassive ? wanted : [])
+    if (!agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
     for (const p of PROVIDERS) if (!wanted.includes(p)) this.store.removeAll(p)
     this.asked = 0
     this.lastCheck = 0
@@ -102,10 +107,17 @@ export class AgentService {
   setVisible(on: boolean): void {
     clearInterval(this.looking)
     clearTimeout(this.opening)
-    if (!on) { this.store.markSeen(); return }
+    if (!on) {
+      this.store.markSeen()
+      // Opening a session collapses the panel before looking the row up.
+      setImmediate(() => { if (this.hub.state.phase !== 'expanded') this.claudeRemote.clear() })
+      return
+    }
     // Keep process checks, disk writes and provider launches out of the first frames.
     const check = async () => {
       if (this.stopped || this.hub.state.phase !== 'expanded') return
+      const { agentPassive, agentProviders } = this.hub.state.prefs
+      if (process.platform === 'win32' && agentPassive && agentProviders.includes('claude')) void this.claudeRemote.refresh()
       await this.look()
       if (this.hub.state.phase === 'expanded' && Date.now() - this.asked > 180000) void this.refreshUsage(true)
     }

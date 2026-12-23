@@ -89,7 +89,7 @@ const portuguese: Readonly<Record<string, string>> = {
   "Clear": "Limpar",
   "Tracking": "Monitoramento",
   "Detect sessions without any setup": "Detectar sessões automaticamente",
-  "Reads each tool's local logs: state, folder and step. Conversation text is discarded.": "Lê o estado, a pasta e a etapa nos registros locais de cada ferramenta. O texto das conversas é descartado.",
+  "Reads local session activity. On Windows, it also checks the visible Claude Desktop view for Remote Control.": "Lê a atividade das sessões locais. No Windows, também verifica se a sessão visível no Claude Desktop usa o Remote Control.",
   "Show agents beside the notch": "Mostrar agentes nas laterais do recorte",
   "Show commands and files in use": "Mostrar comandos e arquivos em uso",
   "Knotch masks common secret formats. Approval cards show the full request.": "O Knotch oculta formatos comuns de dados sigilosos. Pedidos de aprovação mostram a solicitação completa.",

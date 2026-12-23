@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backgroundTask, ClaudeWatcher, parseRecord, replyEnd } from '../src/main/agents/claude'
 import { ClaudeDesktopSessions } from '../src/main/agents/claude-desktop'
+import { ClaudeRemoteSessions, parseClaudeRemoteSnapshot } from '../src/main/agents/claude-remote'
 import { reduce } from '../src/main/agents/reducer'
 import { ADAPTERS } from '../src/main/agents/adapters'
 import { createServer } from 'node:http'
@@ -29,6 +30,28 @@ afterEach(() => { stop?.(); stop = undefined })
 it('only identifies Claude sign-out from an explicit authentication status', () => {
   expect(claudeSignedOut('{"loggedIn":false}')).toBe(true)
   for (const result of ['{"loggedIn":true}', '{}', 'null', '', 'Timed out']) expect(claudeSignedOut(result)).toBe(false)
+})
+
+it('tracks the open Claude Remote Control view without reviving a closed panel', async () => {
+  const row = { session: 'session_1234567890', title: 'Example Remote Control session', pid: 123 }
+  expect(parseClaudeRemoteSnapshot(JSON.stringify([row, { ...row, session: 'local-example' }, { ...row, pid: -1 }]))).toEqual([row])
+  expect(parseClaudeRemoteSnapshot('not a snapshot')).toBeNull()
+  const events: AgentEvent[] = [], read = vi.fn().mockResolvedValue([row])
+  const remote = new ClaudeRemoteSessions(batch => events.push(...batch), read)
+  await remote.refresh()
+  await remote.refresh()
+  expect(events.map(event => event.kind.type)).toEqual(['thinking', 'info'])
+  read.mockResolvedValueOnce([])
+  await remote.refresh()
+  expect(events.at(-1)).toMatchObject({ sessionID: row.session, kind: { type: 'sessionEnded' } })
+
+  let finish!: (rows: typeof row[]) => void
+  read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const pending = remote.refresh()
+  remote.clear()
+  finish([row])
+  await pending
+  expect(events).toHaveLength(3)
 })
 
 it('follows current Claude Desktop turns without reviving history or duplicating the CLI registry', () => {
