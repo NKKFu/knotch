@@ -1,0 +1,53 @@
+# Build output
+build/
+dist/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.profraw
+*.dmg
+
+# System
+.DS_Store
+
+# Certificates and signing
+*.p12
+*.pem
+*.key
+*.p8
+*.pfx
+*.cer
+*.crt
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+id_rsa*
+id_ed25519*
+
+# Logs and diagnostics
+*.log
+*.trace
+*.xcresult
+*.crash
+*.ips
+*.dSYM
+*.dSYM.zip
+
+# Local secrets
+.env*
+!.env.example
+.netrc
+secrets.json
+credentials.json
+auth.json
+
+# Local AI configuration
+.claude/settings.local.json
+
+# Data the app keeps about its user
+agent-history.json
