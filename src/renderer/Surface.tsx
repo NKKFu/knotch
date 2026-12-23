@@ -10,7 +10,7 @@ function sample(m: Morph, t: number): { values: number[]; speeds: number[] } {
   return { values: pairs.map(([offset], i) => m.to[i]! + offset), speeds: pairs.map(([, v]) => v) }
 }
 
-const FRAME = 1 / 60, SHADOW_FADE = 250
+const FRAME = 1 / 120, SHADOW_FADE = 250
 type Part = [keyof Pieces, HTMLElement]
 const durationOf = (spring: Spring, from: number[], to: number[], speeds: number[]) =>
   Math.max(...to.map((v, i) => settling(spring, from[i]! - v, speeds[i]!)))
@@ -42,8 +42,8 @@ function buildRuns(parts: Part[], m: Morph) {
 }
 
 /** Only the transforms move. Interruptions preserve position and velocity. */
-export function Surface({ shape, panel, springFor, elevated, edge, hidden, children }: {
-  shape: Shape; panel: Shape; springFor: (growing: boolean) => Spring; elevated: boolean; edge: string; hidden: boolean; children: ReactNode
+export function Surface({ shape, panel, springFor, elevated, edge, hidden, instant, children }: {
+  shape: Shape; panel: Shape; springFor: (growing: boolean) => Spring; elevated: boolean; edge: string; hidden: boolean; instant?: boolean; children: ReactNode
 }) {
   const nodes = useRef<Partial<Record<keyof Pieces, HTMLElement | null>>>({}), outline = useRef<SVGSVGElement>(null), line = useRef<SVGPathElement>(null)
   const morph = useRef<Morph | null>(null), current = useRef(shape), runs = useRef<Animation[]>([])
@@ -88,7 +88,7 @@ export function Surface({ shape, panel, springFor, elevated, edge, hidden, child
       outline.current!.style.opacity = '1'
     }
     for (const [name, node] of all) node.style.transform = rest[name]
-    if (duration < 0.02 || matchMedia('(prefers-reduced-motion: reduce)').matches) { settle(); return }
+    if (instant || duration < 0.02 || matchMedia('(prefers-reduced-motion: reduce)').matches) { settle(); return }
 
     const m: Morph = { from: values, velocity: speeds, to, spring, duration }
     const cached = prepared.current

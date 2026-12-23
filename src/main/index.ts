@@ -141,6 +141,11 @@ async function main(): Promise<void> {
       case 'expand': overlay.expand(); break
       case 'collapse': overlay.collapse(); break
       case 'pin': overlay.pin(c.on); break
+      case 'resize':
+        if (c.edge !== null && !['left', 'right', 'bottom'].includes(c.edge)) break
+        overlay.resize(c.edge)
+        if (!c.edge) file.schedule(hub.state.prefs)
+        break
       case 'openSettings': overlay.collapse(); openSettings(c.pane); break
       case 'decide': if (['allow', 'deny', 'defer'].includes(c.decision)) store.decide(c.id, c.decision); break
       case 'openSession': void openSession(c.id); break

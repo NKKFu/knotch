@@ -4,7 +4,7 @@ import { baseName, clock, elapsed, untilReset, usagePercent } from '@shared/form
 import { expandedSize } from '@shared/geometry'
 import { extraHeight, isActive } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
-import { PROVIDER_TITLES, type AgentSession, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
+import { PROVIDER_TITLES, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { IconButton, Middle, Pill, ProviderIcon, Spinner, StatusOrb, Swap, Symbol } from './parts'
 import { send, useKnotch, useNow, useText } from './state'
 
@@ -20,7 +20,7 @@ export const Panel = memo(function Panel() {
   const size = expandedSize(metrics, prefs), request = pending[0]
   const side = (size.width - metrics.notch.width) / 2
   return (
-    <div className="flex flex-col" style={{ width: size.width, height: size.height + extra }}>
+    <div className="relative flex flex-col" style={{ width: size.width, height: size.height + extra }}>
       <header className="flex shrink-0 items-center pt-[3px]" style={{ height: Math.max(metrics.notch.height, 30) + 3 }}>
         <div role="tablist" className="pl-[14px]" style={{ width: side }}>
           <button type="button" role="tab" aria-selected aria-label={t('Agents')} title={t('Agents')} onClick={() => setHistory(false)} className="grid h-[23px] w-[30px] place-items-center rounded-full bg-fill-strong"><Symbol name="agents" size={12} /></button>
@@ -43,15 +43,33 @@ export const Panel = memo(function Panel() {
           </Swap>
         </div>
       </main>
-      <footer className="flex h-7 shrink-0 items-center justify-center text-[10px] font-medium">
+      <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[10px] font-medium">
         <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
           className={`press group flex h-5 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
           {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full bg-white transition-transform duration-200 ${pinned ? 'translate-x-2' : ''}`} /></span>
         </button>
       </footer>
+      <Grip edge="left" /><Grip edge="right" /><Grip edge="bottom" />
     </div>
   )
 })
+
+/** What resizes the panel while held: the side borders change the width, the divider the height. */
+const GRIPS = {
+  left: 'top-10 bottom-4 left-0 w-2 cursor-ew-resize',
+  right: 'top-10 right-0 bottom-4 w-2 cursor-ew-resize',
+  // Over the divider above "Keep open", which lights up to show it can be held.
+  bottom: 'right-[18px] bottom-6 left-[18px] h-2 cursor-ns-resize after:absolute after:inset-x-0 after:bottom-[3px] after:h-px after:bg-white/40 after:opacity-0 hover:after:opacity-100 active:after:opacity-100'
+}
+function Grip({ edge }: { edge: Edge }) {
+  const t = useText()
+  const release = () => send({ type: 'resize', edge: null })
+  return (
+    <span role="separator" aria-orientation={edge === 'bottom' ? 'horizontal' : 'vertical'} aria-label={t('Drag to resize')} title={t('Drag to resize')} className={`absolute touch-none ${GRIPS[edge]}`}
+      onPointerDown={e => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); send({ type: 'resize', edge }) }}
+      onPointerUp={release} onLostPointerCapture={release} onPointerMove={e => { if (!e.buttons && e.currentTarget.hasPointerCapture(e.pointerId)) release() }} />
+  )
+}
 
 function Segment({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
   return <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`h-[21px] rounded-full px-[9px] text-[11.5px] font-semibold ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-secondary'}`}>{children}</button>

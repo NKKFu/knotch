@@ -123,6 +123,8 @@ export interface Snapshot {
   pinned: boolean
   /** Hidden for a moment, to reach what is behind. */
   peeking: boolean
+  /** The panel is being dragged by a corner: it follows the cursor without springs. */
+  resizing?: boolean
   notice: Notice | null
   prefs: Prefs
   agents: AgentsState
@@ -139,11 +141,14 @@ export type StatePatch = Partial<Omit<Snapshot, 'agents'>> & {
   sessionChanges?: [index: number, session: AgentSession][]
 }
 
+export type Edge = 'left' | 'right' | 'bottom'
 export type Decision = 'allow' | 'deny' | 'defer'
 /** Everything the interface can ask the main process to do. */
 export type Command =
   | { type: 'click' } | { type: 'expand' } | { type: 'collapse' } | { type: 'quit' }
   | { type: 'pin'; on: boolean }
+  /** Drag of a border: the sides change the width, the bottom the height; `null` releases it. */
+  | { type: 'resize'; edge: Edge | null }
   | { type: 'openSettings'; pane?: string }
   | { type: 'decide'; id: string; decision: Decision }
   | { type: 'openSession'; id: string } | { type: 'openTool'; provider: Provider } | { type: 'removeSession'; id: string }

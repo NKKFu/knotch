@@ -33,10 +33,11 @@ button { cursor: default; }
 
 /* Transitions instead of keyframes: reversing one halfway continues from where it is. */
 .emerge { transform-origin: top; transition: opacity calc(0.18s / var(--speed)) var(--smooth), scale calc(0.18s / var(--speed)) var(--smooth); }
-.panel-layer { transform-origin: top; transition: opacity calc(0.14s / var(--speed)) ease-out; }
+/* Content emerges from the notch, as in the native app: blur, scale and opacity anchored at the top. */
+.panel-layer { transform-origin: top; transition: opacity calc(0.3s / var(--speed)) var(--smooth), scale calc(0.3s / var(--speed)) var(--smooth), filter calc(0.3s / var(--speed)) var(--smooth); }
 .panel-layer[hidden] { display: none; }
-.panel-layer[inert] { visibility: hidden; opacity: 0.6; transition: none; pointer-events: none; }
-@starting-style { .panel-layer { opacity: 0.6; } }
+.panel-layer[inert] { visibility: hidden; opacity: 0; scale: 0.92; filter: blur(10px); transition: none; pointer-events: none; }
+@starting-style { .panel-layer { opacity: 0; scale: 0.92; filter: blur(10px); } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
 .fade { transition: opacity 0.3s var(--smooth), scale 0.37s var(--smooth); }

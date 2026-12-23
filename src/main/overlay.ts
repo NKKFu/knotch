@@ -1,8 +1,9 @@
 import { join } from 'node:path'
 import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
-import { enteredFromSide, expandedSize, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
+import { merge } from './prefs'
+import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
 import { extraHeight, MAX_ICONS, phaseOf, wingOf, wingWidth } from '@shared/phase'
-import type { Snapshot } from '@shared/types'
+import type { Edge, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { keepInPlace } from './mac'
 import { chooseDisplay, metricsOf, readNotches } from './displays'
@@ -19,6 +20,7 @@ export class Overlay {
   private bounds: Rectangle = { x: 0, y: 0, width: 0, height: 0 }
   private expanded = false
   private hovering = false
+  private drag: { edge: Edge; x: number; y: number; width: number; height: number } | null = null
   private interactive = false
   private hoverSince = 0
   private outsideSince = 0
@@ -152,8 +154,30 @@ export class Overlay {
     this.endPeek()
     this.refresh()
   }
+  /** Starts or ends a drag of a border. The cursor is followed from here, as the window resizes under it. */
+  resize(edge: Edge | null): void {
+    if (!edge) {
+      if (!this.drag) return
+      this.drag = null
+      // The pointer may end outside the new size: stay open until it has been over the panel again.
+      this.cursorEntered = false; this.outsideSince = 0; this.lastSample = undefined
+      this.hub.set({ resizing: false })
+    } else if (this.expanded) {
+      const { metrics, prefs } = this.hub.state, size = expandedSize(metrics, prefs), at = this.cursor()
+      this.drag = { edge, x: at.x, y: at.y, width: size.width, height: size.height - FOOTER }
+      this.hub.set({ resizing: true })
+    }
+  }
+  private dragTo(p: { x: number; y: number }): void {
+    const d = this.drag!, old = this.hub.state.prefs
+    // Centered under the notch: both sides move by the same amount, so the dragged one stays under the cursor.
+    const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + p.y - d.y) }
+      : { expandedWidth: Math.round(d.width + (d.edge === 'left' ? -2 : 2) * (p.x - d.x)) })
+    if (prefs.expandedWidth !== old.expandedWidth || prefs.expandedHeight !== old.expandedHeight) this.hub.set({ prefs })
+  }
   collapse(): void {
     if (this.hub.state.pinned) return
+    this.resize(null)
     if (this.expanded) this.lastWarmup = Date.now()
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
     this.refresh()
@@ -205,6 +229,7 @@ export class Overlay {
     const dx = p.x - (this.bounds.x + this.bounds.width / 2), depth = p.y - this.bounds.y
     const open = this.expanded
     const near = open || (depth >= -1 && depth < 160 && Math.abs(dx) < 620)
+    if (this.drag) { this.dragTo(p); return true }
 
     if (s.peeking) {
       if (depth >= -1 && isBehindBand(s.metrics, depth) && Math.abs(dx) < 2000) this.awaySince = 0

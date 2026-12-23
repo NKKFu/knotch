@@ -13,14 +13,14 @@ import { connect, send, useKnotch, useText } from './state'
 import { Surface } from './Surface'
 
 function Overlay() {
-  const { phase, metrics, prefs, notice, peeking, wing, extra, pending } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking }) => ({
-    phase, metrics, prefs, notice, peeking, wing: phase === 'expanded' ? 0 : wingOf(agents, prefs.agentCompact),
+  const { phase, metrics, prefs, notice, peeking, wing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing }) => ({
+    phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : wingOf(agents, prefs.agentCompact),
     extra: extraHeight(agents), pending: agents.pending.length > 0
   })))
   const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice ? notice.key : wing ? 'sides' : 'nothing'
   const panel = shapeFor('expanded', metrics, 0, prefs, extra)
   const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra)
-  const edge = open ? 'rgb(255 255 255 / .1)' : phase === 'notification' && notice ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
+  const edge = phase === 'notification' && notice ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ type: 'collapse' }) }
@@ -39,7 +39,7 @@ function Overlay() {
   }
   return (
       <div className="h-full" style={{ '--speed': Math.max(0.25, prefs.animationSpeed) } as CSSProperties} onWheel={wheel} onClick={open ? undefined : () => send({ type: 'click' })}>
-        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || phase === 'notification'} edge={edge} hidden={peeking}>
+        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || phase === 'notification'} edge={edge} hidden={peeking} instant={resizing}>
           <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'nothing' ? null : <Banner />}</Swap>
           {(open || !pending) && <PanelLayer open={open} />}
         </Surface>
