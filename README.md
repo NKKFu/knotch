@@ -1,141 +1,61 @@
-# Knotch
+# Knotch Desktop
 
-Knotch turns the MacBook notch into a small, live panel: music, AI coding agents, system stats, files, calendar and timers. It is a native macOS app written in Swift 6 with SwiftUI, AppKit and Core Animation. It has no account, no server and no telemetry.
+Knotch displays your AI coding sessions at the top of one screen. It fits around the camera housing on a MacBook and uses a small pill on other displays. The desktop app uses Electron, TypeScript and React on macOS, Windows and Linux.
 
-![A permission request from an agent, with example data](Docs/images/permission.png)
+Hover over the strip or click it to open the panel. Pin the panel to keep it open, or use the tray menu to open Settings. The icons show active sessions and tasks that finished while you were away. A yellow badge marks sessions that need an answer. On macOS you can approach along the menu bar to reach items behind the strip.
 
-## Contents
+## Run from source
 
-- [What it does](#what-it-does)
-- [Requirements](#requirements)
-- [Install](#install)
-- [Everyday use](#everyday-use)
-- [AI agents](#ai-agents)
-- [Privacy](#privacy)
-- [Scripting](#scripting)
-- [Development](#development)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
+Use Node.js 22.13+ or 24 LTS with npm. Run these commands at the repository root.
 
-## What it does
-
-| Tab | What you get |
-| --- | --- |
-| Music | Artwork, controls and position for anything that appears in Now Playing |
-| Agents | Running sessions, current step, plan limits and time until each limit resets |
-| System | CPU, memory, GPU, temperature, network, battery and disk |
-| Files | A shelf for files you drop on the notch; the originals never move |
-| Calendar | Upcoming events, reminders and a button to join video calls |
-| Time | Timer, stopwatch, Pomodoro and world clocks |
-| Clipboard | Searchable history, off by default |
-| Shortcuts | Apps, links, folders and Apple Shortcuts, plus an optional compact terminal |
-
-While the panel is closed, the sides of the notch show what is active: the current track, a timer, or one icon per agent session.
-
-## Requirements
-
-- macOS 15 or later
-- Apple Silicon
-- Xcode 26 or later, to build it (the package uses Swift tools 6.2)
-
-A physical notch is optional. Knotch can also run on other displays (Settings > General).
-
-## Install
-
-There is no prebuilt download yet, so you build it yourself:
-
-```bash
-git clone https://github.com/NKKFu/knotch.git
-cd knotch
-Scripts/dmg.sh
+```sh
+npm ci
+npm run dev
 ```
 
-The script creates `dist/Knotch-<version>.dmg`. Open it and drag Knotch to Applications.
+The first launch or build may download Electron. The macOS integration uses the prebuilt Koffi library. The app retains the existing Knotch Desktop application ID, preferences, history and hook location. If you used an earlier, separate Knotch app, disconnect its hooks and quit it before connecting this app. The two apps have separate settings. This edition focuses on the AI agent panel.
 
-The app is not notarized by Apple. It opens normally on the Mac that built it. On another Mac, macOS blocks the first launch: go to System Settings > Privacy & Security and choose **Open Anyway**.
+## Connect agents
 
-**Coming from Notch 1.5.0 or earlier?** This is the same app with a new name. Quit Notch first. On its first launch, Knotch moves your settings and history to the new folder. macOS treats it as a new app, so grant any permissions and turn on "Open at login" again. If you had connected agents, click **Update…** for each one in Settings > AI Agents. The Antigravity and OpenCode entries from before the rename have to be disconnected in the old version first.
+Open **Settings → AI agents** and enable the providers you use. Local tracking can work without hooks. Review each proposed change before connecting hooks or the OpenCode plugin. For Codex, review the entries in the CLI with `/hooks`. Some tools require a new session after changing their settings.
 
-## Everyday use
+| Tool | Local tracking | What connecting adds | Plan or usage data |
+| --- | --- | --- | --- |
+| Claude Code, Codex | Sessions and steps | Waiting and approvals | Plan limits |
+| Antigravity | Sessions, steps and waiting | Faster step updates | Limits via the running app or `agy` |
+| OpenCode 2.x | Sessions and steps | Waiting and approvals | Today's tokens and cost |
+| Cursor | Requires hooks | Sessions and steps | Unavailable |
+| Gemini CLI | Requires hooks | Sessions, steps and waiting | Unavailable |
 
-| To | Do this |
+**Approvals** apply to individual requests. Read the full action before choosing **Allow once**. If the app is unavailable, the request expires or you choose to answer in the tool, Knotch leaves the decision to the original tool. Automatic approval banners show the tool name. The full request is visible in the approval panel and may include sensitive data.
+
+**Plan limits** may invoke `claude -p /usage`, `codex app-server` or `agy usage` using the tool's existing login. These commands can contact their services. For a running Antigravity instance, Knotch can query its local daemon using the port and token from that instance's metadata. You can disable plan limits in Settings. Provider formats and local interfaces can change.
+
+## Local data
+
+- Preferences and task history live in Electron's application data directory for Knotch Desktop. History holds at most 500 entries, with a default retention of 14 days. You can clear it in Settings.
+- A background worker reads local session files and queries SQLite in read-only mode. Task metadata can contain project names and error messages. Redaction is best effort. Turn off command previews when sharing your screen.
+- The hooks use `~/.knotch-desktop/bin` and a local Unix socket or Windows named pipe. Long Unix paths use a private directory under `/tmp`. Knotch backs up existing provider configuration files in its application data directory before changing them.
+- The existing icon artwork and dependency notices are listed in [Third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Build and verify
+
+| Command | Purpose |
 | --- | --- |
-| Open the panel | Move the cursor onto the notch from below, click it, or swipe down on it with two fingers |
-| Change tabs | Click a tab icon or swipe sideways |
-| Close the panel | Move the cursor away or swipe up |
-| Keep it open | Turn on **Keep open** at the bottom of the panel |
-| Reach menus and icons behind Knotch | Move along the menu bar into its left or right end |
-| Store a file | Drag it to the notch |
-| Open the settings | Click the gear in the panel or the menu bar icon |
+| `npm run check` | Type-check, run tests and build production bundles |
+| `npm run smoke` | Launch Electron with a temporary home and a synthetic Codex session on macOS or Linux with a display |
+| `npm run bench` | Measure batches of events, serialized patch sizes, strip calculations and detection of a newly created log |
+| `npm run pack:mac` | Build a locally signed DMG for the current Mac architecture |
+| `npm run pack:win` | Build the Windows installer on Windows |
+| `npm run pack:linux` | Build the AppImage on Linux |
+| `npm run pack:win:zip` or `npm run pack:linux:tar` | Build portable x64 archives |
 
-After you enter from an end, Knotch stays hidden while you use the menu bar and returns about a second after the cursor leaves it. You can turn this off, or move the activity below the notch, in Settings > General.
+Packages go in `release/`. The default macOS build uses an ad hoc signature and has no Apple notarization. To test the packaged executable, run `node bench/smoke.mjs "/path/to/Knotch Desktop.app/Contents/MacOS/Knotch Desktop"`.
 
-## AI agents
+See [measurement results and reproduction steps](BENCHMARKS.md). The benchmark replays 100 bursts of 100 synthetic events across 64 sessions with 500 history entries. It reports medians after warm-up. JSON byte counts estimate payload size. The new-file measurement starts immediately after the watcher starts in an empty folder. It depends on the file system and scheduling. These measurements cover specific operations and do not represent total application speed.
 
-Claude Code, Codex, Antigravity and OpenCode show up without any setup. Knotch reads their local logs to show the current step, and asks each tool's own command for the plan limits.
+## Platform notes
 
-- Every session gets its own icon beside the notch, up to eight. The rest are counted in **+N**.
-- A yellow **!** means the session is waiting for you. A **✓** means it finished; it stays until you open the tab, or for 10 minutes.
-- Cards show how much of each limit is left and the time until it resets, such as `2h14m`.
-- Clicking a card or a session opens the matching app.
+Knotch shows one display at a time. Session navigation depends on the host tool and OS. On macOS, selecting a terminal tab may trigger an Automation permission prompt. Linux uses X11 or XWayland and may need `xdotool` or `wmctrl` for window activation. Windows cannot determine the owning process from a Codex log alone.
 
-To approve or deny permission requests from the notch, connect the hooks in **Settings > AI Agents**. This works with Claude Code, Codex and OpenCode. Knotch shows exactly what it will write, saves a copy of the file and only then changes it. Disconnecting removes only Knotch's own entries. Nothing is ever approved without your click.
-
-[Limitations](Docs/LIMITATIONS.md#agents) lists what each tool supports, including Cursor and Gemini CLI.
-
-## Privacy
-
-- Knotch itself makes no internet connections. To show plan limits, it runs the official command of each tool, and that tool may contact its own service. You can turn this off in Settings > AI Agents.
-- It never reads credentials. Conversation text in the logs is discarded, and anything that looks like a secret is hidden in commands.
-- Settings and history stay in `~/Library/Application Support/Knotch`, readable only by your user.
-- Permissions such as Calendar, Accessibility or Bluetooth are requested only when you turn on a feature that needs them.
-
-## Scripting
-
-```bash
-~/.knotch/bin/knotch-hook ctl expand agents
-```
-
-| Command | Effect |
-| --- | --- |
-| `toggle [widget]` | Opens or closes the panel |
-| `expand [widget]` | Opens the panel, optionally on a tab |
-| `collapse` | Closes the panel |
-| `status` | Prints the version and current state |
-
-The helper is copied to that path when you connect your first agent. Before that, use the one inside the app: `Knotch.app/Contents/MacOS/knotch-hook`.
-
-## Development
-
-| Command | What it does |
-| --- | --- |
-| `Scripts/test.sh` | Builds and runs the tests |
-| `Scripts/check.sh` | Builds the package and prints only the diagnostics |
-| `Scripts/build.sh Debug` | Builds the app into `build/Debug` |
-| `Scripts/dmg.sh` | Creates `dist/Knotch.app` and the `.dmg` |
-| `Scripts/measure.sh PID 30 idle` | Measures CPU, wakeups and memory of a running copy |
-
-Test automation, such as window captures and simulated actions, exists only in Debug builds and needs `KNOTCH_DIAGNOSTICS=1`. Release builds do not contain it.
-
-You can also open `Knotch.xcodeproj` in Xcode. The scripts sign with your local development certificate, or ad hoc if you have none.
-
-- [Architecture](Docs/ARCHITECTURE.md): modules, main decisions, and how to add a widget or an agent
-- [Limitations](Docs/LIMITATIONS.md): what macOS and each tool do not allow
-- [Measurements and tests](Docs/MEASUREMENTS.md): performance numbers and what was not tested
-- [Changelog](CHANGELOG.md)
-
-## Troubleshooting
-
-| Problem | What to try |
-| --- | --- |
-| Knotch covers a menu bar icon | Enter from the left or right end to hide it, or set the activity to **Below the notch** in Settings > General |
-| An agent does not appear | Check that the tool is installed and running; Cursor and Gemini CLI need the hooks for session details |
-| No approval requests from Codex | Open the Codex CLI, type `/hooks` and trust Knotch's entries |
-| "Media unavailable" | Restart Knotch. If it continues, a macOS update may have closed the interface it relies on |
-| Two volume indicators | Turn on **Replace the macOS indicators** in Settings > Notifications, which needs Accessibility |
-
-For a bug report, copy the details from Settings > Advanced > **Copy diagnostics**.
-
-## License
-
-No license has been chosen for Knotch yet, so all rights are reserved by default. It includes mediaremote-adapter under the BSD 3-Clause license; see [Third-party notices](THIRD_PARTY_NOTICES.md).
+For development, `KNOTCH_NOTCH=185x32` simulates a camera housing, `KNOTCH_PLAIN=1` selects fallback icons and `KNOTCH_DATA=<folder>` changes app data storage. Changing that folder alone leaves the hook channel and provider directories unchanged. `KNOTCH_CAPTURE=<existing folder>` runs a visual check and saves images of Knotch's windows. Use test data to avoid capturing private session information.

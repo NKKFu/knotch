@@ -1,16 +1,11 @@
 # Build output
-build/
-dist/
-.build/
-.swiftpm/
-DerivedData/
-xcuserdata/
-*.xcuserstate
-*.xcarchive
-*.profraw
+node_modules/
+out/
+release/
+coverage/
+*.tsbuildinfo
 *.dmg
 
-# System
 .DS_Store
 
 # Certificates and signing
@@ -32,11 +27,8 @@ id_ed25519*
 # Logs and diagnostics
 *.log
 *.trace
-*.xcresult
 *.crash
 *.ips
-*.dSYM
-*.dSYM.zip
 
 # Local secrets
 .env*

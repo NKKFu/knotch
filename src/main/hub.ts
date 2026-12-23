@@ -1,0 +1,41 @@
+import type { AgentsState, Snapshot, StatePatch } from '@shared/types'
+
+type Listener = (patch: StatePatch) => void
+
+export function settingsPatch(patch: StatePatch): StatePatch {
+  const result: StatePatch = {}
+  if (patch.prefs) result.prefs = patch.prefs
+  if (patch.metrics) result.metrics = patch.metrics
+  if (patch.art) result.art = patch.art
+  if (patch.agents?.problem !== undefined) result.agents = { problem: patch.agents.problem }
+  if (patch.agents?.history) result.historyCount = patch.agents.history.length
+  return result
+}
+
+/** Source of truth. Changes made in the same moment reach the windows as a single patch. */
+export class Hub {
+  private pending: StatePatch | null = null
+  private listeners = new Set<Listener>()
+  constructor(public state: Snapshot) {}
+
+  set(patch: Partial<Snapshot>): void {
+    const previous = this.state.agents
+    this.state = { ...this.state, ...patch }
+    const { agents, ...fields } = patch
+    const queued = this.pending !== null
+    this.pending = Object.assign(this.pending ?? {}, fields)
+    if (agents) {
+      for (const key of Object.keys(agents) as (keyof AgentsState)[]) {
+        if (agents[key] !== previous[key]) Object.assign(this.pending.agents ??= {}, { [key]: agents[key] })
+      }
+    }
+    if (!queued && !Object.keys(this.pending).length) { this.pending = null; return }
+    if (queued) return
+    setImmediate(() => {
+      const ready = this.pending!
+      this.pending = null
+      for (const listener of this.listeners) listener(ready)
+    })
+  }
+  onPatch(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }
+}

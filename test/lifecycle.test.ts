@@ -1,0 +1,128 @@
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setImmediate as tick } from 'node:timers/promises'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ADAPTERS } from '../src/main/agents/adapters'
+import { CodexWatcher } from '../src/main/agents/codex'
+import { hookEvents, transcriptEvents } from '../src/main/agents/claude'
+import { cleaned, merged, setPlugin } from '../src/main/agents/hooks'
+import { AgentStore } from '../src/main/agents/store'
+import { Hub, settingsPatch } from '../src/main/hub'
+import { merge, PrefsFile } from '../src/main/prefs'
+import type { StatePatch } from '../src/shared/types'
+import { fakeHub } from './helpers'
+
+let folder: string
+beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'knotch-lifecycle-')) })
+afterEach(() => { vi.useRealTimers(); rmSync(folder, { recursive: true, force: true }) })
+
+it('coalesces changes without transferring history, unrelated fields or private approvals to settings', async () => {
+  const hub = new Hub(fakeHub().state), patches: StatePatch[] = []
+  const stop = hub.onPatch(patch => patches.push(patch))
+  hub.set({ agents: { ...hub.state.agents, fetchingUsage: true } })
+  hub.set({ agents: { ...hub.state.agents, problem: 'offline' }, phase: 'live' })
+  await tick()
+  expect(patches).toEqual([{ agents: { fetchingUsage: true, problem: 'offline' }, phase: 'live' }])
+  expect(settingsPatch(patches[0]!)).toEqual({ agents: { problem: 'offline' } })
+  expect(settingsPatch({ agents: { sessions: [], pending: [], history: [] }, notice: null })).toEqual({ historyCount: 0 })
+  hub.set({ agents: { ...hub.state.agents } })
+  await tick()
+  expect(patches).toHaveLength(1)
+  stop()
+})
+
+it('publishes one sorted list for a batch, none on an idle sweep, and resumes passive tracking on disconnect', async () => {
+  const hub = new Hub(fakeHub().state), patches: StatePatch[] = []
+  const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  hub.onPatch(patch => patches.push(patch))
+  const base = { provider: 'claude', sessionID: 'one', time: Date.now(), origin: 'hook' } as const
+  try {
+    store.applyBatch([{ ...base, kind: { type: 'turnStarted' } }, { ...base, sessionID: 'two', kind: { type: 'waiting' } }])
+    await tick()
+    expect(patches).toHaveLength(1)
+    expect(Object.keys(patches[0]!.agents!)).toEqual(['sessions'])
+    expect(hub.state.agents.sessions.map(s => s.sessionID)).toEqual(['two', 'one'])
+    store.sweep()
+    await tick()
+    expect(patches).toHaveLength(1)
+    store.disconnect('claude')
+    store.apply({ ...base, origin: 'passive', kind: { type: 'turnFinished' } })
+    expect(store.get('claude:one')?.status).toBe('done')
+  } finally { store.stop() }
+})
+
+it('ignores invalid settings, deduplicates providers and flushes the last slider value at shutdown', () => {
+  vi.useFakeTimers()
+  const file = new PrefsFile(folder), base = file.load('linux')
+  const next = merge(base, { motion: 'bad', trigger: 'bad', agentProviders: ['codex', 'codex', 'other'], expandedWidth: 601 })
+  expect(next).toMatchObject({ motion: base.motion, trigger: base.trigger, agentProviders: ['codex'] })
+  file.schedule(base)
+  file.schedule(next)
+  expect(existsSync(join(folder, 'preferences.json'))).toBe(false)
+  file.flush()
+  expect(file.load('linux')).toEqual(next)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('keeps malformed event groups and another program’s configuration intact', () => {
+  const owned = { 'knotch-desktop': { Stop: [{ command: 'mine' }] } }
+  expect(() => merged('antigravity', owned)).toThrow(/kept/)
+  expect(() => cleaned('antigravity', owned)).toThrow(/kept/)
+  expect(() => merged('claude', { hooks: [] })).toThrow(/kept/)
+  expect(() => merged('codex', { hooks: { Stop: { command: 'mine' } } })).toThrow(/kept/)
+  const file = join(folder, 'plugin.js'), other = '// mentioning app.knotch.desktop.bridge in another file'
+  writeFileSync(file, other)
+  expect(() => setPlugin(file, true)).toThrow(/kept/)
+  expect(readFileSync(file, 'utf8')).toBe(other)
+})
+
+it('leaves a request with no actionable input in the original tool', () => {
+  for (const tool_input of [undefined, {}, [], { command: '  ' }]) {
+    expect(ADAPTERS.codex.asks!({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input })).toBeNull()
+  }
+})
+
+it('ignores invalid transcript blocks without losing the next valid event', () => {
+  const message = { content: [null, { type: 'tool_use', name: 'Read', input: { path: '/tmp/example' } }] }
+  const line = JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message })
+  expect(transcriptEvents(line, 'one').map(e => e.kind.type)).toEqual(['toolStarted'])
+})
+
+it('does not repeat a permission prompt as a public notification', () => {
+  const events = hookEvents({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Approve echo private text?' })
+  expect(events).toEqual([{ type: 'waiting', reason: 'Needs your permission' }])
+})
+
+const header = JSON.stringify({ type: 'session_meta', payload: { id: 'one', cwd: '/project' } }) + '\n'
+const event = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type } }) + '\n'
+
+it('detects a session created while the worker was starting and does not replay a split line', async () => {
+  const path = join(folder, 'rollout-one.jsonl'), seen: string[] = []
+  const watcher = new CodexWatcher(folder, e => { if (e.kind.type !== 'info') seen.push(e.kind.type) }, Date.now() - 1000)
+  const complete = event('task_complete')
+  try {
+    writeFileSync(path, header + event('task_started') + complete.slice(0, 9))
+    await watcher.start()
+    expect(seen).toEqual(['turnStarted'])
+    appendFileSync(path, complete.slice(9))
+    await vi.waitFor(() => expect(seen).toEqual(['turnStarted', 'turnFinished']), { timeout: 3000 })
+    appendFileSync(path, event('turn_aborted'))
+    await vi.waitFor(() => expect(seen).toEqual(['turnStarted', 'turnFinished', 'interrupted']), { timeout: 3000 })
+  } finally { watcher.stop() }
+}, 12000)
+
+it('finds logs when the sessions directory is created after startup, including incomplete headers', async () => {
+  const sessions = join(folder, 'sessions'), path = join(sessions, 'rollout-test.jsonl')
+  const seen: string[] = []
+  const watcher = new CodexWatcher(sessions, e => seen.push(e.kind.type))
+  try {
+    await watcher.start()
+    mkdirSync(sessions)
+    writeFileSync(path, header.slice(0, 15))
+    await new Promise(resolve => setTimeout(resolve, 3250))
+    expect(seen).toEqual([])
+    appendFileSync(path, header.slice(15) + event('task_started'))
+    await vi.waitFor(() => expect(seen).toContain('turnStarted'), { timeout: 3000 })
+  } finally { watcher.stop() }
+}, 10000)

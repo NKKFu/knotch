@@ -1,0 +1,243 @@
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { baseName, elapsed } from '@shared/format'
+import { isActive } from '@shared/phase'
+import { PROVIDERS, PROVIDER_TITLES, type AgentsState, type AgentSession, type Decision, type HistoryEntry, type Notice, type PermissionRequest, type Provider, type SoundName, type UsageWindow } from '@shared/types'
+import { readJSON, writeSecure } from '../files'
+import type { Hub } from '../hub'
+import { ordered, reduce, type AgentEvent } from './reducer'
+
+export const emptyAgents = (): AgentsState => ({ sessions: [], pending: [], history: [], usage: {}, notes: {}, tools: [], running: [], problem: null, unseen: [], fetchingUsage: false })
+const project = (s: AgentSession) => (s.cwd ? baseName(s.cwd) : PROVIDER_TITLES[s.provider])
+
+export function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+export class AgentStore {
+  private sessions = new Map<string, AgentSession>()
+  private endedAt = new Map<string, number>()
+  private replies = new Map<string, { respond: (d: Decision) => void; timer: NodeJS.Timeout; parallel: boolean }>()
+  private unseen = new Map<string, NodeJS.Timeout>()
+  private usageTime: Partial<Record<Provider, number>> = {}
+  private file: string
+  private saving?: NodeJS.Timeout
+  private cleanup: NodeJS.Timeout
+  constructor(private hub: Hub, folder: string, private post: (n: Omit<Notice, 'id'>) => void, private dismiss: (key: string) => void,
+    private sound: (name: SoundName) => void) {
+    this.file = join(folder, 'agent-history.json')
+    const saved = readJSON<HistoryEntry[]>(this.file, [])
+    if (Array.isArray(saved) && saved.length) {
+      this.set({ history: saved })
+      this.pruneHistory()
+    }
+    this.cleanup = setInterval(() => this.sweep(), 60000)
+    this.cleanup.unref()
+  }
+  private get state(): AgentsState { return this.hub.state.agents }
+  private get prefs() { return this.hub.state.prefs }
+  private set(patch: Partial<AgentsState>): void { this.hub.set({ agents: { ...this.state, ...patch } }) }
+  private publish(): void {
+    const unseen = this.state.unseen
+    const changed = unseen.length !== this.unseen.size || unseen.some(id => !this.unseen.has(id))
+    this.set({ sessions: ordered([...this.sessions.values()]), unseen: changed ? [...this.unseen.keys()] : unseen })
+  }
+  get(id: string): AgentSession | undefined { return this.sessions.get(id) }
+
+  apply(e: AgentEvent): void {
+    if (this.accept(e, false)) this.publish()
+  }
+
+  /** Keep every transition, but sort and publish only once per log read. */
+  applyBatch(events: AgentEvent[], willAsk = false): void {
+    let changed = false
+    for (const e of events) if (this.accept(e, willAsk)) changed = true
+    if (changed) this.publish()
+  }
+
+  private accept(e: AgentEvent, willAsk: boolean): boolean {
+    if (!this.prefs.agentProviders.includes(e.provider)) return false
+    if (e.kind.type === 'usage') { if (this.prefs.agentUsage) this.setUsage(e.provider, e.kind.windows, e.time); return false }
+    const id = `${e.provider}:${e.sessionID}`, known = this.sessions.get(id)
+    if (!known && e.time < (this.endedAt.get(id) ?? 0)) return false
+    if (e.kind.type === 'sessionEnded' && !known) this.endedAt.set(id, e.time)
+    // The end or the metadata of an unknown session does not create an empty row.
+    if (!known && (['sessionEnded', 'info', 'context', 'interrupted'].includes(e.kind.type) || (e.kind.type === 'turnFinished' && e.origin === 'passive'))) return false
+    const old: AgentSession = known ?? { id, provider: e.provider, sessionID: e.sessionID, status: 'idle', lastEventAt: 0 }
+    const next = reduce(e, old)
+    if (next === old) return false
+    if (old.status === 'waiting' && next.status !== 'waiting') {
+      if (['turnStarted', 'turnFinished', 'sessionEnded', 'failed', 'interrupted'].includes(e.kind.type)) this.dropRequests(next)
+      else {
+        // An answer in the tool can resolve one request while another still waits.
+        for (const request of this.requestsFor(next)) {
+          if (e.externalID ? request.externalID === e.externalID : !this.replies.get(request.id)?.parallel && !request.externalID) {
+            this.decide(request.id, 'defer')
+          }
+        }
+        if (this.requestsFor(next).length) { next.status = 'waiting'; next.activity = old.activity }
+      }
+    }
+    if (e.kind.type === 'sessionEnded') {
+      this.endedAt.set(id, e.time)
+      this.sessions.delete(id); this.forget(id); this.dismiss('agent-' + id)
+    } else this.sessions.set(id, next)
+    // Old log lines update the list but trigger no notice and no history entry.
+    if (next.status !== old.status && Date.now() - e.time < 20000) {
+      this.record(next, old)
+      if (willAsk && next.status === 'waiting') this.forget(id)
+      else this.transition(next, old)
+    }
+    return true
+  }
+
+  private transition(s: AgentSession, old: AgentSession): void {
+    const where = [project(s), s.title].filter(Boolean).join(' · '), title = PROVIDER_TITLES[s.provider], seconds = s.turnStartedAt ? ((s.turnEndedAt ?? Date.now()) - s.turnStartedAt) / 1000 : 0
+    if (s.status === 'waiting') {
+      this.forget(s.id)
+      if (this.prefs.agentNotifyWaiting) this.notify(s, 'waiting', `${title} is waiting for you`, where, 7)
+    } else if (s.status === 'done' || s.status === 'background') {
+      if (s.status === 'done') this.keep(s.id)
+      else this.forget(s.id)
+      // Going on in the background, the reply was already announced.
+      if (isActive(old) && old.status !== 'background' && this.prefs.agentNotifyDone && seconds >= this.prefs.agentMinimumDuration) this.notify(s, 'done', `${title} finished`, `${where} · ${elapsed(seconds)}${s.status === 'background' ? ' · still running in the background' : ''}`, 4)
+    } else if (s.status === 'error') {
+      this.keep(s.id)
+      if (this.prefs.agentNotifyError) this.notify(s, 'error', `${title} hit an error`, [project(s), s.activity].filter(Boolean).join(' · '), 7)
+    } else {
+      this.forget(s.id)
+      if (old.status === 'waiting') this.dismiss('agent-' + s.id)
+    }
+  }
+  private notify(s: AgentSession, kind: SoundName, title: string, detail: string, duration: number, card = false): void {
+    this.sound(kind)
+    if (this.hub.state.phase === 'expanded') return
+    this.post({ key: 'agent-' + s.id, kind, title, detail, duration, session: card ? undefined : s.id })
+  }
+  /** Finished but not seen: stays beside the notch until you open the tab, or for 10 minutes. */
+  private keep(id: string): void { clearTimeout(this.unseen.get(id)); this.unseen.set(id, setTimeout(() => { this.forget(id); this.publish() }, 600000)) }
+  private forget(id: string): void { clearTimeout(this.unseen.get(id)); this.unseen.delete(id) }
+  markSeen(): void {
+    if (!this.unseen.size) return
+    for (const id of this.unseen.keys()) this.forget(id)
+    this.set({ unseen: [] })
+  }
+
+  private record(s: AgentSession, old: AgentSession): void {
+    if (!isActive(old) || old.status === 'background' || !['done', 'error', 'background'].includes(s.status) || !s.turnStartedAt) return
+    const entry: HistoryEntry = { id: randomUUID(), provider: s.provider, project: project(s), outcome: s.status === 'error' ? 'error' : 'done', startedAt: s.turnStartedAt, endedAt: s.turnEndedAt ?? Date.now(), message: s.status === 'error' ? s.activity : undefined }
+    this.set({ history: this.retained([entry, ...this.state.history], Date.now()) })
+    clearTimeout(this.saving)
+    this.saving = setTimeout(() => this.save(), 1000)
+  }
+  private retained(entries: HistoryEntry[], now: number): HistoryEntry[] {
+    const limit = now - this.prefs.agentHistoryDays * 86400000
+    return entries.filter(h => h && Number.isFinite(h.endedAt) && h.endedAt > limit && Number.isFinite(h.startedAt)
+      && PROVIDERS.includes(h.provider) && typeof h.project === 'string' && typeof h.id === 'string'
+      && ['done', 'error'].includes(h.outcome) && Math.abs(h.endedAt) <= 8.64e15
+      && (h.message === undefined || typeof h.message === 'string')).slice(0, 500)
+  }
+  pruneHistory(now = Date.now()): void {
+    const history = this.retained(this.state.history, now)
+    if (history.length === this.state.history.length) return
+    this.set({ history })
+    this.save()
+  }
+  save(): void {
+    clearTimeout(this.saving)
+    this.saving = undefined
+    try { writeSecure(this.file, JSON.stringify(this.state.history)) }
+    catch { this.setProblem('Could not save the local task history.') }
+  }
+  stop(): void {
+    clearInterval(this.cleanup)
+    for (const timer of this.unseen.values()) clearTimeout(timer)
+    this.deferAll()
+    if (this.saving) this.save()
+  }
+  clearHistory(): void { this.set({ history: [] }); this.save() }
+  disconnect(provider: Provider): void {
+    let changed = false
+    for (const s of this.sessions.values()) if (s.provider === provider && s.lastHookAt) {
+      this.dropRequests(s)
+      this.sessions.set(s.id, { ...s, lastHookAt: undefined })
+      changed = true
+    }
+    if (changed) this.publish()
+  }
+  remove(id: string): void { const s = this.sessions.get(id); if (s) { this.dropRequests(s); this.sessions.delete(id); this.forget(id); this.dismiss('agent-' + id); this.publish() } }
+  removeAll(provider: Provider): void {
+    for (const s of [...this.sessions.values()]) if (s.provider === provider) this.remove(s.id)
+    delete this.usageTime[provider]
+    this.set({ usage: { ...this.state.usage, [provider]: undefined }, notes: { ...this.state.notes, [provider]: undefined } })
+  }
+  setTools(tools: Provider[], running: Provider[]): void {
+    if (String(tools) !== String(this.state.tools) || String(running) !== String(this.state.running)) this.set({ tools, running })
+  }
+  setProblem(problem: string | null): void { this.set({ problem }) }
+  setNote(provider: Provider, note: string[]): void { this.set({ notes: { ...this.state.notes, [provider]: note } }) }
+  setFetching(on: boolean): void { this.set({ fetchingUsage: on }) }
+  /** An old log line never replaces a newer reading. */
+  setUsage(provider: Provider, windows: UsageWindow[], time: number): void {
+    if (time < (this.usageTime[provider] ?? 0)) return
+    this.usageTime[provider] = time
+    this.set({ usage: { ...this.state.usage, [provider]: windows } })
+  }
+
+  // MARK: Approvals. Only ever by an explicit click.
+
+  enqueue(request: PermissionRequest, respond: (d: Decision) => void): void {
+    // No answer in time: the tool asks as usual.
+    const others = this.requestsFor(request)
+    for (const p of others) {
+      const reply = this.replies.get(p.id)
+      if (reply) reply.parallel = true
+    }
+    this.replies.set(request.id, { respond, parallel: !!others.length, timer: setTimeout(() => this.decide(request.id, 'defer'), Math.max(0, request.deadline - Date.now())) })
+    this.set({ pending: [...this.state.pending, request] })
+    const s = this.sessions.get(`${request.provider}:${request.sessionID}`)
+    // Full arguments belong only in the card opened deliberately by the user.
+    if (s && this.prefs.agentNotifyWaiting) this.notify(s, 'waiting', `${PROVIDER_TITLES[request.provider]} asks for permission`, request.tool, 9, true)
+  }
+  decide(id: string, decision: Decision): void {
+    const request = this.take(id), reply = this.replies.get(id)
+    this.replies.delete(id)
+    if (!request || !reply) return
+    clearTimeout(reply.timer)
+    if (request.deadline <= Date.now()) decision = 'defer'
+    reply.respond(decision)
+    if (decision !== 'defer' && !this.requestsFor(request).length) this.apply({ provider: request.provider, sessionID: request.sessionID, kind: { type: 'thinking' }, time: Date.now(), origin: 'hook' })
+  }
+  /** The other side hung up: the request was settled elsewhere. */
+  withdraw(id: string): void { clearTimeout(this.replies.get(id)?.timer); this.replies.delete(id); this.take(id) }
+  private take(id: string): PermissionRequest | undefined {
+    const request = this.state.pending.find(p => p.id === id)
+    if (request) {
+      this.set({ pending: this.state.pending.filter(p => p.id !== id) })
+      if (!this.requestsFor(request).length) this.dismiss('agent-' + request.provider + ':' + request.sessionID)
+    }
+    return request
+  }
+  private requestsFor(s: Pick<AgentSession, 'provider' | 'sessionID'>): PermissionRequest[] {
+    return this.state.pending.filter(p => p.provider === s.provider && p.sessionID === s.sessionID)
+  }
+  private dropRequests(s: AgentSession): void { for (const p of this.requestsFor(s)) this.decide(p.id, 'defer') }
+  deferAll(): void { for (const p of this.state.pending) this.decide(p.id, 'defer') }
+
+  sweep(now = Date.now()): void {
+    this.pruneHistory(now)
+    for (const [id, time] of this.endedAt) if (now - time > 600000) this.endedAt.delete(id)
+    let changed = false
+    for (const s of this.sessions.values()) {
+      const quiet = now - s.lastEventAt
+      if ((s.pid && !alive(s.pid)) || (!isActive(s) && quiet > (s.pid ? 3 * 3600000 : 600000))) {
+        this.dropRequests(s); this.sessions.delete(s.id); this.forget(s.id); this.dismiss('agent-' + s.id); changed = true
+      }
+      // No known process and no signal for 20 min: we do not claim it is still working.
+      else if (isActive(s) && s.status !== 'waiting' && !s.pid && quiet > 20 * 60000) {
+        this.sessions.set(s.id, { ...s, status: 'idle', activity: 'No recent signal' }); changed = true
+      }
+    }
+    if (changed) this.publish()
+  }
+}

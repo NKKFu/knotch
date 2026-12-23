@@ -1,0 +1,43 @@
+import { useSyncExternalStore } from 'react'
+import { create } from 'zustand'
+import type { Command, KnotchAPI, Snapshot, StatePatch } from '@shared/types'
+
+declare global { interface Window { knotch: KnotchAPI } }
+
+export const useKnotch = create<Snapshot>()(() => ({}) as Snapshot)
+export const send = (command: Command) => window.knotch.send(command)
+
+/** Listens before asking, so no change between the two is lost. */
+export async function connect(): Promise<void> {
+  const early: StatePatch[] = []
+  const apply = ({ agents, ...patch }: StatePatch) => useKnotch.setState(
+    agents ? { ...patch, agents: { ...useKnotch.getState().agents, ...agents } } : patch
+  )
+  let ready = false
+  window.knotch.onPatch(patch => { if (ready) apply(patch); else early.push(patch) })
+  useKnotch.setState(await window.knotch.snapshot(), true)
+  for (const patch of early) apply(patch)
+  ready = true
+}
+function clock(every: number) {
+  let now = Date.now(), timer: ReturnType<typeof setInterval>
+  const subscribers = new Set<() => void>()
+  return {
+    read: () => now,
+    subscribe: (update: () => void) => {
+      if (!subscribers.size) {
+        now = Date.now()
+        timer = setInterval(() => { now = Date.now(); for (const notify of subscribers) notify() }, every)
+      }
+      subscribers.add(update)
+      return () => { subscribers.delete(update); if (!subscribers.size) clearInterval(timer) }
+    }
+  }
+}
+const clocks = new Map<number, ReturnType<typeof clock>>()
+/** One timer per refresh rate, running only while a visible component needs it. */
+export function useNow(every = 1000): number {
+  let shared = clocks.get(every)
+  if (!shared) clocks.set(every, shared = clock(every))
+  return useSyncExternalStore(shared.subscribe, shared.read)
+}

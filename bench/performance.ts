@@ -1,0 +1,65 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setImmediate as tick } from 'node:timers/promises'
+import { expect, it } from 'vitest'
+import { AgentStore } from '../src/main/agents/store'
+import type { AgentEvent } from '../src/main/agents/reducer'
+import { CodexWatcher } from '../src/main/agents/codex'
+import { Hub } from '../src/main/hub'
+import { wingOf } from '../src/shared/phase'
+import { fakeHub } from '../test/helpers'
+
+const median = (ms: number[]) => +ms.sort((a, b) => a - b)[Math.floor(ms.length / 2)]!.toFixed(2)
+const temporary = () => mkdtempSync(join(tmpdir(), 'knotch-bench-'))
+
+it('replays 100 bursts of 100 events across 64 sessions with 500 history entries', async () => {
+  const folder = temporary()
+  try {
+    const hub = new Hub(fakeHub().state), now = Date.now()
+    const history = Array.from({ length: 500 }, (_, i) => ({ id: String(i), provider: 'codex', project: 'project', outcome: 'done', startedAt: now - 10000, endedAt: now }))
+    writeFileSync(join(folder, 'agent-history.json'), JSON.stringify(history))
+    const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+    const sample = (i: number): AgentEvent => ({ sessionID: String(i % 64), provider: 'codex', kind: { type: 'toolStarted', name: 'Terminal', summary: 'echo ' + i }, time: now + i, origin: 'passive' })
+    for (let i = 0; i < 64; i++) store.apply(sample(i))
+    await tick()
+    let bytes = 0, events = 64, width = 0
+    hub.onPatch(patch => { bytes += Buffer.byteLength(JSON.stringify(patch)) })
+    const replays: number[] = [], widths: number[] = []
+    for (let round = 0; round < 6; round++) {
+      const bursts = Array.from({ length: 100 }, () => Array.from({ length: 100 }, () => sample(events++)))
+      bytes = 0
+      const start = performance.now()
+      for (const batch of bursts) {
+        // The original Desktop release received one log event at a time.
+        const target = store as AgentStore & { applyBatch?(events: AgentEvent[]): void }
+        if (target.applyBatch) target.applyBatch(batch)
+        else for (const e of batch) store.apply(e)
+        await tick()
+      }
+      const end = performance.now()
+      for (let i = 0; i < 10000; i++) width += wingOf(hub.state.agents)
+      if (round) { replays.push(end - start); widths.push(performance.now() - end) }
+    }
+    expect(hub.state.agents.sessions).toHaveLength(64)
+    expect(hub.state.agents.history).toHaveLength(500)
+    expect(width).toBeGreaterThan(0)
+    expect(bytes).toBeGreaterThan(0)
+    console.log({ replayMs: median(replays), patchesJsonBytes: bytes, widthsMs: median(widths) })
+  } finally { rmSync(folder, { recursive: true, force: true }) }
+})
+
+it('detects a new Codex conversation after startup in an empty folder', async () => {
+  const folder = temporary()
+  let finish!: () => void
+  const detected = new Promise<void>(resolve => { finish = resolve })
+  const watcher = new CodexWatcher(folder, e => { if (e.kind.type === 'turnStarted') finish() })
+  try {
+    await watcher.start()
+    const at = performance.now()
+    const lines = [{ type: 'session_meta', payload: { id: 's', cwd: '/work' } }, { type: 'event_msg', payload: { type: 'task_started' } }]
+    writeFileSync(join(folder, 'rollout-test.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n')
+    await detected
+    console.log({ newSessionMs: +(performance.now() - at).toFixed(2) })
+  } finally { watcher.stop(); rmSync(folder, { recursive: true, force: true }) }
+})
