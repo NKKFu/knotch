@@ -67,3 +67,7 @@ For ten minutes of inactivity on macOS, run `npm run bench:idle -- 600 --verify`
 Knotch shows one display at a time. Session navigation depends on the host tool and OS. On macOS, selecting a terminal tab may trigger an Automation permission prompt. Linux uses X11 or XWayland and may need `xdotool` or `wmctrl` for window activation. Windows cannot determine the owning process from a Codex log alone.
 
 For development, `KNOTCH_NOTCH=185x32` simulates a camera housing, `KNOTCH_PLAIN=1` selects fallback icons and `KNOTCH_DATA=<folder>` changes app data storage. Changing that folder alone leaves the hook channel and provider directories unchanged. `KNOTCH_CAPTURE=<existing folder>` runs a visual check and saves images of Knotch's windows. Use test data to avoid capturing private session information.
+
+## License
+
+Knotch Desktop is licensed under the [MIT License](LICENSE). See [Third-party notices](THIRD_PARTY_NOTICES.md) for the licenses and credits for dependencies and artwork.

@@ -10,6 +10,7 @@ files:
   # Everything else the app uses is already bundled into `out`; koffi is for macOS only.
   - '!node_modules/koffi/{lib,vendor,doc,build}/**'
 extraResources:
+  - LICENSE
   - THIRD_PARTY_NOTICES.md
   # Outside the archive, so it can be copied to where the hooks look for it.
   - { from: src/hook/hook.cjs, to: hook.cjs }

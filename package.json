@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "author": "NKKFu",
+  "license": "MIT",
   "description": "Knotch for macOS, Windows and Linux, in TypeScript",
   "main": "out/main/index.js",
   "scripts": {

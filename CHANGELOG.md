@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added the MIT license to the repository and desktop packages.
+
+## [0.1.0](https://github.com/NKKFu/knotch/releases/tag/v0.1.0) — 2026-12-23
+
 - Prepare the panel on pointer approach after inactivity. A fast opening can skip the extra layout work. The panel stays invisible until opened and a missed approach releases the temporary work after 450 ms.
 - Reduced idle cursor queries on systems with working mouse forwarding and used smaller animation strips for compact icons.
 - Stopped spinning compact progress rings after 30 seconds without session updates. New activity restarts motion and waiting requests keep their pulse.
