@@ -1,5 +1,7 @@
 // Runs an isolated copy against a synthetic session. No external AI tools are called.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, readFileSync, existsSync } from 'node:fs'
@@ -8,16 +10,17 @@ import { connect } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-if (process.platform === 'win32') throw new Error('The smoke runner uses a Unix socket. Use npm test on Windows.')
+const windows = process.platform === 'win32'
 const binary = process.argv[2] ?? createRequire(import.meta.url)('electron')
-const home = mkdtempSync('/tmp/knotch-smoke-'), data = join(home, 'data'), sessions = join(home, 'codex/sessions')
-const socket = join(home, '.knotch-desktop/hook.sock')
+const home = mkdtempSync(join(windows ? tmpdir() : '/tmp', 'knotch-smoke-')), data = join(home, 'data'), sessions = join(home, 'codex/sessions')
+const socket = windows ? '\\\\.\\pipe\\knotch-desktop-' + createHash('sha256').update(home.toLowerCase()).digest('hex').slice(0, 16)
+  : join(home, '.knotch-desktop/hook.sock')
 mkdirSync(data)
 mkdirSync(sessions, { recursive: true })
 writeFileSync(join(data, 'preferences.json'), JSON.stringify({
   format: 4, agentProviders: ['codex'], agentPassive: true, agentUsage: false, agentNotifyDone: false, agentNotifyWaiting: false, sounds: false, trigger: 'click'
 }))
-const env = { ...process.env, HOME: home, CODEX_HOME: join(home, 'codex'), CLAUDE_CONFIG_DIR: join(home, 'claude'),
+const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, 'codex'), CLAUDE_CONFIG_DIR: join(home, 'claude'),
   XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, KNOTCH_DATA: data }
 for (const k of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'KNOTCH_CAPTURE', 'KNOTCH_CAPTURE_CLICK']) delete env[k]
 const start = performance.now()
@@ -32,7 +35,7 @@ const request = message => new Promise((resolve, reject) => {
 })
 async function until(pattern) {
   let result
-  const deadline = performance.now() + 10000
+  const deadline = performance.now() + 20000
   do {
     assert.equal(child.exitCode, null, 'The Electron main process exited')
     result = await request({ ctl: ['status'] }).catch(() => '')

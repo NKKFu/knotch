@@ -1,0 +1,42 @@
+name: Desktop checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Exercise the running app
+        if: runner.os != 'Linux'
+        run: node bench/smoke.mjs
+      - name: Exercise the running app on X11
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node bench/smoke.mjs
+      - name: Check event and discovery performance
+        env:
+          KNOTCH_BUDGETS: '1'
+        run: npm run bench
+      - name: Verify reopening, permissions and virtual scrolling
+        if: matrix.os == 'macos-15'
+        run: node bench/open.cjs 12 --hover --verify --large

@@ -45,6 +45,12 @@ it('replays 100 bursts of 100 events across 64 sessions with 500 history entries
     expect(hub.state.agents.history).toHaveLength(500)
     expect(width).toBeGreaterThan(0)
     expect(bytes).toBeGreaterThan(0)
+    if (process.env['KNOTCH_BUDGETS']) {
+      expect(bytes).toBeLessThan(1500000)
+      expect(median(replays)).toBeLessThan(150)
+      expect(median(widths)).toBeLessThan(25)
+    }
+    store.stop?.()
     console.log({ replayMs: median(replays), patchesJsonBytes: bytes, widthsMs: median(widths) })
   } finally { rmSync(folder, { recursive: true, force: true }) }
 })
@@ -72,6 +78,10 @@ it('updates one row per event-loop turn in a list of 64 sessions', async () => {
     }
     expect(hub.state.agents.sessions).toHaveLength(64)
     console.log({ singleRowMs: median(times), singleRowJsonBytes: bytes })
+    if (process.env['KNOTCH_BUDGETS']) {
+      expect(bytes).toBeLessThan(300000)
+      expect(median(times)).toBeLessThan(250)
+    }
   } finally { store.stop?.(); rmSync(folder, { recursive: true, force: true }) }
 })
 
@@ -86,6 +96,8 @@ it('detects a new Codex conversation after startup in an empty folder', async ()
     const lines = [{ type: 'session_meta', payload: { id: 's', cwd: '/work' } }, { type: 'event_msg', payload: { type: 'task_started' } }]
     writeFileSync(join(folder, 'rollout-test.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n')
     await detected
-    console.log({ newSessionMs: +(performance.now() - at).toFixed(2) })
+    const newSessionMs = +(performance.now() - at).toFixed(2)
+    console.log({ newSessionMs })
+    if (process.env['KNOTCH_BUDGETS']) expect(newSessionMs).toBeLessThan(3000)
   } finally { watcher.stop(); rmSync(folder, { recursive: true, force: true }) }
 })
