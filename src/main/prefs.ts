@@ -1,11 +1,12 @@
 import { join } from 'node:path'
 import { defaults } from '@shared/defaults'
-import { PROVIDERS, type Prefs } from '@shared/types'
+import { INDICATORS, PROVIDERS, type Prefs } from '@shared/types'
+import { TABS } from '@shared/widgets'
 import { readJSON, writeSecure } from './files'
 
 const RANGES: Partial<Record<keyof Prefs, [number, number]>> = {
   expandedWidth: [480, 1000], expandedHeight: [200, 480], animationSpeed: [0.25, 3], hoverDelay: [0, 2], collapseDelay: [0, 5],
-  agentApprovalTimeout: [10, 590], agentMinimumDuration: [0, 600], agentHistoryDays: [1, 365]
+  lowBattery: [5, 50], hoverMargin: [0, 24], cornerRadius: [10, 40], topRadius: [0, 20], agentApprovalTimeout: [10, 590], agentMinimumDuration: [0, 600], agentHistoryDays: [1, 365]
 }
 
 /** Keeps only known keys of the right type, so a damaged or older file never breaks the app. */
@@ -16,7 +17,9 @@ export function merge(base: Prefs, patch: unknown): Prefs {
     if (!Object.hasOwn(next, key)) continue
     if (key === 'language' && value !== 'en' && value !== 'pt-BR') continue
     if (key === 'motion' && !['calm', 'natural', 'lively'].includes(value)) continue
-    if (key === 'trigger' && !['hover', 'click'].includes(value)) continue
+    if (key === 'trigger' && !['hover', 'click', 'swipe'].includes(value)) continue
+    if (key === 'inFullscreen' && !['show', 'hide'].includes(value)) continue
+    if (key === 'accentColor' && !/^#[0-9a-f]{6}$/i.test(String(value))) continue
     const current = next[key]
     if (current === undefined || typeof value !== typeof current || Array.isArray(value) !== Array.isArray(current)) continue
     const range = RANGES[key as keyof Prefs]
@@ -27,7 +30,14 @@ export function merge(base: Prefs, patch: unknown): Prefs {
   }
   const out = next as unknown as Prefs
   out.agentProviders = [...new Set(out.agentProviders.filter(p => PROVIDERS.includes(p)))]
+  out.tabs = TABS.filter(t => t === 'agents' || out.tabs.includes(t))
+  out.indicators = INDICATORS.filter(i => out.indicators.includes(i))
+  out.timeZones = out.timeZones.filter(validZone).slice(0, 8)
   return out
+}
+function validZone(zone: unknown): boolean {
+  try { return typeof zone === 'string' && !!new Intl.DateTimeFormat('en', { timeZone: zone }) }
+  catch { return false }
 }
 
 export class PrefsFile {

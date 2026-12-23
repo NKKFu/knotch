@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
 import { merge } from './prefs'
 import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
-import { extraHeight, MAX_ICONS, phaseOf, wingOf, wingWidth } from '@shared/phase'
+import { extraHeight, liveWing, MAX_ICONS, phaseOf, wingWidth } from '@shared/phase'
 import type { Edge, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { keepInPlace } from './mac'
@@ -22,6 +22,8 @@ export class Overlay {
   private hovering = false
   private drag: { edge: Edge; x: number; y: number; width: number; height: number } | null = null
   private interactive = false
+  private fullscreen = false
+  private hidden = false
   private hoverSince = 0
   private outsideSince = 0
   /** Opened from the keyboard, it only closes after the cursor has been over it. */
@@ -90,7 +92,7 @@ export class Overlay {
       const old = prefs
       if (patch.prefs) prefs = patch.prefs
       if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight) this.place()
-      else if (patch.notice !== undefined || old.agentCompact !== prefs.agentCompact || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
+      else if (patch.notice !== undefined || patch.widgets || old !== prefs || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
     })
     this.cleanup = () => {
       stopped = true
@@ -138,16 +140,26 @@ export class Overlay {
     const state = this.hub.state
     if (this.geometry?.state === state) return this.geometry.shape
     const { phase, metrics, agents, prefs } = state
-    const shape = shapeFor(phase, metrics, wingOf(agents, prefs.agentCompact), prefs, extraHeight(agents))
+    const shape = shapeFor(phase, metrics, liveWing(state), prefs, extraHeight(agents), this.hub.state.notice?.style === 'indicator')
     this.geometry = { state, shape }
     return shape
   }
   private refresh(): void {
-    const { phase: old, notice, agents, prefs } = this.hub.state
-    const phase = phaseOf({ expanded: this.expanded, hovering: this.hovering, hasNotice: notice !== null, hasLive: wingOf(agents, prefs.agentCompact) > 0 })
-    if (phase === old) return
+    const { phase: old, notice } = this.hub.state
+    const phase = phaseOf({ expanded: this.expanded, hovering: this.hovering, hasNotice: notice !== null, hasLive: liveWing(this.hub.state) > 0 })
+    if (phase === old) return this.visibility()
     this.hub.set({ phase })
     if ((phase === 'expanded') !== (old === 'expanded')) this.onVisible(phase === 'expanded')
+    this.visibility()
+  }
+  /** Some app took a screen over. */
+  setFullscreen(on: boolean): void { this.fullscreen = on; this.visibility() }
+  private get away(): boolean { return this.fullscreen && this.hub.state.prefs.inFullscreen === 'hide' && !this.expanded }
+  private visibility(): void {
+    if (this.away === this.hidden) return
+    this.hidden = this.away
+    if (this.hidden) this.window.hide()
+    else this.window.showInactive()
   }
   expand(): void {
     if (!this.expanded) { this.expanded = true; this.cursorEntered = false; this.outsideSince = 0 }
@@ -238,7 +250,8 @@ export class Overlay {
       return true
     }
 
-    const inside = isInside(this.shape, dx, depth, open ? 0 : 4)
+    if (this.away) return false
+    const inside = isInside(this.shape, dx, depth, open ? 0 : s.prefs.hoverMargin)
     this.setInteractive(inside)
     if (!inside) this.lastOutside = { dx, depth }
 

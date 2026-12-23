@@ -8,6 +8,7 @@
   --color-fill: rgb(255 255 255 / 0.08);
   --color-fill-strong: rgb(255 255 255 / 0.16);
   --color-blue: #5c9cff;
+  --color-accent: #7c9cff;
   --color-yellow: #ffc93d;
   --color-green: #4adb82;
   --color-red: #ff615c;
@@ -55,3 +56,13 @@ button { cursor: default; }
   .ring-pulse, .spokes, .comet { animation-name: none; }
   .emerge, .emerge.leaving, .fade, .panel-layer { scale: none; filter: none; transition: none; }
 }
+
+/* The original's thin bars: the filled part follows --fill. */
+.scrubber, .slider { appearance: none; background: transparent; margin: 0; }
+.scrubber { height: 14px; }
+.scrubber::-webkit-slider-runnable-track { height: 5px; border-radius: 9px; background: linear-gradient(to right, var(--accent, white) var(--fill), rgb(255 255 255 / 0.18) var(--fill)); }
+.scrubber:not(:disabled):hover::-webkit-slider-runnable-track { height: 8px; }
+.scrubber::-webkit-slider-thumb { appearance: none; width: 1px; height: 5px; opacity: 0; }
+.slider { height: 18px; }
+.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 9px; background: linear-gradient(to right, rgb(255 255 255 / 0.45) var(--fill), rgb(255 255 255 / 0.18) var(--fill)); }
+.slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 14px; margin-top: -5px; border-radius: 7px; background: white; }

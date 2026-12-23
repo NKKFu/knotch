@@ -1,26 +1,30 @@
-import { Activity, memo, startTransition, useEffect, useMemo, useRef, useState, type CSSProperties, type WheelEvent } from 'react'
+import { Activity, memo, startTransition, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
-import { BANNER_HEIGHT, BANNER_WIDTH, shapeFor } from '@shared/geometry'
-import { extraHeight, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
+import { BANNER_HEIGHT, BANNER_WIDTH, INDICATOR_WING, shapeFor, STRIP } from '@shared/geometry'
+import { extraHeight, liveWing, MEETING_WING, MUSIC_WING, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, opening } from '@shared/spring'
 import { NOTICE_TINT, STATUS_TINT, TINT } from '@shared/tint'
 import './style.css'
 import { Elapsed, Panel } from './Panel'
+import type { Notice } from '@shared/types'
+import { act, SF, useAccent } from './widgets/Widgets'
+import { clock } from '@shared/format'
+import type { Metrics } from '@shared/types'
 import { StatusOrb, Swap, Symbol } from './parts'
 import { play } from './sounds'
-import { connect, send, useKnotch, useText } from './state'
+import { connect, send, useKnotch, useNow, useText } from './state'
 import { Surface } from './Surface'
 
 function Overlay() {
-  const { phase, metrics, prefs, notice, peeking, wing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing }) => ({
-    phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : wingOf(agents, prefs.agentCompact),
+  const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, widgets }) => ({
+    phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
     extra: extraHeight(agents), pending: agents.pending.length > 0
   })))
-  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice ? notice.key : wing ? 'sides' : 'nothing'
+  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice ? notice.key : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
   const panel = shapeFor('expanded', metrics, 0, prefs, extra)
-  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra)
-  const edge = phase === 'notification' && notice ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
+  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, notice?.style === 'indicator')
+  const edge = phase === 'notification' && notice && !notice.style && prefs.edgeGlow ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ type: 'collapse' }) }
@@ -37,10 +41,14 @@ function Overlay() {
     s.total += e.deltaY
     if (Math.abs(s.total) > 34) { s.fired = true; if (s.total < 0 !== open) send({ type: open ? 'collapse' : 'expand' }) }
   }
+  // Files dragged over the notch open the shelf.
+  const files = (e: DragEvent) => e.dataTransfer.types.includes('Files') && prefs.tabs.includes('files')
   return (
-      <div className="h-full" style={{ '--speed': Math.max(0.25, prefs.animationSpeed) } as CSSProperties} onWheel={wheel} onClick={open ? undefined : () => send({ type: 'click' })}>
-        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || phase === 'notification'} edge={edge} hidden={peeking} instant={resizing}>
-          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'nothing' ? null : <Banner />}</Swap>
+      <div onDragEnter={e => { if (files(e)) { send({ type: 'expand' }); act({ kind: 'tab', tab: 'files' }) } }} onDragOver={e => e.preventDefault()}
+        onDrop={e => { e.preventDefault(); if (files(e)) act({ kind: 'files.add', paths: Array.from(e.dataTransfer.files, f => window.knotch.pathFor(f)) }) }}
+        className="h-full" style={{ '--speed': Math.max(0.25, prefs.animationSpeed), '--color-accent': prefs.accentColor } as CSSProperties} onWheel={wheel} onClick={open ? undefined : () => send({ type: 'click' })}>
+        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || (phase === 'notification' && !notice?.style)} edge={edge} hidden={peeking} instant={resizing}>
+          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view === 'nothing' ? null : <Banner />}</Swap>
           {(open || !pending) && <PanelLayer open={open} />}
         </Surface>
       </div>
@@ -81,7 +89,7 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
 
 function Sides() {
   const metrics = useKnotch(s => s.metrics)
-  const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip)
+  const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip), below = useKnotch(s => s.prefs.activityBelow)
   const icons = useRef<HTMLDivElement>(null)
   // No need to keep a compositor layer moving for a session that has been
   // silent for a while. Keep the colored status ring and all waiting alerts.
@@ -109,14 +117,41 @@ function Sides() {
   if (strip.shown.length) last.current = strip
   const { shown, hidden } = last.current, wing = wingWidth(shown.length + hidden)
   return (
-    <div className="flex items-center text-[11.5px] font-semibold" style={{ height: metrics.notch.height }}>
-      <div ref={icons} className="flex items-center gap-[5px] pl-[9px]" style={{ width: wing }}>
-        {shown.map(s => <StatusOrb key={s.id} status={s.status} provider={s.provider} size={Math.min(22, metrics.notch.height - 4)} />)}
+    <Activity_ wing={wing} metrics={metrics} below={below} trailing={<Summary {...last.current} />}>
+      <div ref={icons} className="flex items-center gap-[5px]">
+        {shown.map(s => <StatusOrb key={s.id} status={s.status} provider={s.provider} size={Math.min(22, (below ? STRIP : metrics.notch.height) - 4)} />)}
         {hidden > 0 && <span className="text-[11px] text-secondary">+{hidden}</span>}
       </div>
-      <div style={{ width: metrics.notch.width }} />
-      <div className="flex justify-end pr-2.5 whitespace-nowrap tabular-nums" style={{ width: wing }}><Summary {...last.current} /></div>
+    </Activity_>
+  )
+}
+/** Beside the notch, or in a strip under it. */
+function Activity_({ wing, metrics, below, trailing, children }: { wing: number; metrics: Metrics; below: boolean; trailing: ReactNode; children: ReactNode }) {
+  if (below) return (
+    <div className="flex items-center justify-between gap-1.5 px-[9px] text-[11.5px] font-semibold" style={{ width: metrics.notch.width + 20, height: STRIP - 3, marginTop: metrics.notch.height - 1 }}>
+      {children}<div className="whitespace-nowrap tabular-nums">{trailing}</div>
     </div>
+  )
+  return (
+    <div className="flex items-center text-[11.5px] font-semibold" style={{ height: metrics.notch.height }}>
+      <div className="pl-[9px]" style={{ width: wing }}>{children}</div>
+      <div style={{ width: metrics.notch.width }} />
+      <div className="flex justify-end pr-2.5 whitespace-nowrap tabular-nums" style={{ width: wing }}>{trailing}</div>
+    </div>
+  )
+}
+/** Without agents to show: the meeting about to start, or the music playing. */
+function Ambient() {
+  const metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => s.widgets?.media.now)
+  const cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor, now = useNow(1000)
+  if (meeting && prefs.tabs.includes('calendar')) {
+    const left = Math.ceil((meeting.start - now) / 1000)
+    return <Activity_ wing={MEETING_WING} metrics={metrics} below={prefs.activityBelow} trailing={<span className="text-blue">{left > 0 ? clock(left) : 'now'}</span>}><span className="text-blue"><SF name="video.fill" size={12} /></span></Activity_>
+  }
+  return (
+    <Activity_ wing={MUSIC_WING} metrics={metrics} below={prefs.activityBelow} trailing={<span style={{ color: accent }}><SF name="waveform" size={13} /></span>}>
+      {track?.artwork ? <img src={track.artwork} alt="" draggable={false} className="size-[21px] rounded-md object-cover" /> : <SF name="music.note" size={13} />}
+    </Activity_>
   )
 }
 function Summary({ active, waiting, finished, status, since }: AgentStrip) {
@@ -136,12 +171,32 @@ function Banner() {
   if (notice) last.current = notice
   const n = last.current
   if (!n) return null
+  if (n.style === 'indicator') return <Indicator notice={n} />
   const tint = NOTICE_TINT[n.kind]
   return (
     <div role="status" className="flex items-center gap-[11px] px-4" style={{ width: Math.max(BANNER_WIDTH, metrics.notch.width + 150), height: BANNER_HEIGHT - 6, marginTop: metrics.notch.height }}>
-      <span className="grid size-[30px] shrink-0 place-items-center rounded-full" style={{ background: tint + '2e', color: tint }}><Symbol name={NOTICE_SYMBOL[n.kind]} size={14} /></span>
+      {n.image ? <img src={n.image} alt="" draggable={false} className="size-8 shrink-0 rounded-[7px] object-cover" />
+        : <span className="grid size-[30px] shrink-0 place-items-center rounded-full" style={{ background: tint + '2e', color: tint }}>{n.symbol ? <SF name={n.symbol} size={14} /> : <Symbol name={NOTICE_SYMBOL[n.kind]} size={14} />}</span>}
       <span className="min-w-0 flex-1"><strong className="block truncate text-[13px] font-semibold">{n.title}</strong><span className="block truncate text-[11.5px] text-secondary">{n.detail}</span></span>
       <span className="text-tertiary"><Symbol name="next" size={10} /></span>
+    </div>
+  )
+}
+
+const INDICATOR_TINT: Record<string, string> = { white: '#ffffff', green: '#4adb82', yellow: '#ffc93d', blue: '#5c9cff', orange: '#ff9e45', red: '#ff615c' }
+/** Symbol and name on one side of the notch, level or detail on the other. */
+function Indicator({ notice }: { notice: Notice }) {
+  const metrics = useKnotch(s => s.metrics), tint = INDICATOR_TINT[notice.tint ?? ''] ?? '#ffffff'
+  return (
+    <div role="status" className="flex items-center" style={{ height: metrics.notch.height + 2 }}>
+      <div className="flex items-center gap-[7px] pr-1 pl-[11px]" style={{ width: INDICATOR_WING }}>
+        <span style={{ color: tint }}><SF name={notice.symbol ?? ''} size={13} /></span><span className="min-w-0 truncate text-[11.5px] font-semibold">{notice.title}</span>
+      </div>
+      <div style={{ width: metrics.notch.width }} />
+      <div className="flex justify-end pr-[13px] pl-1" style={{ width: INDICATOR_WING }}>
+        {notice.level !== undefined ? <span className="h-[5px] w-full overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-150" style={{ width: `${Math.min(1, notice.level) * 100}%`, background: tint }} /></span>
+          : <span className="truncate text-[11.5px] font-medium text-secondary tabular-nums">{notice.detail}</span>}
+      </div>
     </div>
   )
 }

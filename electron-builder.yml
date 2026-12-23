@@ -29,6 +29,8 @@ mac:
   extendInfo:
     LSUIElement: true
     NSAppleEventsUsageDescription: Knotch selects the terminal tab of the session you click.
+    NSCalendarsFullAccessUsageDescription: Knotch shows your next events in the Calendar tab.
+    NSRemindersFullAccessUsageDescription: Knotch shows today's reminders in the Calendar tab.
 win:
   target: nsis
   files: [out, resources, package.json, '!node_modules/koffi/**', '!node_modules/@koromix/**']

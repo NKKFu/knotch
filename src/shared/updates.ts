@@ -14,7 +14,7 @@ export function sessionChanges(before: AgentSession[], after: AgentSession[]): S
 }
 
 /** Keep the identity of untouched rows so React can skip them. */
-export function applyPatch(previous: AgentsState, { agents, sessionChanges, ...fields }: StatePatch): Partial<Snapshot> {
+export function applyPatch(previous: AgentsState, { agents, sessionChanges, ...fields }: Omit<StatePatch, 'widgets'>): Partial<Snapshot> {
   if (!agents && !sessionChanges) return fields
   const next = { ...previous, ...agents }
   if (sessionChanges) {

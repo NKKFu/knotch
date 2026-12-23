@@ -2,7 +2,8 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defaults } from '@shared/defaults'
 import { Bot, Check, ChevronDown, Download, Minus, Palette, SlidersHorizontal } from 'lucide-react'
-import { PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs } from '@shared/types'
+import { PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
+import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
 import './style.css'
 import { Pill, ProviderIcon, Switch } from './parts'
 import { connect, send, useKnotch, useText } from './state'
@@ -53,6 +54,28 @@ function Toggle({ k, label, note }: { k: Keys<boolean>; label: string; note?: st
   const on = useKnotch(s => s.prefs[k])
   return <Item label={label} note={note}><Switch label={t(label)} on={on} onChange={v => void save({ [k]: v })} /></Item>
 }
+function Tabs() {
+  const tabs = useKnotch(s => s.prefs.tabs)
+  return <Group title="Tabs" keys={['tabs']}>
+    {TABS.filter(id => id !== 'agents').map(id => <TabItem key={id} id={id} on={tabs.includes(id)} />)}
+  </Group>
+}
+function TabItem({ id, on }: { id: TabId; on: boolean }) {
+  const t = useText(), tabs = useKnotch(s => s.prefs.tabs)
+  return <Item label={TAB_TITLES[id]} note={id === 'clipboard' ? 'Keeps the text you copy on this computer, for 7 days.' : undefined}>
+    <Switch label={t(TAB_TITLES[id])} on={on} onChange={v => void save({ tabs: v ? [...tabs, id] : tabs.filter(x => x !== id) })} />
+  </Item>
+}
+const INDICATOR_TITLES: Record<string, string> = { volume: 'Volume', brightness: 'Brightness', charger: 'Charger', lowBattery: 'Low battery', audioDevice: 'Audio device', bluetooth: 'Bluetooth', microphone: 'Microphone', camera: 'Camera', capsLock: 'Caps Lock' }
+function Indicators() {
+  const t = useText(), on = useKnotch(s => s.prefs.indicators), mac = useKnotch(s => s.platform === 'darwin')
+  if (!mac) return null
+  return <Group title="System notices" keys={['indicators', 'replaceSystemHUD', 'lowBattery']}>
+    {INDICATORS.map(id => <Item key={id} label={INDICATOR_TITLES[id]!}><Switch label={t(INDICATOR_TITLES[id]!)} on={on.includes(id)} onChange={v => void save({ indicators: v ? [...on, id] : on.filter(x => x !== id) })} /></Item>)}
+    <Toggle k="replaceSystemHUD" label="Replace the macOS volume and brightness indicator" note="Needs Accessibility. Restart Knotch after allowing it." />
+    <Range k="lowBattery" label="Warn at" min={5} max={50} step={5} show={v => `${v}%`} />
+  </Group>
+}
 function Range({ k, label, min, max, step, show }: { k: Keys<number>; label: string; min: number; max: number; step: number; show: (v: number) => string }) {
   const t = useText()
   const value = useKnotch(s => s.prefs[k])
@@ -80,23 +103,48 @@ function General() {
   useEffect(() => { void window.knotch.displays().then(setDisplays) }, [])
   return (
     <>
+      <Tabs />
+      <Indicators />
       <Group>
         <Choice k="language" label="Language" options={[['en', 'English'], ['pt-BR', 'Português (Brasil)']]} />
         <Toggle k="launchAtLogin" label="Open at login" />
         <Choice k="display" label="Display" options={[['builtIn', 'Built-in, or the main one'], ['primary', 'Main'], ...displays.map((d): [string, string] => [d.id, d.label])]} />
         {!metrics.physical && <Toggle k="hideWhenIdle" label="Hide when nothing is happening" note="Moving up to the top edge of the screen still opens it." />}
         {platform === 'darwin' && <Toggle k="peekBehind" label="Hide when entering from the sides" note="Move along the menu bar into Knotch and it steps aside, so you can use what is behind. Coming from below opens it." />}
+        <Toggle k="showMenuBarIcon" label="Show the menu bar icon" note="Without it, open Knotch again from Applications to reach these settings." />
+        {platform === 'darwin' && <Choice k="inFullscreen" label="Over full-screen apps" options={[['show', 'Keep Knotch'], ['hide', 'Hide Knotch']]} />}
+        <Toggle k="activityBelow" label="Show activity under the notch" note="Keeps the menu bar free." />
       </Group>
       <Group title="Opening" keys={['trigger', 'hoverDelay', 'collapseDelay', 'hotkey', 'hotkeyWaiting']}>
-        <Choice k="trigger" label="Open with" options={[['hover', 'Hover'], ['click', 'Click']]} />
+        <Choice k="trigger" label="Open with" options={[['hover', 'Hover'], ['click', 'Click'], ['swipe', 'Swipe down only']]} />
+        <Range k="hoverMargin" label="Cursor margin" min={0} max={24} step={2} show={v => `${v} pt`} />
         <Range k="hoverDelay" label="Delay before opening" min={0} max={1} step={0.02} show={v => `${Math.round(v * 1000)} ms`} />
         <Range k="collapseDelay" label="Delay before closing" min={0} max={2} step={0.05} show={v => `${Math.round(v * 1000)} ms`} />
         <Hotkey k="hotkey" label="Open or close Knotch" />
         <Hotkey k="hotkeyWaiting" label="Go to the agent waiting for an answer" />
+        <Hotkey k="hotkeyAgents" label="Open Agents" />
+        <Hotkey k="hotkeyPlayPause" label="Play or pause" />
+        <Hotkey k="hotkeyClipboard" label="Open Clipboard" />
+        <Hotkey k="hotkeyFiles" label="Open Files" />
       </Group>
-      <Group><RestoreAll /></Group>
+      <Group title="Music and calendar" keys={['musicCompact', 'musicTrackPeek', 'reminders', 'meetingNotice']}>
+        <Toggle k="musicCompact" label="Show the music beside the notch" />
+        <Toggle k="musicTrackPeek" label="Announce a new track" />
+        <Toggle k="reminders" label="Show reminders in the Calendar tab" />
+        <Toggle k="meetingNotice" label="Warn five minutes before a meeting" />
+      </Group>
+      {platform === 'darwin' && <Permissions />}
+      <Group><Diagnostics /><RestoreAll /></Group>
     </>
   )
+}
+function Permissions() {
+  const panes = [['Accessibility', 'Volume and brightness keys'], ['Calendars', 'Calendar tab'], ['Reminders', 'Reminders']] as const
+  return <Group title="Permissions">{panes.map(([pane, label]) => <Item key={pane} label={label}><Pill onClick={() => window.knotch.send({ type: 'permission', pane })}>Open System Settings</Pill></Item>)}</Group>
+}
+function Diagnostics() {
+  const [copied, setCopied] = useState(false)
+  return <Item label="Diagnostics" note="Version, system and which parts are working. No paths, names or copied text."><Pill onClick={() => { window.knotch.send({ type: 'diagnostics' }); setCopied(true) }}>{copied ? 'Copied' : 'Copy'}</Pill></Item>
 }
 function RestoreAll() {
   const platform = useKnotch(s => s.platform), [asking, setAsking] = useState(false)
@@ -109,7 +157,7 @@ function RestoreAll() {
 }
 
 const NAMED: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space', Enter: 'Return', Tab: 'Tab' }
-function Hotkey({ k, label }: { k: 'hotkey' | 'hotkeyWaiting'; label: string }) {
+function Hotkey({ k, label }: { k: 'hotkey' | 'hotkeyWaiting' | 'hotkeyAgents' | 'hotkeyPlayPause' | 'hotkeyClipboard' | 'hotkeyFiles'; label: string }) {
   const t = useText()
   const hotkey = useKnotch(s => s.prefs[k]), mac = useKnotch(s => s.platform === 'darwin'), [recording, setRecording] = useState(false), [problem, setProblem] = useState<string | null>(null)
   const record = (e: KeyboardEvent) => {
@@ -258,10 +306,21 @@ function Updates() {
   </>
 }
 
+function Accent() {
+  const value = useKnotch(s => s.prefs.accentColor), t = useText()
+  return <Item label="Accent color"><input type="color" aria-label={t('Accent color')} value={value} onChange={e => void save({ accentColor: e.target.value })} className="h-7 w-12 rounded bg-transparent" /></Item>
+}
 function Appearance() {
   return (
     <>
       <Group title="Panel size" keys={['expandedWidth', 'expandedHeight']}><Range k="expandedWidth" label="Width" min={480} max={1000} step={10} show={v => `${v} pt`} /><Range k="expandedHeight" label="Height" min={200} max={480} step={4} show={v => `${v} pt`} /></Group>
+      <Group title="Look" keys={['cornerRadius', 'topRadius', 'accentColor', 'artworkTint', 'edgeGlow']}>
+        <Range k="cornerRadius" label="Corner radius" min={10} max={40} step={1} show={v => `${v} pt`} />
+        <Range k="topRadius" label="Top curve" min={0} max={20} step={1} show={v => `${v} pt`} />
+        <Accent />
+        <Toggle k="artworkTint" label="Music takes its color from the cover" />
+        <Toggle k="edgeGlow" label="Colored edge on notices" />
+      </Group>
       <Group title="Motion" keys={['motion', 'animationSpeed']}><Choice k="motion" label="Style" options={[['calm', 'Calm'], ['natural', 'Natural'], ['lively', 'Lively']]} /><Range k="animationSpeed" label="Speed" min={0.5} max={2} step={0.1} show={v => `${v.toFixed(1)}×`} /></Group>
     </>
   )

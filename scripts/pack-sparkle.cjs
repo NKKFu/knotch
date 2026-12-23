@@ -18,6 +18,7 @@ module.exports = async function afterPack(context) {
       '-framework', 'Cocoa', '-Wl,-rpath,@loader_path', '-install_name', '@rpath/KnotchSparkle.dylib',
       '-o', join(frameworks, 'KnotchSparkle.dylib')], { stdio: 'inherit' })
   })
+  require('./native.cjs')(join(contents, 'Resources'), frameworks, arch)
   const settings = {
     CFBundleVersion: require('../package.json').version,
     SUPublicEDKey: publicKey,

@@ -8,5 +8,11 @@ export const defaults = (platform: string): Prefs => ({
   trigger: 'hover', hoverDelay: 0, collapseDelay: 0,
   agentProviders: [...PROVIDERS], agentPassive: true, agentCompact: true, agentUsage: true, agentUsageRemaining: true, agentApprovals: true, agentApprovalTimeout: 90,
   agentNotifyDone: true, agentNotifyWaiting: true, agentNotifyError: true, agentShowCommands: true, agentMinimumDuration: 5, agentHistoryDays: 14,
+  // The clipboard history is kept only if asked for.
+  indicators: ['charger', 'lowBattery', 'audioDevice', 'microphone', 'camera', 'capsLock'], replaceSystemHUD: false, lowBattery: 20,
+  hoverMargin: 4, cornerRadius: 30, topRadius: 14, accentColor: '#7C9CFF', artworkTint: true, edgeGlow: true,
+  showMenuBarIcon: true, inFullscreen: 'show', activityBelow: false, musicCompact: true, musicTrackPeek: true, reminders: true, meetingNotice: true,
+  hotkeyAgents: '', hotkeyPlayPause: '', hotkeyClipboard: '', hotkeyFiles: '',
+  tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], timeZones: ['America/Sao_Paulo', 'America/New_York', 'Europe/London', 'Asia/Tokyo'],
   sounds: true, soundDone: 'Glass', soundWaiting: 'Ping', soundError: 'Basso'
 })

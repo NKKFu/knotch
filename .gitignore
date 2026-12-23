@@ -43,3 +43,6 @@ auth.json
 
 # Data the app keeps about its user
 agent-history.json
+
+# Native pieces built for development
+build/

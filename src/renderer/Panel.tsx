@@ -7,6 +7,8 @@ import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { IconButton, Middle, Pill, ProviderIcon, Spinner, StatusOrb, Swap, Symbol } from './parts'
 import { send, useKnotch, useNow, useText } from './state'
+import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
+import { act, SF, TAB_SYMBOLS, VIEWS } from './widgets/Widgets'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
 
@@ -16,19 +18,25 @@ export const Panel = memo(function Panel() {
     metrics, prefs, pinned, pending: agents.pending, extra: extraHeight(agents), fetchingUsage: agents.fetchingUsage
   })))
   const [history, setHistory] = useState(false)
+  const selected = useKnotch(s => s.widgets?.tab ?? 'agents')
   useLayoutEffect(() => () => setHistory(false), [])
   const size = expandedSize(metrics, prefs), request = pending[0]
   const side = (size.width - metrics.notch.width) / 2
+  // The tabs go around the notch, half on each side. A request for approval always takes the panel.
+  const tabs = TABS.filter(id => id === 'agents' || prefs.tabs.includes(id)), tab = request ? 'agents' : selected
+  const capacity = Math.min(Math.max(1, Math.floor((side - 22) / 32)), Math.max(1, Math.ceil(tabs.length / 2)))
   return (
     <div className="relative flex flex-col" style={{ width: size.width, height: size.height + extra }}>
       <header className="flex shrink-0 items-center pt-[3px]" style={{ height: Math.max(metrics.notch.height, 30) + 3 }}>
-        <div role="tablist" className="pl-[14px]" style={{ width: side }}>
-          <button type="button" role="tab" aria-selected aria-label={t('Agents')} title={t('Agents')} onClick={() => setHistory(false)} className="grid h-[23px] w-[30px] place-items-center rounded-full bg-fill-strong"><Symbol name="agents" size={12} /></button>
-        </div>
+        <div role="tablist" className="flex gap-0.5 pl-[14px]" style={{ width: side }}>{tabs.slice(0, capacity).map(id => <Tab key={id} id={id} on={id === tab} />)}</div>
         <div style={{ width: metrics.notch.width }} />
-        <div className="flex justify-end pr-[14px]" style={{ width: side }}><IconButton label="Settings" symbol="gear" size={12} onClick={() => send({ type: 'openSettings' })} /></div>
+        <div className="flex items-center gap-0.5 pr-[14px] pl-1.5" style={{ width: side }}>
+          {tabs.slice(capacity).map(id => <Tab key={id} id={id} on={id === tab} />)}
+          <span className="flex-1" /><IconButton label="Settings" symbol="gear" size={12} onClick={() => send({ type: 'openSettings' })} />
+        </div>
       </header>
       <main className="flex min-h-0 flex-1 flex-col gap-2 px-[18px] pt-2">
+        {tab !== 'agents' ? VIEWS[tab]() : <>
         <div className="flex h-[22px] shrink-0 items-center justify-between">
           <div role="tablist" className="flex gap-0.5">
             <Segment on={!history} onClick={() => setHistory(false)}>{t('Sessions')}</Segment>
@@ -42,6 +50,7 @@ export const Panel = memo(function Panel() {
             {request ? <Permission request={request} more={pending.length - 1} /> : history ? <HistoryList /> : <><Tools /><Sessions /></>}
           </Swap>
         </div>
+        </>}
       </main>
       <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[10px] font-medium">
         <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
@@ -69,6 +78,12 @@ function Grip({ edge }: { edge: Edge }) {
       onPointerDown={e => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); send({ type: 'resize', edge }) }}
       onPointerUp={release} onLostPointerCapture={release} onPointerMove={e => { if (!e.buttons && e.currentTarget.hasPointerCapture(e.pointerId)) release() }} />
   )
+}
+
+function Tab({ id, on }: { id: TabId; on: boolean }) {
+  const t = useText()
+  return <button type="button" role="tab" aria-selected={on} aria-label={t(TAB_TITLES[id])} title={t(TAB_TITLES[id])} onClick={() => act({ kind: 'tab', tab: id })}
+    className={`grid h-[23px] w-[30px] shrink-0 place-items-center rounded-full ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-white'}`}><SF name={TAB_SYMBOLS[id]} size={13} /></button>
 }
 
 function Segment({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {

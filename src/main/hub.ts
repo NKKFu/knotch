@@ -23,14 +23,20 @@ export class Hub {
   constructor(public state: Snapshot) { this.delivered = state.agents.sessions }
 
   set(patch: Partial<Snapshot>): void {
-    const previous = this.state.agents
+    const previous = this.state.agents, shown = this.state.widgets
     this.state = { ...this.state, ...patch }
-    const { agents, ...fields } = patch
+    const { agents, widgets, ...fields } = patch
     const queued = this.pending !== null
     this.pending = Object.assign(this.pending ?? {}, fields)
     if (agents) {
       for (const key of Object.keys(agents) as (keyof AgentsState)[]) {
         if (agents[key] !== previous[key]) Object.assign(this.pending.agents ??= {}, { [key]: agents[key] })
+      }
+    }
+    // Only what changed travels: artwork and icons are large.
+    if (widgets) {
+      for (const key of Object.keys(widgets) as (keyof typeof widgets)[]) {
+        if (widgets[key] !== shown?.[key]) Object.assign(this.pending.widgets ??= {}, { [key]: widgets[key] })
       }
     }
     if (!queued && !Object.keys(this.pending).length) { this.pending = null; return }

@@ -1,8 +1,9 @@
+import type { TabId } from '@shared/widgets'
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
@@ -18,6 +19,8 @@ import { Hub, settingsPatch } from './hub'
 import { NoticeCenter } from './notices'
 import { Overlay } from './overlay'
 import { merge, PrefsFile } from './prefs'
+import { Widgets } from './widgets'
+import { parseNotice, SystemEvents } from './system-events'
 
 app.setName('Knotch Desktop')
 if (process.env['KNOTCH_DATA']) app.setPath('userData', process.env['KNOTCH_DATA']) // Separate data, for development.
@@ -37,6 +40,8 @@ const helper = app.isPackaged ? join(process.resourcesPath, 'hook.cjs') : join(r
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else void app.whenReady().then(main)
+
+const HOTKEYS = ['hotkey', 'hotkeyWaiting', 'hotkeyAgents', 'hotkeyPlayPause', 'hotkeyClipboard', 'hotkeyFiles'] as const
 
 async function main(): Promise<void> {
   if (process.platform === 'darwin') app.dock?.hide()
@@ -60,9 +65,21 @@ async function main(): Promise<void> {
   }
   const store = new AgentStore(hub, folder, n => notices.post(n), key => notices.dismiss(key), sound)
   const agents = new AgentService(hub, store, folder, control)
-  const overlay = new Overlay(hub, open => agents.setVisible(open))
+  const overlay: Overlay = new Overlay(hub, open => { agents.setVisible(open); widgets.setOpen(open) })
+  const ring = (title: string) => {
+    notices.post({ key: 'clock', kind: 'done', title: translate(hub.state.prefs.language, title), detail: 'Knotch', duration: 8 })
+    sound('done')
+  }
+  const resources = app.isPackaged ? process.resourcesPath : join(root, 'build/native')
+  const widgets = new Widgets(hub, folder, resources, ring, () => overlay.collapse(), n => notices.post(n))
 
   const text = (label: string) => translate(hub.state.prefs.language, label)
+  const system = new SystemEvents(join(resources, 'knotch-events'), () => hub.state.prefs, line => {
+    const notice = parseNotice(line, label => (label ? text(label) : ''))
+    if (notice) notices.post(notice)
+    else if (line.startsWith('{') && line.includes('"fullscreen"')) overlay.setFullscreen(/"on":(true|1)/.test(line))
+  })
+  system.update()
   const packaged = app.isPackaged && !process.env['KNOTCH_DATA']
   let notifiedVersion: string | undefined
   const updates = new Updates({
@@ -135,7 +152,9 @@ async function main(): Promise<void> {
         const { notice } = hub.state
         if (notice) notices.dismiss(notice.key)
         if (notice?.session) void openSession(notice.session)
-        else overlay.expand()
+        else if (notice?.link?.startsWith('https://')) void shell.openExternal(notice.link)
+        // Opened by a swipe only: a click on the resting notch does nothing.
+        else if (notice || hub.state.prefs.trigger !== 'swipe') { overlay.expand(); if (notice?.tab) widgets.handle({ kind: 'tab', tab: notice.tab }) }
         break
       }
       case 'expand': overlay.expand(); break
@@ -154,12 +173,24 @@ async function main(): Promise<void> {
       case 'playSound': playSound(c.name); break
       case 'refreshUsage': void agents.refreshUsage(); break
       case 'clearHistory': store.clearHistory(); break
+      case 'widget': widgets.handle(c.action); break
+      case 'diagnostics': void clipboard.writeText(diagnostics()); break
+      case 'permission': if (process.platform === 'darwin' && ['Accessibility', 'Calendars', 'Reminders'].includes(c.pane)) void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${c.pane}`); break
       case 'quit': app.quit()
     }
+  }
+  /** Facts about this installation, without paths, names or anything that was copied or played. */
+  function diagnostics(): string {
+    const { version, platform, prefs, metrics, agents: a } = hub.state
+    const helpers = ['knotch-calendar', 'knotch-events', 'mediaremote-adapter.pl'].map(f => `${f}: ${existsSync(join(resources, f)) ? 'ok' : 'missing'}`)
+    return [`Knotch Desktop ${version} · ${platform} ${process.getSystemVersion()} · ${process.arch}`, `notch: ${metrics.physical ? `${metrics.notch.width}x${metrics.notch.height}` : 'none'}`,
+      `tabs: ${prefs.tabs.join(', ')}`, `notices: ${prefs.indicators.join(', ')}`, `sessions: ${a.sessions.length}`,
+      ...(platform === 'darwin' ? [`accessibility: ${systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'not allowed'}`, ...helpers] : [])].join('\n')
   }
   /** Only Knotch's own two windows may talk to the main process. */
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent) => e.sender === overlay.window.webContents || e.sender === settings?.webContents
   ipcMain.on('command', (e, c: Command) => { if (trusted(e)) handle(c) })
+  ipcMain.on('drag', (e, path: unknown) => { if (e.sender === overlay.window.webContents && typeof path === 'string') widgets.drag(e.sender, path) })
   ipcMain.handle('update', (e, action) => {
     if (e.sender !== settings?.webContents || e.senderFrame !== settings.webContents.mainFrame ||
         !['check', 'download', 'install', 'releases'].includes(action)) throw new Error('Not allowed')
@@ -171,7 +202,8 @@ async function main(): Promise<void> {
     if (!trusted(e)) throw new Error('Not allowed')
     if (e.sender !== settings?.webContents) return hub.state
     const { agents } = hub.state
-    return { ...hub.state, notice: null, agents: { ...emptyAgents(), problem: agents.problem }, historyCount: agents.history.length, pendingCount: agents.pending.length }
+    // Settings never receives the clipboard or the calendar.
+    return { ...hub.state, widgets: undefined, notice: null, agents: { ...emptyAgents(), problem: agents.problem }, historyCount: agents.history.length, pendingCount: agents.pending.length }
   })
   answer('displays', listDisplays)
   answer('sounds', soundNames)
@@ -187,25 +219,36 @@ async function main(): Promise<void> {
   answer('setPrefs', (patch: Partial<Prefs>) => {
     const old = hub.state.prefs, next = merge(old, patch)
     let problem: string | null = null
-    if ((next.hotkey !== old.hotkey || next.hotkeyWaiting !== old.hotkeyWaiting) && !bind(next)) {
+    if (HOTKEYS.some(k => next[k] !== old[k]) && !bind(next)) {
       problem = 'That shortcut is not valid, or something else is using it.'
-      next.hotkey = old.hotkey; next.hotkeyWaiting = old.hotkeyWaiting
+      for (const k of HOTKEYS) next[k] = old[k]
       bind(old)
     }
     hub.set({ prefs: next })
     if (next.autoUpdate !== old.autoUpdate) updates.configure(packaged && next.autoUpdate)
-    if (next.language !== old.language) { settings?.setTitle(text('Knotch Settings')); refreshTray() }
+    if (next.language !== old.language) settings?.setTitle(text('Knotch Settings'))
+    if (next.language !== old.language || next.showMenuBarIcon !== old.showMenuBarIcon) refreshTray()
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
+    if (String(next.tabs) !== String(old.tabs)) widgets.update()
+    // The system asks for the permission; the keys are taken over once it is given and Knotch restarts.
+    if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
+    system.update()
     file.schedule(next)
     if (next.launchAtLogin !== old.launchAtLogin) launchAtLogin(next.launchAtLogin)
     if (String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage) agents.update()
     if (!next.agentApprovals) store.deferAll()
     return problem
   })
-  function bind({ hotkey, hotkeyWaiting }: Prefs): boolean {
+  function openTab(tab: TabId): void { overlay.expand(); widgets.handle({ kind: 'tab', tab }) }
+  function bind(p: Prefs): boolean {
     globalShortcut.unregisterAll()
+    const actions: Record<(typeof HOTKEYS)[number], () => void> = {
+      hotkey: () => overlay.toggle(), hotkeyWaiting: focusWaiting, hotkeyAgents: () => openTab('agents'),
+      hotkeyPlayPause: () => widgets.handle({ kind: 'media', command: 'toggle' }), hotkeyClipboard: () => openTab('clipboard'), hotkeyFiles: () => openTab('files')
+    }
+    const used = HOTKEYS.map(k => p[k]).filter(Boolean)
     const register = (keys: string, action: () => void) => { try { return !keys || globalShortcut.register(keys, action) } catch { return false } }
-    return (!hotkey || hotkey !== hotkeyWaiting) && [register(hotkey, () => overlay.toggle()), register(hotkeyWaiting, focusWaiting)].every(Boolean)
+    return new Set(used).size === used.length && HOTKEYS.map(k => register(p[k], actions[k])).every(Boolean)
   }
   bind(prefs)
 
@@ -219,9 +262,11 @@ async function main(): Promise<void> {
   const mac = process.platform === 'darwin'
   const image = nativeImage.createFromPath(join(root, 'resources', mac ? 'trayTemplate.png' : 'tray.png'))
   if (mac) image.setTemplateImage(true)
-  const tray = new Tray(image)
-  tray.setToolTip('Knotch')
+  let tray: Tray | null = null
+  /** Without the icon, opening the app again shows the settings. */
   function refreshTray() {
+    if (!hub.state.prefs.showMenuBarIcon) { tray?.destroy(); tray = null; return }
+    if (!tray) { tray = new Tray(image); tray.setToolTip('Knotch') }
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: text('Open or close Knotch'), click: () => overlay.toggle() },
       { label: text('Settings…'), click: () => openSettings() },
@@ -237,7 +282,7 @@ async function main(): Promise<void> {
   app.on('second-instance', () => openSettings())
   app.on('activate', () => openSettings())
   app.on('window-all-closed', () => { /* Closing Settings does not quit. */ })
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); overlay.stop(); agents.stop(); store.stop(); file.flush(); tray.destroy() })
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); overlay.stop(); widgets.stop(); system.stop(); agents.stop(); store.stop(); file.flush(); tray?.destroy() })
 
   // The hooks point to this copy: after an update or a move, the helper has to follow.
   if (existsSync(join(KNOTCH_HOME, 'bin/hook.cjs'))) try { deployHelper(helper) } catch (error) { console.error(error) }

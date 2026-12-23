@@ -8,6 +8,10 @@ export const fromVector = (v: number[]): Shape => ({ width: v[0]!, height: v[1]!
 export const FOOTER = 12
 export const BANNER_HEIGHT = 52
 export const BANNER_WIDTH = 372
+/** Room on each side of the notch for an indicator. */
+export const INDICATOR_WING = 112
+/** Height of the strip under the notch, when activity sits there. */
+export const STRIP = 26
 /** Room around the panel for its shadow. */
 export const SHADOW = 60
 
@@ -82,19 +86,21 @@ export const expandedSize = (m: Metrics, prefs: Prefs) => ({
 })
 
 /** Turns state into the silhouette of each phase. `wing` is the width of the activity on each side. */
-export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0): Shape {
+export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0, indicator = false): Shape {
   const { width: w, height: h } = m.notch
   switch (phase) {
     case 'idle':
       // Without a physical notch, the hidden strip still keeps the edge sensitive to the cursor.
       if (!m.physical && prefs.hideWhenIdle) return { width: w, height: 0, top: 0, bottom: 0 }
       return { width: w, height: h, top: m.physical ? 0 : 5, bottom: 9 }
-    case 'hover': return { width: w + 2 * wing + 16, height: h + 5, top: 7, bottom: 13 }
-    case 'live': return { width: w + 2 * wing, height: h, top: 6, bottom: 12 }
-    case 'notification': return { width: Math.max(BANNER_WIDTH, w + 150), height: h + BANNER_HEIGHT, top: 10, bottom: 24 }
+    case 'hover': if (prefs.activityBelow) return { width: w + 26, height: h + (wing ? STRIP : 0) + 4, top: 6, bottom: 14 }
+      return { width: w + 2 * wing + 16, height: h + 5, top: 7, bottom: 13 }
+    case 'live': if (prefs.activityBelow) return { width: w + 20, height: h + STRIP, top: 6, bottom: 13 }
+      return { width: w + 2 * wing, height: h, top: 6, bottom: 12 }
+    case 'notification': return indicator ? { width: w + 2 * INDICATOR_WING, height: h + 2, top: 6, bottom: 13 } : { width: Math.max(BANNER_WIDTH, w + 150), height: h + BANNER_HEIGHT, top: 10, bottom: 24 }
     case 'expanded': {
       const size = expandedSize(m, prefs)
-      return { width: size.width, height: size.height + extraHeight, top: 14, bottom: 30 }
+      return { width: size.width, height: size.height + extraHeight, top: prefs.topRadius, bottom: prefs.cornerRadius }
     }
   }
 }

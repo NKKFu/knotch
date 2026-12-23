@@ -1,3 +1,4 @@
+import type { WidgetAction, WidgetsState } from './widgets'
 export type Phase = 'idle' | 'live' | 'hover' | 'notification' | 'expanded'
 
 export interface Prefs {
@@ -17,7 +18,27 @@ export interface Prefs {
   expandedHeight: number
   motion: 'calm' | 'natural' | 'lively'
   animationSpeed: number
-  trigger: 'hover' | 'click'
+  trigger: 'hover' | 'click' | 'swipe'
+  /** Room around the notch that already counts as over it, in points. */
+  hoverMargin: number
+  cornerRadius: number
+  topRadius: number
+  accentColor: string
+  /** Music takes its color from the cover. */
+  artworkTint: boolean
+  edgeGlow: boolean
+  showMenuBarIcon: boolean
+  inFullscreen: 'show' | 'hide'
+  /** Activity in a strip under the notch, without covering the menu bar. */
+  activityBelow: boolean
+  musicCompact: boolean
+  musicTrackPeek: boolean
+  reminders: boolean
+  meetingNotice: boolean
+  hotkeyAgents: string
+  hotkeyPlayPause: string
+  hotkeyClipboard: string
+  hotkeyFiles: string
   hoverDelay: number
   collapseDelay: number
   // Agents
@@ -37,6 +58,14 @@ export interface Prefs {
   agentShowCommands: boolean
   agentMinimumDuration: number
   agentHistoryDays: number
+  /** Tabs of the panel; agents is always one. */
+  tabs: string[]
+  timeZones: string[]
+  /** System changes shown beside the notch. */
+  indicators: string[]
+  /** Takes the volume and brightness keys, so only Knotch's indicator appears. Needs Accessibility. */
+  replaceSystemHUD: boolean
+  lowBattery: number
   sounds: boolean
   /** Names of system sounds; empty for none. */
   soundDone: string
@@ -47,6 +76,7 @@ export interface Prefs {
 export interface Metrics { notch: { width: number; height: number }; physical: boolean }
 
 export type SoundName = 'done' | 'waiting' | 'error'
+export const INDICATORS = ['volume', 'brightness', 'charger', 'lowBattery', 'audioDevice', 'bluetooth', 'microphone', 'camera', 'capsLock']
 export interface Notice {
   id: number
   /** Notices with the same key update in place instead of queueing. */
@@ -55,6 +85,17 @@ export interface Notice {
   title: string
   detail: string
   duration: number
+  /** An indicator sits beside the notch; a notice without a style opens below it. */
+  style?: 'indicator'
+  /** A picture in place of the symbol, such as an album cover. */
+  image?: string
+  /** Tab to open on click. */
+  tab?: 'music' | 'calendar'
+  /** Meeting to join on click. */
+  link?: string
+  symbol?: string
+  tint?: string
+  level?: number
   /** Session to bring forward on click; without it, the click opens the panel. */
   session?: string
 }
@@ -105,7 +146,7 @@ export interface HookInfo { provider: Provider; file: string; status: HookState;
 
 export type SymbolName = 'agents' | 'sparkles' | 'history' | 'gear' | 'refresh' | 'close' | 'open' | 'check' | 'hand' | 'alert' | 'next' | 'link'
 /** Images read from this computer. Symbol sizes are relative to the font size. */
-export interface Art { apps: Partial<Record<Provider, string>>; symbols: Partial<Record<SymbolName, { width: number; height: number; image: string }>> }
+export interface Art { apps: Partial<Record<Provider, string>>; symbols: Partial<Record<string, { width: number; height: number; image: string }>> }
 
 export interface UpdateState {
   status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'failed' | 'manual'
@@ -125,6 +166,7 @@ export interface Snapshot {
   peeking: boolean
   /** The panel is being dragged by a corner: it follows the cursor without springs. */
   resizing?: boolean
+  widgets?: WidgetsState
   notice: Notice | null
   prefs: Prefs
   agents: AgentsState
@@ -135,7 +177,8 @@ export interface Snapshot {
 }
 
 /** IPC updates replace individual agent fields. Unchanged lists stay in the renderer. */
-export type StatePatch = Partial<Omit<Snapshot, 'agents'>> & {
+export type StatePatch = Partial<Omit<Snapshot, 'agents' | 'widgets'>> & {
+  widgets?: Partial<WidgetsState>
   agents?: Partial<AgentsState>
   /** Complete replacement rows when membership and order are unchanged. */
   sessionChanges?: [index: number, session: AgentSession][]
@@ -149,10 +192,12 @@ export type Command =
   | { type: 'pin'; on: boolean }
   /** Drag of a border: the sides change the width, the bottom the height; `null` releases it. */
   | { type: 'resize'; edge: Edge | null }
+  | { type: 'widget'; action: WidgetAction }
   | { type: 'openSettings'; pane?: string }
   | { type: 'decide'; id: string; decision: Decision }
   | { type: 'openSession'; id: string } | { type: 'openTool'; provider: Provider } | { type: 'removeSession'; id: string }
   | { type: 'playSound'; name: string } | { type: 'refreshUsage' } | { type: 'clearHistory' }
+  | { type: 'diagnostics' } | { type: 'permission'; pane: 'Accessibility' | 'Calendars' | 'Reminders' }
 
 export interface DisplayInfo { id: string; label: string }
 export interface KnotchAPI {
@@ -163,6 +208,10 @@ export interface KnotchAPI {
   onSound(listener: (name: string) => void): () => void
   onPane(listener: (pane: string) => void): () => void
   send(command: Command): void
+  /** Where a dropped file is on disk. */
+  pathFor(file: File): string
+  /** Starts a native drag of a file on the shelf. */
+  drag(path: string): void
   /** These three return what went wrong, or `null`. */
   setPrefs(patch: Partial<Prefs>): Promise<string | null>
   setHook(provider: Provider, on: boolean): Promise<string | null>
