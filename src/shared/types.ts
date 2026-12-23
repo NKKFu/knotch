@@ -111,7 +111,6 @@ export interface UpdateState {
   status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'failed' | 'manual'
   version?: string
   percent?: number
-  installer?: boolean
 }
 export type UpdateAction = 'check' | 'download' | 'install' | 'releases'
 

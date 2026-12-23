@@ -11,4 +11,5 @@ We support the [latest stable release](https://github.com/NKKFu/knotch/releases/
 - Hooks and provider plugins run on your account. Review the proposed configuration before connecting. Approvals are scoped to a single request. If in doubt, respond in the original tool.
 - Session history and command previews may contain private text. Disable previews before sharing your screen. Redaction is best effort.
 - Automatic checks contact GitHub. Disable them in **Settings → Updates**. Releases include SHA-256 checksums for integrity. Checksums hosted alongside a download rely on the same GitHub account and release infrastructure.
-- The v0.2.0 Mac packages use ad hoc signatures and have no Apple notarization. Windows packages are unsigned. [Build from source](README.md#run-from-source) if your environment requires it.
+- On macOS v0.3.0 and later, a signed, bundle-specific Sparkle feed and an Ed25519 signature over the full DMG protect updates. The public key ships in the app. A signature failure stops the update. The initial download still requires trusting the release source. Report suspected signing key compromise privately.
+- The v0.3.0 Mac packages use ad hoc signatures and have no Apple notarization. Windows packages are unsigned. [Build from source](README.md#run-from-source) if your environment requires it.

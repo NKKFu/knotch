@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto')
 const { createReadStream, openSync, closeSync, readSync, statSync, readdirSync, writeFileSync } = require('node:fs')
 const { inflateRawSync } = require('node:zlib')
 const { version } = require('../package.json')
+const { verifyFeed } = require('./sparkle-feed.cjs')
 const prefix = 'Knotch-Desktop-' + version + '-'
 const releaseDate = new Date().toISOString()
 
@@ -48,15 +49,17 @@ async function main() {
   const mac = ['arm64', 'x64'].map(arch => prefix + 'mac-' + arch)
   const input = readdirSync('.')
   const files = [win, win + '.blockmap', prefix + 'win-x64.zip', linux, prefix + 'linux-x64.tar.gz', ...mac.map(s => s + '.dmg')]
-  const signed = mac.some(s => input.includes(s + '.zip'))
-  if (signed) files.push(...mac.flatMap(s => [s + '.zip', s + '.zip.blockmap']))
+  // A rehearsal has no access to the release key. It still tests the installer
+  // on each Mac runner with temporary keys. Never publish a rehearsal.
+  const rehearsal = process.argv[3] === '--rehearsal'
+  if (!rehearsal) files.push('sparkle-arm64.xml', 'sparkle-x64.xml')
   for (const file of files) {
     if (!input.includes(file) || !statSync(file).isFile() || !statSync(file).size) throw Error('Missing or empty ' + file)
   }
   for (const file of input) if (!files.includes(file)) throw Error('Unexpected release asset ' + file)
+  if (!rehearsal) for (const arch of ['arm64', 'x64']) verifyFeed('.', arch)
   await channel('latest.yml', [win])
   await channel('latest-linux.yml', [linux])
-  if (signed) await channel('latest-mac.yml', mac.map(s => s + '.zip'))
   const checksums = []
   for (const path of readdirSync('.').sort()) checksums.push(await hash(path, 'sha256', 'hex') + '  ' + path)
   writeFileSync('SHA256SUMS.txt', checksums.join('\n') + '\n')

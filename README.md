@@ -26,20 +26,20 @@ Knotch sits at the top of one display, around the camera housing on a MacBook or
 
 ## Download
 
-| Platform | Install v0.2.0 | Portable download |
+| Platform | Install v0.3.0 | Portable download |
 | --- | --- | --- |
-| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.2.0/Knotch-Desktop-0.2.0-mac-arm64.dmg)** | — |
-| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.2.0/Knotch-Desktop-0.2.0-mac-x64.dmg)** | — |
-| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.2.0/Knotch-Desktop-0.2.0-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.2.0/Knotch-Desktop-0.2.0-win-x64.zip) |
-| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.2.0/Knotch-Desktop-0.2.0-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.2.0/Knotch-Desktop-0.2.0-linux-x64.tar.gz) |
+| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-mac-arm64.dmg)** | — |
+| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-mac-x64.dmg)** | — |
+| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-win-x64.zip) |
+| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.3.0/Knotch-Desktop-0.3.0-linux-x64.tar.gz) |
 
-[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.2.0/SHA256SUMS.txt)
+[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.3.0/SHA256SUMS.txt)
 
 - **macOS** — Open the DMG and drag Knotch Desktop to Applications. The Mac builds use ad hoc signatures without Apple notarization.
 - **Windows** — Run the installer or extract the entire ZIP. The Windows builds are unsigned.
 - **Linux** — Make the AppImage executable and keep it in a writable folder. Knotch uses X11 or XWayland and Chromium's sandbox.
 
-Your OS may warn you or block launch. You can also [build from source](#run-from-source). If you use v0.1.0, quit Knotch and install this release manually. Your existing Knotch Desktop settings and history carry over.
+Your OS may warn you or block launch. You can also [build from source](#run-from-source). **Upgrading a Mac from v0.2.0?** Choose **Open installer**, quit Knotch and drag the new app to Applications once. Sparkle handles subsequent releases. On v0.1.0, install the new version manually on all platforms. Existing settings and history carry over.
 
 ## First launch
 
@@ -51,19 +51,19 @@ Your OS may warn you or block launch. You can also [build from source](#run-from
 
 ## Automatic updates
 
-Starting with v0.2.0, packaged builds check this repository's latest stable GitHub release 45 seconds after launch and every six hours while running. The updater downloads supported packages in the background. Use **Settings → Updates** to check manually, retry a failed download or turn automatic checks off.
+Packaged builds check this repository's latest stable GitHub release 45 seconds after launch and every six hours while running. The updater downloads supported packages in the background. Use **Settings → Updates** to check manually, retry a failed download or turn automatic checks off.
 
 | Installation | When an update is ready |
 | --- | --- |
 | Windows installer or Linux AppImage | Choose **Restart and install** and confirm. Knotch waits for pending approvals to finish. |
-| macOS DMG | Choose **Open installer**. Knotch verifies the DMG again. Quit the app and drag the new copy to Applications. Fully automatic replacement requires a [Developer ID signed build](https://www.electronjs.org/docs/latest/api/auto-updater#macos). |
+| macOS · v0.3.0 and later | [Sparkle 2](https://sparkle-project.org/) verifies the update. Choose **Restart and install**, or quit Knotch normally to let the update finish. macOS may ask for permission. |
 | Windows ZIP or Linux tar.gz | Open the release page from Settings and replace the extracted files yourself. |
 
-The update request goes to GitHub without session data. Knotch checks the downloaded file against the published release digest. The updater's YAML and block map files are for the app. You only need the download for your platform.
+The update request goes to GitHub without session data. On macOS, Knotch loads Sparkle only for a newer version. It checks a signed feed for your processor and verifies the DMG's Ed25519 signature before extraction. The publishing key is separate from Apple Developer ID. Windows and Linux check the download against the published release digest. The XML, YAML and block map files are for the updater.
 
 <details>
 <summary>View the Updates screen in Brazilian Portuguese</summary>
-<p align="center"><img src="docs/images/updates-pt.png" width="660" alt="Atualizações automáticas ativadas, versão instalada 0.2.0 e controles para buscar atualizações ou ver versões"></p>
+<p align="center"><img src="docs/images/updates-pt.png" width="660" alt="Atualizações automáticas ativadas, versão instalada 0.3.0 e controles para buscar atualizações ou ver versões"></p>
 </details>
 
 ## Connect agents
@@ -110,12 +110,12 @@ The first launch or build may download Electron. The macOS integration uses the 
 | `npm run bench` | Measure individual session updates, event batches, serialized patch sizes, strip calculations and detection of a newly created log |
 | `npm run bench:open` | Measure panel opening after 60 seconds of inactivity in an isolated Electron profile |
 | `npm run bench:idle -- 300 --verify` | On macOS, measure a five-minute pause, five reopens, CPU time and memory for the Electron process tree |
-| `npm run pack:mac` | Build a DMG for the current Mac architecture |
+| `npm run pack:mac` | Build a DMG with Sparkle for the current Mac architecture using Xcode Command Line Tools |
 | `npm run pack:win` | Build the Windows installer and ZIP |
 | `npm run pack:linux` | Build the AppImage and tar.gz |
 | `npm run pack:win:zip` or `npm run pack:linux:tar` | Build portable x64 archives |
 
-Packages go in `release/`. The default macOS build uses an ad hoc signature and has no Apple notarization. To test the packaged executable, run `node bench/smoke.mjs "/path/to/Knotch Desktop.app/Contents/MacOS/Knotch Desktop"`.
+Packages go in `release/`. If you run a packaged app there, set `KNOTCH_DIST` to a different folder before building. The Mac build fetches a pinned Sparkle archive, verifies its SHA-256 digest and compiles the Objective-C bridge. The default macOS build uses an ad hoc signature and has no Apple notarization. To test the packaged executable, run `node bench/smoke.mjs "/path/to/Knotch Desktop.app/Contents/MacOS/Knotch Desktop"`.
 
 See [measurement results and reproduction steps](BENCHMARKS.md). The benchmark replays 100 bursts of 100 synthetic events across 64 sessions with 500 history entries. It reports medians after warm-up. JSON byte counts estimate payload size. The new-file measurement starts immediately after the watcher starts in an empty folder. It depends on the file system and scheduling. These measurements cover specific operations and do not represent total application speed.
 

@@ -72,6 +72,14 @@ jobs:
           hdiutil verify release/*.dmg
           codesign --verify --deep --strict "$app"
           node bench/smoke.mjs "$app/Contents/MacOS/Knotch Desktop"
+          node bench/sparkle.cjs "$app"
+      - name: Sign the Sparkle feed and DMG
+        if: runner.os == 'macOS' && inputs.publish
+        env:
+          KNOTCH_SPARKLE_KEY: ${{ secrets.KNOTCH_SPARKLE_KEY }}
+        run: |
+          test -n "$KNOTCH_SPARKLE_KEY" || { echo "Configure the Sparkle release key or sign locally"; exit 1; }
+          node scripts/sparkle-feed.cjs release ${{ matrix.arch }}
       - name: Package Windows
         if: runner.os == 'Windows'
         env:
@@ -101,7 +109,7 @@ jobs:
             release/*.exe
             release/*.exe.blockmap
             release/*.zip
-            release/*.zip.blockmap
+            release/sparkle-*.xml
             release/*.AppImage
             release/*.tar.gz
   release:
@@ -120,7 +128,11 @@ jobs:
           merge-multiple: true
       - name: Prepare updater metadata and verify every file
         run: |
-          node scripts/manifest.cjs dist
+          if [[ "${{ inputs.publish }}" == "true" ]]; then
+            node scripts/manifest.cjs dist
+          else
+            node scripts/manifest.cjs dist --rehearsal
+          fi
           cd dist && sha256sum --check SHA256SUMS.txt
       - name: Publish a new stable release at the tested commit
         if: inputs.publish

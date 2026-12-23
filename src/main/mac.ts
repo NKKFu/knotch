@@ -6,7 +6,7 @@ let apply: ((window: BrowserWindow) => void) | undefined
 
 /**
  * Electron has no option for a window that stays in place when the desktop is shown, so the property is set on the window itself.
- * `koffi` is a prebuilt library: nothing is compiled. Without it, everything else works the same.
+ * Koffi is prebuilt. If unavailable, the overlay keeps its ordinary window behavior.
  */
 export async function keepInPlace(window: BrowserWindow): Promise<void> {
   if (process.platform !== 'darwin') return

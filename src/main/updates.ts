@@ -9,7 +9,6 @@ export interface Release {
 
 export interface Offer {
   version: string
-  installer?: boolean
   verify?: () => Promise<void>
   download?: (progress: (percent: number) => void) => Promise<() => Promise<void>>
 }
@@ -58,7 +57,7 @@ export class Updates {
   constructor(private readonly host: {
     lookup: () => Promise<Offer | undefined>
     change: (state: UpdateState) => void
-    confirm: (installer: boolean) => Promise<boolean>
+    confirm: () => Promise<boolean>
     pending: () => boolean
     releases: () => Promise<void>
   }) {}
@@ -88,14 +87,12 @@ export class Updates {
     try {
       if (action === 'install') {
         if (!this.install || this.state.status !== 'ready' || this.host.pending()) return
-        const installer = !!this.state.installer
-        if (!await this.host.confirm(installer) || this.host.pending()) return
+        if (!await this.host.confirm() || this.host.pending()) return
         const ready = this.state
         this.set({ ...ready, status: 'installing' })
         await this.offer?.verify?.()
         if (this.host.pending()) { this.set(ready); return }
         await this.install()
-        if (installer) this.set(ready)
         return
       }
       if (this.state.status === 'ready') return
@@ -104,19 +101,19 @@ export class Updates {
         this.offer = undefined
         this.offer = await this.host.lookup()
         if (!this.offer) { this.set({ status: 'current' }); return }
-        const { version, installer, download } = this.offer
-        this.set({ status: download ? 'available' : 'manual', version, installer })
+        const { version, download } = this.offer
+        this.set({ status: download ? 'available' : 'manual', version })
         if (!automatic || !this.enabled) return
       } else if (action !== 'download') return
       if (!this.offer?.download || this.state.status !== 'available') return
-      const { version, installer } = this.offer
-      this.set({ status: 'downloading', version, installer, percent: 0 })
+      const { version } = this.offer
+      this.set({ status: 'downloading', version, percent: 0 })
       this.install = await this.offer.download(percent => {
         const value = Math.min(100, Math.max(0, Math.floor(percent)))
         if (Number.isFinite(value) && this.state.status === 'downloading' && this.state.percent !== value)
           this.set({ ...this.state, percent: value })
       })
-      this.set({ status: 'ready', version, installer })
+      this.set({ status: 'ready', version })
     } catch {
       this.install = undefined
       this.set({ status: 'failed', version: this.offer?.version })

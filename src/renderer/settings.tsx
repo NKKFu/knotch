@@ -223,23 +223,26 @@ function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) 
 
 function Updates() {
   const t = useText()
-  const { update, version, pendingCount } = useKnotch()
+  const { update, version, pendingCount, platform } = useKnotch()
+  const mac = platform === 'darwin'
   const status = update?.status ?? 'idle', ready = status === 'ready', busy = ['checking', 'downloading', 'installing'].includes(status)
   const message = {
     idle: 'Ready to check for updates.', checking: 'Checking for updates…', current: 'Knotch is up to date.',
     available: 'A new version is available.', downloading: 'Downloading…',
-    ready: pendingCount ? 'Finish pending approvals before installing.' : update?.installer
-      ? 'Open the verified DMG and drag Knotch Desktop to Applications to finish.' : 'Update ready to install.',
+    ready: pendingCount ? 'Finish pending approvals before installing.' : mac
+      ? 'Verified by Sparkle. Restart now or let Knotch update when you quit.' : 'Update ready to install.',
     installing: 'Installing…', failed: 'Update failed. Check your connection or open the release page.',
     manual: 'Download the new version from GitHub for this installation.'
   }[status]
   const action = ready ? 'install' : status === 'available' ? 'download' : 'check'
-  const label = ready ? update?.installer ? 'Open installer' : 'Restart and install'
+  const label = ready ? 'Restart and install'
     : status === 'available' ? 'Download update' : status === 'failed' ? 'Retry' : 'Check for updates'
   return <>
     <Group>
       <Item label="Installed version"><span className="tabular-nums">{version}</span></Item>
-      <Toggle k="autoUpdate" label="Automatic updates" note="Check GitHub after launch and every six hours. Download supported updates automatically. Restart only with your permission." />
+      <Toggle k="autoUpdate" label="Automatic updates" note={mac
+        ? 'Check GitHub after launch and every six hours. Sparkle downloads and verifies updates. Restart only with your permission.'
+        : 'Check GitHub after launch and every six hours. Download supported updates automatically. Restart only with your permission.'} />
     </Group>
     <section className="rounded-xl bg-white/5 p-4">
       <div role="status" className="mb-3">

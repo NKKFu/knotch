@@ -16,7 +16,7 @@ if (os === 'mac' && ['arm64', 'x64'].includes(arch)) {
   if (process.env.CSC_LINK) {
     for (const key of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'])
       if (!process.env[key]) throw Error('Notarization requires ' + key)
-    run('--mac', 'dmg', 'zip', '--' + arch, '-c.forceCodeSigning=true', '-c.mac.hardenedRuntime=true', '-c.mac.notarize=true')
+    run('--mac', 'dmg', '--' + arch, '-c.forceCodeSigning=true', '-c.mac.hardenedRuntime=true', '-c.mac.notarize=true')
   } else {
     run('--mac', 'dmg', '--' + arch, '-c.mac.identity=-', '-c.mac.hardenedRuntime=false')
   }
@@ -34,5 +34,9 @@ if (os === 'mac' && ['arm64', 'x64'].includes(arch)) {
 
 const folder = os === 'mac' ? ['mac' + (arch === 'arm64' ? '-arm64' : ''), 'Knotch Desktop.app', 'Contents', 'Resources']
   : [os + '-unpacked', 'resources']
-if ((os !== 'mac' || process.env.CSC_LINK) && !existsSync(join(dist, ...folder, 'app-update.yml')))
-  throw Error('Missing embedded updater configuration')
+const resources = join(dist, ...folder)
+if (os === 'mac') {
+  const frameworks = join(resources, '../Frameworks')
+  if (!existsSync(join(frameworks, 'KnotchSparkle.dylib')) || !existsSync(join(frameworks, 'Sparkle.framework/Autoupdate')))
+    throw Error('Missing embedded Sparkle updater')
+} else if (!existsSync(join(resources, 'app-update.yml'))) throw Error('Missing embedded updater configuration')

@@ -1,4 +1,5 @@
 appId: app.knotch.desktop
+afterPack: scripts/pack-sparkle.cjs
 productName: Knotch Desktop
 artifactName: Knotch-Desktop-${version}-${os}-${arch}.${ext}
 directories: { output: release }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/NKKFu/knotch/releases/tag/v0.3.0) — 2026-12-23
+
+- Added Sparkle 2 updates on macOS. Install the DMG once when moving from v0.2.0. Later versions can install on restart or when quitting normally.
+- Signed each architecture's feed and DMG with the Knotch release key. The updater checks the feed, bundle identifier, version, filename and archive signature before extraction.
+- Kept automatic checks on the existing schedule and deferred loading the native updater until a newer version is available. Pending approvals block a requested restart.
+- Added isolated Mac tests that reject altered feeds and archives, install a valid update and verify the relaunched version.
+
 ## [0.2.0](https://github.com/NKKFu/knotch/releases/tag/v0.2.0) — 2026-12-23
 
 - Added background checks and downloads for stable GitHub releases, a manual update screen, progress, retry and confirmation before restart. An unanswered approval keeps the installer on hold.

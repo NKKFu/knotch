@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { promisify } from 'node:util'
-import { app, session, shell, type DownloadItem } from 'electron'
+import { app } from 'electron'
 import { diskImage, latest, newerVersion, releaseAsset, type Offer } from './updates'
 
 type Asset = NonNullable<ReturnType<typeof releaseAsset>>
@@ -17,57 +15,6 @@ async function verify(path: string, image: Asset) {
   if (hash.digest('hex') !== image.digest) throw new Error('Update verification failed')
 }
 
-// Keep the normal Chromium download path and OS checks. Never unpack or replace an
-// ad hoc signed app ourselves. Verify again before opening the image in Finder.
-async function downloadImage(image: Asset, progress: (percent: number) => void) {
-  await mkdir(cache(), { recursive: true, mode: 0o700 })
-  const folder = await mkdtemp(join(cache(), 'knotch-')), path = join(folder, image.name)
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const client = session.fromPartition('knotch-updates')
-      let active: DownloadItem | undefined
-      const finish = (ok: boolean) => {
-        clearTimeout(timer)
-        client.removeListener('will-download', start)
-        if (ok) resolve()
-        else reject(new Error('Download interrupted'))
-      }
-      const timer = setTimeout(() => { active?.cancel(); finish(false) }, 15 * 60 * 1000)
-      const start = (event: Electron.Event, item: DownloadItem) => {
-        if (item.getURLChain()[0] !== image.url || item.getURLChain().some(url => new URL(url).protocol !== 'https:')) {
-          event.preventDefault()
-          finish(false)
-          return
-        }
-        active = item
-        item.setSavePath(path)
-        item.on('updated', () => {
-          if (item.getReceivedBytes() > image.size) item.cancel()
-          else progress(100 * item.getReceivedBytes() / image.size)
-        })
-        item.once('done', (_, status) => finish(status === 'completed'))
-      }
-      client.once('will-download', start)
-      client.downloadURL(image.url)
-    })
-    await verify(path, image)
-    return async () => {
-      await verify(path, image)
-      if (await shell.openPath(path)) throw new Error('Unable to open image')
-    }
-  } catch (error) {
-    await rm(folder, { recursive: true, force: true })
-    throw error
-  }
-}
-
-async function developerSigned() {
-  try {
-    const { stderr } = await promisify(execFile)('/usr/bin/codesign', ['-dv', '--verbose=2', process.execPath], { timeout: 5000 })
-    return /^Authority=Developer ID Application:/m.test(stderr)
-  } catch { return false }
-}
-
 export async function lookup(): Promise<Offer | undefined> {
   const release = await latest()
   const version = newerVersion(release, app.getVersion())
@@ -75,14 +22,22 @@ export async function lookup(): Promise<Offer | undefined> {
   if (!version) return
   if (!app.isPackaged) return { version }
 
-  const mac = process.platform === 'darwin'
-  const native = mac ? await developerSigned() && release.assets.some(asset => asset.name === 'latest-mac.yml')
-    : process.platform === 'win32' ? existsSync(join(dirname(process.execPath), 'Uninstall Knotch Desktop.exe'))
-    : process.platform === 'linux' && !!process.env['APPIMAGE']
-  if (!native) {
-    const image = mac && diskImage(release, process.arch)
-    return image ? { version, installer: true, download: progress => downloadImage(image, progress) } : { version }
+  if (process.platform === 'darwin') {
+    const image = diskImage(release, process.arch)
+    if (!image || !release.assets.some(a => a.name === 'sparkle-' + process.arch + '.xml' && a.state === 'uploaded'))
+      return { version }
+    return {
+      version,
+      async download(progress) {
+        const { loadSparkle, prepareUpdate } = await import('./sparkle')
+        return prepareUpdate(await loadSparkle(), version, image.name, progress)
+      }
+    }
   }
+
+  const native = process.platform === 'win32' ? existsSync(join(dirname(process.execPath), 'Uninstall Knotch Desktop.exe'))
+    : process.platform === 'linux' && !!process.env['APPIMAGE']
+  if (!native) return { version }
 
   // Load the updater only when GitHub actually reports a new stable release.
   const { autoUpdater } = (await import('electron-updater')).default
@@ -92,7 +47,7 @@ export async function lookup(): Promise<Offer | undefined> {
   autoUpdater.allowDowngrade = false
   const result = await autoUpdater.checkForUpdates()
   if (!result?.isUpdateAvailable) return
-  const suffix = mac ? 'mac-' + process.arch + '.zip' : process.platform === 'win32' ? 'win-x64.exe' : 'linux-x86_64.AppImage'
+  const suffix = process.platform === 'win32' ? 'win-x64.exe' : 'linux-x86_64.AppImage'
   const asset = releaseAsset(release, 'Knotch-Desktop-' + version + '-' + suffix)
   const file = result.updateInfo.files.find(f => f.url === asset?.name)
   if (!asset || result.updateInfo.version !== version || !file?.sha512 || file.size !== asset.size)

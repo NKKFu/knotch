@@ -18,14 +18,32 @@ Open a focused pull request against `main`. Describe your test coverage, platfor
 ## Releasing
 
 1. Run `npm version X.Y.Z --no-git-tag-version`. Update the changelog, README links, dependency notices and `docs/releases/X.Y.Z.md`. Review the signing status described in those notes.
-2. Merge to `main` and open **Actions → Desktop release → Run workflow**. Enter the exact version without a leading v. Leave **Publish** off for a rehearsal.
+2. Merge to `main` and open **Actions → Desktop release → Run workflow**. Enter the exact version without a leading v. Leave **Publish** off for a rehearsal. Rehearsals use disposable Sparkle keys and never need access to the release key.
 3. The workflow runs desktop checks, builds the two Mac architectures, Windows x64 and Linux x64, and exercises each packaged executable. Review the build artifacts and the generated channels. A rehearsal creates no public tag.
 4. Run again with **Publish** enabled to release the tested commit. Publication requires all jobs to pass and the revision to still be at the head of `main`. Check the public downloads, SHA256SUMS.txt and the update screen on an older installation.
 
-For local packaging, use the [platform commands](README.md#build-and-verify). Set `KNOTCH_DIST` to a separate output directory when your active app lives under `release/`. The packager never publishes by itself. To generate updater feeds locally, copy just the installers, archives and Windows .exe.blockmap into a clean folder. For Developer ID builds include both Mac ZIPs and their .zip.blockmap files. Run `node scripts/manifest.cjs <folder>` once.
+For local packaging, use the [platform commands](README.md#build-and-verify). Set `KNOTCH_DIST` to a separate output directory when your active app lives under `release/`. The packager never publishes by itself. To generate updater feeds locally, copy just the installers, archives and Windows .exe.blockmap into a clean folder. Sign both Mac feeds as described below, then run `node scripts/manifest.cjs <folder>` once. The manifest command verifies the two feed signatures, release URLs and DMGs using the embedded public key before writing SHA256SUMS.txt.
 
-### Signing
+### Sparkle updates
 
-Set secrets in GitHub Actions. Keep certificate data and passwords out of the repository. For macOS supply `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. The workflow maps the first two to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Developer ID builds use hardened runtime and notarization. Only those builds generate the Mac ZIP updates.
+The minimum macOS version is 13. The Mac build pins the Sparkle binary in `scripts/sparkle-sdk.cjs`. Refresh the digest and third-party notices together when upgrading. The app retains its Electron main process and UI. Koffi loads the native bridge for new Mac releases.
+
+On a Mac, run `node bench/sparkle.cjs "/path/to/Knotch Desktop.app"` to test installation and relaunch. Add `--on-quit` to test a normal quit. Both use disposable bundle copies, temporary keys and a loopback web server. The tests corrupt the feed and the disk image separately before performing a valid update.
+
+Use GitHub Releases with stable tags matching the package version. Place both Mac DMGs in the staging folder with the Windows and Linux artifacts. On the release Mac, the official Sparkle signing utility reads the key from the login Keychain under account `app.knotch.desktop.sparkle`.
+
+```sh
+node scripts/sparkle-feed.cjs dist arm64
+node scripts/sparkle-feed.cjs dist x64
+node scripts/manifest.cjs dist
+```
+
+Upload both signed XML files and the remaining files in `dist/` to the same draft before publication. Leave the DMGs and XML unchanged after signing. A fork needs its own repository URLs, bundle identifier and Sparkle key. Keep the private key backed up securely. Losing it requires a manual migration to a new trust anchor.
+
+For automated **Publish** runs, the maintainer must provision the matching base64 Sparkle key as the protected `KNOTCH_SPARKLE_KEY` secret. The signing step passes it to Sparkle on standard input. If you keep the key on your Mac, run the workflow as a rehearsal and sign and publish locally.
+
+### Platform signing
+
+Set secrets in GitHub Actions. Keep certificate data and passwords out of the repository. For macOS supply `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. The workflow maps the first two to `CSC_LINK` and `CSC_KEY_PASSWORD` for electron-builder. Developer ID builds use hardened runtime and notarization.
 
 For Windows supply `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Without signing credentials the workflow produces ad hoc Mac builds and unsigned Windows packages. Verify the platform signatures before describing any build as signed or notarized.

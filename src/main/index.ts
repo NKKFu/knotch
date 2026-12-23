@@ -78,11 +78,11 @@ async function main(): Promise<void> {
       }
     },
     pending: () => hub.state.agents.pending.length > 0,
-    confirm: async installer => {
+    confirm: async () => {
       const result = await dialog.showMessageBox({
         type: 'question', title: 'Knotch Desktop',
-        message: text(installer ? 'Open the verified disk image?' : 'Restart Knotch to install the update?'),
-        buttons: [text('Cancel'), text(installer ? 'Open installer' : 'Restart and install')], defaultId: 0, cancelId: 0
+        message: text('Restart Knotch to install the update?'),
+        buttons: [text('Cancel'), text('Restart and install')], defaultId: 0, cancelId: 0
       })
       return result.response === 1
     },
