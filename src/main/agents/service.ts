@@ -23,7 +23,10 @@ export function replyText(decision: Decision, provider: Provider = 'claude'): st
 export function chatLink(s: Pick<AgentSession, 'provider' | 'host' | 'sessionID'>): string | null {
   if (s.provider === 'claude') return s.host && /^local_[A-Za-z0-9-]{1,64}$/.test(s.host) ? `claude://code/continue?session=${s.host}` : null
   if (s.provider !== 'codex') return null
-  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s.sessionID) ? `codex://threads/${s.sessionID}` : null
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s.sessionID)) return null
+  // A thread on another computer is only found along with its host.
+  const host = s.host && /^[A-Za-z0-9_.:@-]{1,200}$/.test(s.host) ? `?hostId=${encodeURIComponent(s.host)}` : ''
+  return `codex://threads/${s.sessionID}${host}`
 }
 
 /** Connects the tools' logs and hooks to the store. */
@@ -163,7 +166,7 @@ export class AgentService {
     if (!session) return
     const link = chatLink(session)
     // A session in a terminal or an editor goes to that window; one in the tool's app, straight to its chat.
-    if (link && (session.provider === 'claude' || await insideApp(session.provider, session.pid))) { await shell.openExternal(link).catch(() => openApp(session.provider)); return }
+    if (link && (session.provider === 'claude' || session.host || await insideApp(session.provider, session.pid))) { await shell.openExternal(link).catch(() => openApp(session.provider)); return }
     if (!(session.pid && await focusProcess(session.pid, session.cwd))) await openApp(session.provider)
   }
   /** Opens the tool's app or, without one, the window of its first session. */
