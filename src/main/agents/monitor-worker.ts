@@ -5,6 +5,7 @@ import { AntigravityWatcher } from './antigravity'
 import { ClaudeWatcher } from './claude'
 import { claudeDesktopRoots } from './claude-desktop'
 import { CodexWatcher } from './codex'
+import { codexDesktopLogs, CodexRemoteWatcher } from './codex-remote'
 import { claudeHome, codexHome, geminiHome, openCodeDatabase } from './hooks'
 import type { MonitorCommand, MonitorMessage } from './monitor'
 import { OpenCodeWatcher, openCodeToday } from './opencode'
@@ -34,7 +35,13 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
   const sink = (event: AgentEvent) => { if (watchers.get(provider) === watcher) enqueue(event) }
   switch (provider) {
     case 'claude': watcher = new ClaudeWatcher(claudeHome(), cwd => cwd === queryFolder, sink, claudeDesktopRoots()); break
-    case 'codex': watcher = new CodexWatcher(join(codexHome(), 'sessions'), sink, since); break
+    case 'codex': {
+      const local = new CodexWatcher(join(codexHome(), 'sessions'), sink, since)
+      // Conversations on another computer, as seen by the Mac app.
+      const remote = process.platform === 'darwin' ? new CodexRemoteWatcher(codexDesktopLogs(), join(codexHome(), 'sqlite/codex.db'), sink) : undefined
+      watcher = { start: () => { remote?.start(); return local.start() }, stop: () => { local.stop(); remote?.stop() } }
+      break
+    }
     case 'antigravity': watcher = new AntigravityWatcher(geminiHome(), sink); break
     case 'opencode': watcher = new OpenCodeWatcher(openCodeDatabase(), sink); break
     default: return

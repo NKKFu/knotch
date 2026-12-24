@@ -84,6 +84,8 @@ Open **Settings → AI agents** and enable the providers you use. Local tracking
 
 On Windows, Knotch can detect recent local Claude Code Desktop turns from Desktop's session index and local transcript. While the Knotch panel is open, it can also show an active Remote Control session if its Claude Desktop view and Environment section are visible. For this view, Knotch reads the session ID, title, and activity controls through Windows accessibility. Other remote sessions are outside this view.
 
+On macOS, Knotch can show a Codex conversation that runs on another computer (remote control or SSH) once the ChatGPT/Codex app has opened it or sent it a message. Knotch reads the thread's host, title and folder from the app's local thread catalog, and its turn state from the app's log. It needs no extra permission, makes no network requests and does not read the conversation. A turn that is stopped or fails on the other computer may not reach the log: the row then changes to no recent signal after 20 minutes.
+
 ## Local data
 
 - Preferences and task history live in Electron's application data directory for Knotch Desktop. History holds at most 500 entries, with a default retention of 14 days. You can clear it in Settings.

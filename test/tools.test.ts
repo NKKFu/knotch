@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import { antigravityAppUsage, antigravityEvent, antigravityState, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
+import { CodexRemoteWatcher, parseSignal } from '../src/main/agents/codex-remote'
 import { claudeSignedOut, providerOf } from '../src/main/agents/processes'
 import type { AgentEvent } from '../src/main/agents/reducer'
 import { HookServer, socketPath, type HookMessage } from '../src/main/agents/server'
@@ -30,6 +31,45 @@ afterEach(() => { stop?.(); stop = undefined })
 it('only identifies Claude sign-out from an explicit authentication status', () => {
   expect(claudeSignedOut('{"loggedIn":false}')).toBe(true)
   for (const result of ['{"loggedIn":true}', '{}', 'null', '', 'Timed out']) expect(claudeSignedOut(result)).toBe(false)
+})
+
+it('follows a Codex thread on another computer from the desktop log and thread catalog', () => {
+  const root = temp(), logs = join(root, 'logs'), path = join(root, 'codex.db'), now = Date.now()
+  const at = (ms: number) => new Date(now - ms).toISOString()
+  const uuid7 = (ms: number) => { const hex = (now - ms).toString(16).padStart(12, '0'); return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-000000000001` }
+  const thread = '01a00000-0000-7000-8000-00000000000a', local = '01a00000-0000-7000-8000-00000000000b', turn = uuid7(60000)
+  const manager = (ms: number, text: string) => `${at(ms)} info [host-app-server-manager] ${text}\n`
+  const resumed = (id: string, status: string) => manager(3000, `maybe_resume_success conversationId=${id} latestTurnId=${turn} latestTurnStatus=${status} markedStreaming=true`)
+  expect(parseSignal(resumed(thread, 'inProgress').trim())).toMatchObject({ thread, turn, state: 'running' })
+  expect(parseSignal(`${at(0)} info [git] maybe_resume_success conversationId=${thread} latestTurnStatus=inProgress`)).toBeNull()
+
+  const db = new DatabaseSync(path)
+  db.exec('CREATE TABLE local_thread_catalog_hosts (host_id TEXT, host_kind TEXT); CREATE TABLE local_thread_catalog (host_id TEXT, thread_id TEXT, display_title TEXT, cwd TEXT)')
+  db.exec("INSERT INTO local_thread_catalog_hosts VALUES ('local', 'local'), ('remote-control:env_1', 'remote-control')")
+  const insert = db.prepare('INSERT INTO local_thread_catalog VALUES (?, ?, ?, ?)')
+  insert.run('local', local, 'On this Mac', '/tmp/here')
+
+  const folder = join(logs, ...at(0).slice(0, 10).split('-')), log = join(folder, 'codex-desktop-1.log')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(log, resumed(thread, 'inProgress') + resumed(local, 'inProgress'))
+
+  const events: AgentEvent[] = [], watcher = new CodexRemoteWatcher(logs, path, e => events.push(e))
+  watcher.poll()
+  expect(events).toEqual([])
+  // The catalog can learn of the thread after the log does.
+  insert.run('remote-control:env_1', thread, 'Remote task', 'C:\\Users\\a\\project')
+  db.close()
+  watcher.poll()
+  expect(events.map(e => e.kind.type)).toEqual(['turnStarted', 'thinking', 'info'])
+  expect(events[0]).toMatchObject({ provider: 'codex', sessionID: thread, host: 'remote-control:env_1', cwd: 'C:\\Users\\a\\project', time: now - 60000 })
+  expect(events.at(-1)!.kind).toEqual({ type: 'info', title: 'Remote task' })
+
+  events.length = 0
+  appendFileSync(log, `${at(1000)} info [electron-message-handler] [desktop-notifications] received turn-complete conversationId=${thread} rendererWindowId=1 turnId=${turn}\n`
+    + manager(500, `Reasoning summary item completed itemId=rs_1 summary=[] threadId=${thread} turnId=${turn}`))
+  watcher.poll()
+  expect(events.map(e => e.kind.type)).toEqual(['turnFinished', 'info'])
+  expect(chatLink(events[0] as Parameters<typeof chatLink>[0])).toBe(`codex://threads/${thread}?hostId=remote-control%3Aenv_1`)
 })
 
 it('tracks the open Claude Remote Control view without reviving a closed panel', async () => {
