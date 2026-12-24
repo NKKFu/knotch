@@ -1,6 +1,10 @@
 # Changelog
 
-## [0.4.1](https://github.com/NKKFu/knotch/releases/tag/v0.4.1) — 2026-12-23
+## [0.4.2](https://github.com/NKKFu/knotch/releases/tag/v0.4.2) — 2026-12-23
+
+- Added tracking on macOS of Codex conversations running on another computer, once the ChatGPT/Codex app has opened them.
+
+## 0.4.1 — not published, included in 0.4.2
 
 - Added tracking of recent Claude Code Desktop turns on Windows and of the visible Remote Control session while the panel is open.
 - Plan limits now say when the Claude Code CLI is signed out or missing.
