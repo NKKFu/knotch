@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.4.4](https://github.com/NKKFu/knotch/releases/tag/v0.4.4) — 2026-12-26
 
 - Made every notice a single line where the activity sits, without the card, its shadow and colored edge, and kept agents visible while any of them shows.
 - Claude Code cloud sessions now open in the Claude app, or on the web without it; Antigravity cloud conversations bring its app forward.
