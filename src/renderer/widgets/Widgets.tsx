@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, Inbox, LayoutGrid, Link2, Lock, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
 import type { Count, ShelfFile, SystemSample, TabId, WidgetAction } from '@shared/widgets'
+import { Cross, LINGER, Segments, Swap, useFlow } from '../parts'
 import { send, useKnotch, useNow, useText } from '../state'
 
 export const act = (action: WidgetAction) => send({ type: 'widget', action })
@@ -25,7 +26,7 @@ export const TAB_SYMBOLS: Record<TabId, string> = { agents: 'sparkles', music: '
 function IconButton({ symbol, label, size = 13, onClick, tint = '', filled, disabled }: { symbol: string; label: string; size?: number; onClick: () => void; tint?: string; filled?: boolean; disabled?: boolean }) {
   const t = useText()
   return <button type="button" aria-label={t(label)} title={t(label)} disabled={disabled} onClick={e => { e.stopPropagation(); onClick() }} style={{ width: size * 2.1, height: size * 2.1 }}
-    className={`press grid shrink-0 place-items-center rounded-full hover:bg-white/16 disabled:opacity-30 ${filled ? 'bg-white/9' : ''} ${tint}`}><SF name={symbol} size={size} /></button>
+    className={`press grid shrink-0 place-items-center rounded-full hover:bg-white/16 disabled:opacity-30 ${filled ? 'bg-white/9' : ''} ${tint}`}><Cross id={symbol} className="pop grid place-items-center"><SF name={symbol} size={size} /></Cross></button>
 }
 function Pill({ children, onClick, symbol, look = 'bg-white/10 hover:bg-white/18' }: { children: string; onClick: () => void; symbol?: string; look?: string }) {
   const t = useText()
@@ -33,7 +34,7 @@ function Pill({ children, onClick, symbol, look = 'bg-white/10 hover:bg-white/18
 }
 function Hint({ symbol, title, note, children }: { symbol: string; title: string; note?: string; children?: ReactNode }) {
   const t = useText()
-  return <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-[5px] text-center">
+  return <div className="fade flex min-h-0 flex-1 flex-col items-center justify-center gap-[5px] text-center">
     <SF name={symbol} size={22} className="text-tertiary" />
     <strong className="text-[13px] font-semibold">{t(title)}</strong>
     {note && <span className="max-w-[380px] text-[11.5px] text-secondary">{t(note)}</span>}
@@ -77,14 +78,14 @@ const Music = memo(function Music() {
   const ratio = track.artwork && wide > 1.25 ? Math.min(16 / 9, wide) : 0, side = ratio ? 138 * 0.82 : 138
   return (
     <div className="flex min-h-0 flex-1 items-center gap-5">
-      <span className="grid shrink-0 place-items-center overflow-hidden rounded-2xl bg-fill-strong" style={{ width: ratio ? side * ratio : side, height: side, boxShadow: `0 0 36px color-mix(in srgb, ${accent} 28%, transparent)` }}>
-        {track.artwork ? <img key={track.title} src={track.artwork} alt="" draggable={false} onLoad={e => setWide(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} className="fade size-full object-cover" />
-          : <SF name="music.note" size={55} className="text-secondary" />}
+      <span className="relative shrink-0 overflow-hidden rounded-2xl bg-fill-strong" style={{ transition: 'width .3s, height .3s, box-shadow .5s', width: ratio ? side * ratio : side, height: side, boxShadow: `0 0 36px color-mix(in srgb, ${accent} 28%, transparent)` }}>
+        <Swap id={track.artwork ? track.title : ''} linger={LINGER} className="fade absolute inset-0 grid place-items-center">{track.artwork ? <img src={track.artwork} alt="" draggable={false} onLoad={e => setWide(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} className="size-full object-cover" />
+          : <SF name="music.note" size={55} className="text-secondary" />}</Swap>
       </span>
       <div className="flex h-[146px] min-w-0 flex-1 flex-col justify-between py-1">
         <div className="flex items-start gap-2.5">
-          <div className="min-w-0 flex-1"><strong className="block truncate text-[17px] font-semibold">{track.title}</strong><span className="block truncate text-[13px] text-secondary">{track.artist || track.album}</span></div>
-          <span className="pt-[3px]" style={{ color: accent }}><SF name={track.playing ? 'waveform' : 'pause.fill'} size={18} /></span>
+          <div className="min-w-0 flex-1"><Cross id={`${track.title}/${track.artist}`}><strong className="block truncate text-[17px] font-semibold">{track.title}</strong><span className="block truncate text-[13px] text-secondary">{track.artist || track.album}</span></Cross></div>
+          <span className="pt-[3px]" style={{ color: accent, transition: 'color .4s' }}><Cross id={track.playing ? 'on' : 'off'} className="pop grid place-items-center"><SF name={track.playing ? 'waveform' : 'pause.fill'} size={18} /></Cross></span>
         </div>
         <div>
           <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1)}
@@ -92,7 +93,7 @@ const Music = memo(function Music() {
             className="scrubber block w-full" style={{ '--fill': `${track.duration ? position / track.duration * 100 : 0}%`, '--accent': accent } as React.CSSProperties} />
           <div className="flex justify-between text-[10.5px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
         </div>
-        <div className="flex justify-center gap-[18px]">
+        <div className="flex items-center justify-center gap-[18px]">
           <IconButton symbol="backward.fill" label="Previous" size={17} onClick={() => act({ kind: 'media', command: 'previous' })} />
           <IconButton symbol={track.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={22} onClick={() => act({ kind: 'media', command: 'toggle' })} />
           <IconButton symbol="forward.fill" label="Next" size={17} onClick={() => act({ kind: 'media', command: 'next' })} />
@@ -187,8 +188,10 @@ const Files = memo(function Files() {
     window.addEventListener('dragover', over)
     return () => { window.removeEventListener('dragover', over); clearTimeout(timer) }
   }, [])
-  if (!files.length || dropping) return (
-    <div className={`relative flex min-h-0 flex-1 ${dropping ? 'text-accent' : ''}`}>
+  const cells = useFlow<HTMLDivElement>(files.map(f => f.path), 0.8, String(dropping)), empty = !files.length || dropping
+  const chosen = picked.filter(p => files.some(f => f.path === p)), targets = chosen.length ? chosen : files.map(f => f.path)
+  return <div className="relative min-h-0 flex-1"><Swap id={empty ? 'drop' : 'files'} linger={LINGER} className="fade absolute inset-0 flex flex-col gap-2">{empty ? (
+    <div className={`tint relative flex min-h-0 flex-1 ${dropping ? 'text-accent' : ''}`}>
       <svg aria-hidden className="absolute inset-0 size-full"><rect x="0.75" y="0.75" rx="16" fill="none" strokeWidth="1.5" strokeDasharray="6 5" stroke={dropping ? 'currentColor' : 'rgb(255 255 255 / 0.16)'} style={{ width: 'calc(100% - 1.5px)', height: 'calc(100% - 1.5px)' }} /></svg>
       <div className="flex flex-1 flex-col items-center justify-center gap-1.5">
         <SF name={dropping ? 'arrow.down.to.line' : 'tray'} size={24} className={dropping ? '' : 'text-tertiary'} />
@@ -196,9 +199,7 @@ const Files = memo(function Files() {
         <span className="text-[11.5px] text-secondary">{t('Only the reference stays here. The original does not move.')}</span>
       </div>
     </div>
-  )
-  const chosen = picked.filter(p => files.some(f => f.path === p)), targets = chosen.length ? chosen : files.map(f => f.path)
-  return <div className="flex min-h-0 flex-1 flex-col gap-2">
+  ) : <>
     <div className="flex shrink-0 items-center gap-1.5">
       <span className="flex-1 text-[12px] font-semibold text-secondary">{chosen.length ? `${chosen.length} ${t('selected')}` : `${files.length} ${t(files.length === 1 ? 'file' : 'files')}`}</span>
       <Pill symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
@@ -206,20 +207,20 @@ const Files = memo(function Files() {
       <Pill symbol="link" onClick={() => act({ kind: 'files.copy', paths: targets })}>Copy paths</Pill>
       <Pill symbol="xmark" onClick={() => act(chosen.length ? { kind: 'files.discard', paths: chosen } : { kind: 'files.clear' })}>{chosen.length ? 'Remove' : 'Clear'}</Pill>
     </div>
-    <div className="flex min-h-0 flex-1 items-start gap-2 overflow-x-auto [scrollbar-width:none]">
+    <div ref={cells} className="relative flex min-h-0 flex-1 items-start gap-2 overflow-x-auto [scrollbar-width:none]">
       {files.map(f => <Cell key={f.path} file={f} on={chosen.includes(f.path)} toggle={() => setPicked(chosen.includes(f.path) ? chosen.filter(p => p !== f.path) : [...chosen, f.path])} />)}
     </div>
-  </div>
+  </>}</Swap></div>
 })
 function Cell({ file, on, toggle }: { file: ShelfFile; on: boolean; toggle: () => void }) {
-  return <div className="group relative shrink-0">
+  return <div data-flow={file.path} className="group relative shrink-0">
     <button type="button" draggable title={file.path} aria-pressed={on} onClick={e => { if (e.detail < 2) toggle() }} onDoubleClick={() => act({ kind: 'files.open', path: file.path })}
       onContextMenu={() => act({ kind: 'files.reveal', path: file.path })} onDragStart={e => { e.preventDefault(); window.knotch.drag(file.path) }}
-      className={`flex w-[106px] flex-col items-center gap-1.5 rounded-xl p-2 ${on ? 'bg-white/20' : 'bg-white/6 hover:bg-white/12'}`}>
+      className={`press flex w-[106px] flex-col items-center gap-1.5 rounded-xl p-2 ${on ? 'bg-white/20' : 'bg-white/6 hover:bg-white/12'}`}>
       {file.thumb ?? file.icon ? <img src={file.thumb ?? file.icon} alt="" draggable={false} className="size-[66px] rounded-md object-contain" /> : <span className="grid size-[66px] place-items-center"><Folder size={40} /></span>}
       <span className="line-clamp-2 h-7 w-[90px] text-center text-[11px] font-medium break-all">{file.name}</span>
     </button>
-    <span className="absolute -top-1 -right-1 hidden group-hover:block"><IconButton symbol="xmark.circle.fill" label="Remove" onClick={() => act({ kind: 'files.remove', path: file.path })} /></span>
+    <span className="reveal absolute -top-1 -right-1"><IconButton symbol="xmark.circle.fill" label="Remove" onClick={() => act({ kind: 'files.remove', path: file.path })} /></span>
   </div>
 }
 
@@ -227,6 +228,7 @@ function Cell({ file, on, toggle }: { file: ShelfFile; on: boolean; toggle: () =
 
 const Calendar = memo(function Calendar() {
   const calendar = useKnotch(s => s.widgets!.calendar), language = useKnotch(s => s.prefs.language), t = useText(), now = useNow(30000)
+  const list = useFlow<HTMLDivElement>([...calendar.events.map(e => `${e.start}${e.title}`), ...calendar.reminders.map(r => r.id)], 0.96)
   if (calendar.status === 'loading') return <Hint symbol="calendar" title="Connect your calendar" note="Knotch reads events straight from the Calendar app, on this Mac." />
   if (calendar.status === 'denied') return <Hint symbol="calendar" title="No access to the calendar" note="Allow it in System Settings, under Privacy & Security." />
   if (calendar.status === 'unavailable') return <Hint symbol="calendar" title="Calendar unavailable" />
@@ -239,9 +241,9 @@ const Calendar = memo(function Calendar() {
       <span className="block text-[12px] text-secondary">{part({ month: 'long' }).format(now)}</span>
     </div>
     {!calendar.events.length && !calendar.reminders.length ? <div className="flex h-full flex-1"><Hint symbol="checkmark.circle" title="Nothing scheduled" note="You are free until tomorrow." /></div>
-      : <div className="scroll flex h-full min-w-0 flex-1 flex-col gap-1">
+      : <div ref={list} className="scroll relative flex h-full min-w-0 flex-1 flex-col gap-1">
         {calendar.events.map((e, i) => (
-          <div key={`${e.start}${e.title}`} className="flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-fill px-2">
+          <div key={`${e.start}${e.title}`} data-flow={`${e.start}${e.title}`} data-wide="" className="flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-fill px-2">
             <span className="h-7 w-[3px] rounded-full" style={{ background: e.color }} />
             <span className="min-w-0 flex-1"><strong className="block truncate text-[12.5px] font-semibold">{e.title}</strong><span className="block truncate text-[11px] text-secondary tabular-nums">
               {new Date(e.start).toDateString() === today || e.start < now ? '' : `${part({ weekday: 'short', day: 'numeric' }).format(e.start)}, `}{e.allDay ? t('all day') : `${time.format(e.start)} – ${time.format(e.end)}`}</span></span>
@@ -249,7 +251,7 @@ const Calendar = memo(function Calendar() {
           </div>
         ))}
         {calendar.reminders.map(r => (
-          <div key={r.id} className="flex h-[30px] shrink-0 items-center gap-[9px]">
+          <div key={r.id} data-flow={r.id} data-wide="" className="flex h-[30px] shrink-0 items-center gap-[9px]">
             <IconButton symbol="circle" label="Complete" tint="text-[#ff9e45]" onClick={() => act({ kind: 'reminder.complete', id: r.id })} />
             <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{r.title}</span>
             {r.due && <span className={`pr-2 text-[11px] ${r.due < now ? 'text-red' : 'text-tertiary'}`}>{part({ day: 'numeric', month: 'short' }).format(r.due)}</span>}
@@ -270,22 +272,21 @@ const count = (ms: number) => clock(Math.ceil(ms / 1000))
 
 function TimerView() {
   const timer = useKnotch(s => s.widgets!.time.timer), now = useNow(200), t = useText(), [custom, setCustom] = useState(15)
-  if (timer.total) return <div className="flex items-center gap-6">
+  return <Cross id={timer.total ? 'running' : 'choosing'} className="flex items-center justify-center">{timer.total ? <div className="flex items-center gap-6">
     <span className={BIG}>{count(left(timer, now))}</span>
     <div className="flex items-center gap-2">
       <IconButton symbol={timer.since ? 'pause.fill' : 'play.fill'} label={timer.since ? 'Pause' : 'Resume'} size={18} filled onClick={() => act({ kind: 'timer.toggle' })} />
       <Pill onClick={() => act({ kind: 'timer.extend' })}>+1 min</Pill>
       <IconButton symbol="xmark" label="Cancel" tint="text-secondary" filled onClick={() => act({ kind: 'timer.reset' })} />
     </div>
-  </div>
-  return <div className="flex flex-col items-center gap-3.5">
+  </div> : <div className="flex flex-col items-center gap-3.5">
     <div className="flex gap-2">{[1, 5, 10, 25, 45, 60].map(m => <Pill key={m} onClick={() => act({ kind: 'timer.start', minutes: m })}>{`${m} min`}</Pill>)}</div>
     <div className="flex items-center gap-3">
       <input type="range" aria-label={t('Timer')} min={1} max={180} value={custom} onChange={e => setCustom(Number(e.target.value))} className="slider w-[220px]" style={{ '--fill': `${(custom - 1) / 179 * 100}%` } as React.CSSProperties} />
       <strong className="w-[60px] text-[13px] font-semibold tabular-nums">{custom} min</strong>
       <Pill symbol="play.fill" look="bg-[#ff9e45]/90 text-black hover:bg-[#ff9e45]" onClick={() => act({ kind: 'timer.start', minutes: custom })}>Start</Pill>
     </div>
-  </div>
+  </div>}</Cross>
 }
 function StopwatchView() {
   const watch = useKnotch(s => s.widgets!.time.stopwatch), now = useNow(200)
@@ -294,7 +295,7 @@ function StopwatchView() {
     <span className={BIG}>{clock(Math.floor(Math.max(0, elapsed) / 1000))}</span>
     <div className="flex items-center gap-2">
       <IconButton symbol={watch.since ? 'pause.fill' : 'play.fill'} label={watch.since ? 'Pause' : 'Start'} size={18} filled onClick={() => act({ kind: 'stopwatch.toggle' })} />
-      {(watch.since || watch.elapsed > 0) && <IconButton symbol="arrow.counterclockwise" label="Reset" tint="text-secondary" filled onClick={() => act({ kind: 'stopwatch.reset' })} />}
+      {(watch.since || watch.elapsed > 0) && <div className="fade pop"><IconButton symbol="arrow.counterclockwise" label="Reset" tint="text-secondary" filled onClick={() => act({ kind: 'stopwatch.reset' })} /></div>}
     </div>
   </div>
 }
@@ -303,14 +304,14 @@ function PomodoroView() {
   const started = !!p.since || p.rest || p.rounds > 0 || p.left !== p.total, filled = p.rounds > 0 && p.rounds % 4 === 0 ? 4 : p.rounds % 4
   return <div className="flex items-center gap-[26px]">
     <div>
-      <span className={`block text-[12px] font-semibold ${p.rest ? 'text-green' : 'text-[#ff9e45]'}`}>{t(p.rest ? 'Break' : started ? 'Focus' : '25 min focus')}</span>
-      <span className={`block ${BIG} ${started ? '' : 'text-tertiary'}`}>{count(left(p, now))}</span>
-      <div className="flex gap-[5px]">{[0, 1, 2, 3].map(i => <span key={i} className={`h-1 w-[22px] rounded-full ${i < filled ? 'bg-[#ff9e45]' : 'bg-fill-strong'}`} />)}</div>
+      <span className={`tint block text-[12px] font-semibold ${p.rest ? 'text-green' : 'text-[#ff9e45]'}`}>{t(p.rest ? 'Break' : started ? 'Focus' : '25 min focus')}</span>
+      <span className={`tint block ${BIG} ${started ? '' : 'text-tertiary'}`}>{count(left(p, now))}</span>
+      <div className="flex gap-[5px]">{[0, 1, 2, 3].map(i => <span key={i} className={`tint h-1 w-[22px] rounded-full ${i < filled ? 'bg-[#ff9e45]' : 'bg-fill-strong'}`} />)}</div>
     </div>
     <div className="flex items-center gap-2">
       <IconButton symbol={p.since ? 'pause.fill' : 'play.fill'} label={p.since ? 'Pause' : 'Start'} size={18} filled onClick={() => act({ kind: 'pomodoro.toggle' })} />
-      {started && <><IconButton symbol="forward.end.fill" label="Skip stage" tint="text-secondary" filled onClick={() => act({ kind: 'pomodoro.skip' })} />
-        <IconButton symbol="xmark" label="End" tint="text-secondary" filled onClick={() => act({ kind: 'pomodoro.reset' })} /></>}
+      {started && <div className="fade pop flex gap-2"><IconButton symbol="forward.end.fill" label="Skip stage" tint="text-secondary" filled onClick={() => act({ kind: 'pomodoro.skip' })} />
+        <IconButton symbol="xmark" label="End" tint="text-secondary" filled onClick={() => act({ kind: 'pomodoro.reset' })} /></div>}
     </div>
   </div>
 }
@@ -330,13 +331,10 @@ function ClocksView() {
 }
 const TIME_VIEWS = { timer: TimerView, stopwatch: StopwatchView, pomodoro: PomodoroView, clocks: ClocksView }
 const Time = memo(function Time() {
-  const [mode, setMode] = useState(lastMode), t = useText(), View = TIME_VIEWS[mode]
+  const [mode, setMode] = useState(lastMode), View = TIME_VIEWS[mode]
   return <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-    <div role="tablist" className="flex shrink-0 gap-0.5">
-      {MODES.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={id === mode} onClick={() => { lastMode = id; setMode(id) }}
-        className={`h-[21px] rounded-full px-2.5 text-[11.5px] font-semibold ${id === mode ? 'bg-fill-strong' : 'text-tertiary hover:text-secondary'}`}>{t(label)}</button>)}
-    </div>
-    <div className="flex min-h-0 flex-1 items-center justify-center"><View /></div>
+    <Segments items={MODES} value={mode} onChange={id => { lastMode = id; setMode(id) }} />
+    <div className="relative min-h-0 flex-1"><Swap id={mode} linger={LINGER} className="fade absolute inset-0 flex items-center justify-center"><View /></Swap></div>
   </div>
 })
 
@@ -347,6 +345,7 @@ const Clipboard = memo(function Clipboard() {
   const [query, setQuery] = useState(''), [only, setOnly] = useState(false), [shown, setShown] = useState(20)
   const needle = query.toLocaleLowerCase()
   const results = clips.filter(c => (!only || c.favorite) && (!needle || c.text.toLocaleLowerCase().includes(needle)))
+  const list = useFlow<HTMLDivElement>(results.map(c => String(c.id)), 0.96, String(shown))
   return <div className="flex min-h-0 flex-1 flex-col gap-2">
     <div className="flex shrink-0 items-center gap-1.5">
       <label className="flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-full bg-fill px-2.5">
@@ -357,13 +356,13 @@ const Clipboard = memo(function Clipboard() {
       <IconButton symbol="trash" label="Clear history (keeps favorites)" size={12} tint="text-secondary" onClick={() => act({ kind: 'clips.clear' })} />
     </div>
     {!results.length ? <Hint symbol="doc.on.clipboard" title={needle ? 'No results' : 'Nothing copied yet'} note={needle ? 'Try another word.' : 'What you copy shows up here. Passwords marked as confidential are ignored.'} />
-      : <div className="scroll flex min-h-0 flex-1 flex-col gap-[3px]" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 40 && shown < results.length) setShown(shown + 20) }}>
+      : <div ref={list} className="scroll relative flex min-h-0 flex-1 flex-col gap-[3px]" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 40 && shown < results.length) setShown(shown + 20) }}>
         {results.slice(0, shown).map(c => (
-          <div key={c.id} title={t('Click to copy')} onClick={() => act({ kind: 'clips.copy', id: c.id })} className="group flex h-[30px] shrink-0 items-center gap-[9px] rounded-[9px] bg-white/4 px-1.5 hover:bg-white/12">
+          <div key={c.id} data-flow={String(c.id)} data-wide="" title={t('Click to copy')} onClick={() => act({ kind: 'clips.copy', id: c.id })} className="tint group flex h-[30px] shrink-0 items-center gap-[9px] rounded-[9px] bg-white/4 px-1.5 hover:bg-white/12">
             <span className="grid w-[30px] place-items-center text-tertiary"><SF name={/^https?:\/\/\S+$/.test(c.text) ? 'link' : 'text.alignleft'} size={11} /></span>
             <span className="min-w-0 flex-1 truncate text-[12px]">{c.text.slice(0, 300).replace(/\s+/g, ' ')}</span>
-            <span className="hidden group-hover:block"><IconButton symbol="xmark" label="Remove" size={9} tint="text-secondary" onClick={() => act({ kind: 'clips.remove', id: c.id })} /></span>
-            <span className={c.favorite ? '' : 'hidden group-hover:block'}><IconButton symbol={c.favorite ? 'star.fill' : 'star'} label="Favorite" size={10} tint={c.favorite ? 'text-yellow' : 'text-secondary'} onClick={() => act({ kind: 'clips.favorite', id: c.id })} /></span>
+            <span className="reveal"><IconButton symbol="xmark" label="Remove" size={9} tint="text-secondary" onClick={() => act({ kind: 'clips.remove', id: c.id })} /></span>
+            <span className={c.favorite ? '' : 'reveal'}><IconButton symbol={c.favorite ? 'star.fill' : 'star'} label="Favorite" size={10} tint={c.favorite ? 'text-yellow' : 'text-secondary'} onClick={() => act({ kind: 'clips.favorite', id: c.id })} /></span>
           </div>
         ))}
       </div>}
@@ -374,6 +373,7 @@ const Clipboard = memo(function Clipboard() {
 
 const Shortcuts = memo(function Shortcuts() {
   const launchers = useKnotch(s => s.widgets!.launchers), mac = useKnotch(s => s.platform === 'darwin'), [adding, setAdding] = useState(false)
+  const grid = useFlow<HTMLDivElement>([...launchers.map(l => l.target), '+'], 0.8)
   const choices = <>
     <Pill onClick={() => act({ kind: 'launcher.add', type: 'app' })}>Add app…</Pill>
     <Pill onClick={() => act({ kind: 'launcher.add', type: 'folder' })}>Add folder…</Pill>
@@ -384,20 +384,20 @@ const Shortcuts = memo(function Shortcuts() {
     {adding ? choices : <Pill symbol="plus" onClick={() => setAdding(true)}>Add shortcut</Pill>}
   </Hint>
   return <div className="scroll flex min-h-0 flex-1 flex-col gap-2">
-    <div className="grid shrink-0 grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-2">
+    <div ref={grid} className="relative grid shrink-0 grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-2">
       {launchers.map((l, i) => (
-        <div key={l.target} className="group relative min-w-0">
-          <button type="button" title={l.target} onClick={() => act({ kind: 'launch', index: i })} className="press flex h-[76px] w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-fill px-1.5">
+        <div key={l.target} data-flow={l.target} className="group relative min-w-0">
+          <button type="button" title={l.target} onClick={() => act({ kind: 'launch', index: i })} className="press flex h-[76px] w-full flex-col items-center justify-center gap-1.5 rounded-xl bg-fill px-1.5 hover:bg-fill-strong">
             {l.icon ? <img src={l.icon} alt="" draggable={false} className="size-9" />
               : <span className="grid size-9 place-items-center text-accent">{l.kind === 'url' ? <SF name="globe" size={24} /> : l.kind === 'shortcut' ? <SF name="wand.and.stars" size={22} /> : l.kind === 'app' ? <AppWindow size={28} /> : <Folder size={28} />}</span>}
             <span className="max-w-full truncate text-[11.5px] font-medium">{l.title}</span>
           </button>
-          <span className="absolute -top-1 -right-1 hidden group-hover:block"><IconButton symbol="xmark.circle.fill" label="Remove" onClick={() => act({ kind: 'launcher.remove', index: i })} /></span>
+          <span className="reveal absolute -top-1 -right-1"><IconButton symbol="xmark.circle.fill" label="Remove" onClick={() => act({ kind: 'launcher.remove', index: i })} /></span>
         </div>
       ))}
-      <button type="button" aria-label="+" onClick={() => setAdding(!adding)} className="press grid h-[76px] place-items-center rounded-xl bg-white/4 text-tertiary hover:text-white"><SF name="plus" size={16} /></button>
+      <button type="button" data-flow="+" aria-label="+" onClick={() => setAdding(!adding)} className="press grid h-[76px] place-items-center rounded-xl bg-white/4 text-tertiary hover:text-white"><span className="transition-[rotate] duration-200" style={{ rotate: adding ? '45deg' : '0deg' }}><SF name="plus" size={16} /></span></button>
     </div>
-    {adding && <div className="flex shrink-0 flex-wrap justify-center gap-1.5">{choices}</div>}
+    {adding && <div className="fade card flex shrink-0 flex-wrap justify-center gap-1.5">{choices}</div>}
   </div>
 })
 
@@ -420,8 +420,8 @@ const Terminal = memo(function Terminal() {
           const next = Math.max(0, Math.min(terminal.recent.length, at + (e.key === 'ArrowUp' ? 1 : -1)))
           setAt(next); setCommand(next ? terminal.recent[terminal.recent.length - next]! : '')
         }} />
-      {terminal.running ? <IconButton symbol="stop.fill" label="Stop" size={11} tint="text-red" onClick={() => act({ kind: 'terminal.stop' })} />
-        : terminal.code !== undefined && <span className={`text-[11px] font-semibold ${terminal.code ? 'text-red' : 'text-green'}`}>{terminal.code ? `exit ${terminal.code}` : 'ok'}</span>}
+      <Cross id={terminal.running ? 'busy' : String(terminal.code)} className="grid place-items-center">{terminal.running ? <IconButton symbol="stop.fill" label="Stop" size={11} tint="text-red" onClick={() => act({ kind: 'terminal.stop' })} />
+        : terminal.code !== undefined && <span className={`text-[11px] font-semibold ${terminal.code ? 'text-red' : 'text-green'}`}>{terminal.code ? `exit ${terminal.code}` : 'ok'}</span>}</Cross>
     </form>
   </div>
 })

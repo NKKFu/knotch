@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowUpRight, Check, ChevronRight, Hand, History, Link, RotateCw, Sparkles, X } from 'lucide-react'
 import { STATUS_TINT, STATUS_TITLE } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentStatus, type Provider, type SymbolName } from '@shared/types'
@@ -68,28 +68,95 @@ export const StatusOrb = memo(function StatusOrb({ status, provider, size }: { s
         <path d={outline(size, line)} fill="none" strokeWidth={line} style={{ stroke: status === 'idle' ? 'transparent' : color, strokeOpacity: moving ? 0.28 : 1, transition: 'stroke .35s, stroke-opacity .35s' }} />
       </svg>
       <span className="absolute transition-opacity duration-350" style={{ inset, opacity: status === 'idle' ? 0.6 : 1 }}><ProviderIcon provider={provider} size={size - 2 * inset} /></span>
-      {moving && <Comet size={size} line={line} color={color} dash={status === 'processing' ? 50 : 30} seconds={status === 'working' ? 1.3 : 2.2} />}
-      {mark && (
-        <svg viewBox="0 0 1 1" className="fade absolute overflow-visible" style={{ width: badge, height: badge, right: -1.5, bottom: -1.5 }}>
+      <Swap id={moving ? status : ''} linger={LINGER} className="fade absolute inset-0">{moving && <Comet size={size} line={line} color={color} dash={status === 'processing' ? 50 : 30} seconds={status === 'working' ? 1.3 : 2.2} />}</Swap>
+      <Swap id={mark ? status : ''} linger={LINGER} className="fade pop absolute" style={{ width: badge, height: badge, right: -1.5, bottom: -1.5 }}>{mark && (
+        <svg viewBox="0 0 1 1" className="block size-full overflow-visible">
           <circle cx=".5" cy=".5" r=".5" fill={color} stroke="black" strokeWidth={1.5 / badge} />
           <path d={mark} fill="none" stroke="black" strokeWidth=".15" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-      )}
+      )}</Swap>
     </span>
   )
 })
 
+/** How long what leaves with `.fade` stays. */
+export const LINGER = 160
 /** Shows `children` and, when `id` changes, lets the previous content leave with its own animation. */
-export function Swap({ id, className, children }: { id: string; className: string; children: ReactNode }) {
+export function Swap({ id, className, style, linger = 80, children }: { id: string; className: string; style?: CSSProperties; linger?: number; children: ReactNode }) {
   const [now, setNow] = useState(id), [gone, setGone] = useState<{ id: string; node: ReactNode } | null>(null), shown = useRef<ReactNode>(children)
   if (id !== now) { setGone({ id: now, node: shown.current }); setNow(id) }
   useLayoutEffect(() => { shown.current = children })
   useLayoutEffect(() => {
     if (!gone) return
-    const timer = setTimeout(() => setGone(null), 80)
+    const timer = setTimeout(() => setGone(null), linger)
     return () => clearTimeout(timer)
   }, [gone])
-  return <>{gone && gone.id !== id && <div key={gone.id} inert aria-hidden className={`${className} leaving pointer-events-none`}>{gone.node}</div>}<div key={id} className={className}>{children}</div></>
+  const filled = (node: ReactNode) => node !== null && node !== undefined && node !== false
+  return <>{gone && gone.id !== id && filled(gone.node) && <div key={gone.id} inert aria-hidden className={`${className} leaving pointer-events-none`} style={style}>{gone.node}</div>}{filled(children) && <div key={id} className={className} style={style}>{children}</div>}</>
+}
+/** The same in the flow of a line: both take the same place while they cross. */
+export function Cross({ id, className = '', children }: { id: string; className?: string; children: ReactNode }) {
+  return <div className="grid min-w-0"><Swap id={id} linger={LINGER} className={`fade min-w-0 [grid-area:1/1] ${className}`}>{children}</Swap></div>
+}
+
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+interface Spot { node: HTMLElement; left: number; top: number }
+/**
+ * Items marked with `data-flow` slide to their new place, and the ones that come and go fade. `order` is the whole list,
+ * `rendered` the part on screen: scrolling moves nothing. The box must be positioned.
+ */
+export function useFlow<T extends HTMLElement>(order: string[], from: number, rendered = '') {
+  const box = useRef<T>(null), before = useRef<{ all: Set<string>; at: Map<string, Spot> } | null>(null), key = order.join('\n')
+  // Hidden and shown again, it starts over: nothing moves on the way in.
+  useLayoutEffect(() => () => { before.current = null }, [])
+  useLayoutEffect(() => {
+    const host = box.current, old = before.current
+    if (!host) { before.current = null; return }
+    const at = new Map<string, Spot>()
+    for (const node of host.children) if (node instanceof HTMLElement && node.dataset['flow'] && !node.inert) at.set(node.dataset['flow'], { node, left: node.offsetLeft, top: node.offsetTop })
+    before.current = { all: new Set(order), at }
+    if (!old || still()) return
+    const timing = { duration: 320 / Math.max(0.25, useKnotch.getState().prefs.animationSpeed), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    const hidden = { opacity: 0, scale: String(from) }
+    for (const [id, { node, left, top }] of at) {
+      const was = old.at.get(id)
+      if (!was) { if (!old.all.has(id)) node.animate([hidden, {}], timing); continue }
+      const x = was.left - left, y = was.top - top
+      // Added to a move still under way, which goes on from where it is.
+      if (x || y) node.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'translate(0, 0)' }], { ...timing, composite: 'add' })
+    }
+    const all = before.current.all
+    for (const [id, { node, left, top }] of old.at) {
+      if (all.has(id)) continue
+      const ghost = node.cloneNode(true) as HTMLElement
+      ghost.inert = true
+      ghost.setAttribute('aria-hidden', 'true')
+      Object.assign(ghost.style, { position: 'absolute', left: left + 'px', top: top + 'px', margin: '0', pointerEvents: 'none' })
+      // As wide as it was: a row takes its width from the list.
+      if (node.dataset['wide'] !== undefined) ghost.style.right = left + 'px'
+      host.append(ghost)
+      ghost.animate([{}, hidden], { duration: LINGER, easing: 'ease-out', fill: 'forwards' })
+      // Not when the animation ends: a window at rest draws no frames, and it would wait for the next one.
+      setTimeout(() => ghost.remove(), LINGER)
+    }
+  }, [key, rendered])
+  return box
+}
+
+/** A choice between a few names. */
+export function Segments<T extends string>({ items, value, onChange }: { items: readonly (readonly [T, string])[]; value: T; onChange: (value: T) => void }) {
+  const t = useText(), box = useRef<HTMLDivElement>(null), thumb = useRef<HTMLSpanElement>(null), language = useKnotch(s => s.prefs.language)
+  useLayoutEffect(() => {
+    const on = box.current!.querySelector<HTMLElement>('[aria-selected=true]')
+    if (on) Object.assign(thumb.current!.style, { left: on.offsetLeft + 'px', width: on.offsetWidth + 'px' })
+  }, [value, language])
+  return (
+    <div ref={box} role="tablist" className="relative flex shrink-0 gap-0.5">
+      <span ref={thumb} aria-hidden className="thumb absolute inset-y-0 rounded-full bg-fill-strong" />
+      {items.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}
+        className={`tint relative h-[21px] rounded-full px-[9px] text-[11.5px] font-semibold ${id === value ? '' : 'text-tertiary hover:text-secondary'}`}>{t(label)}</button>)}
+    </div>
+  )
 }
 
 /** One line that loses its middle, not its end, when it does not fit. */
@@ -114,8 +181,8 @@ export function Pill({ onClick, children, kind = 'plain', disabled }: { onClick:
 export function Switch({ on, onChange, label, small }: { on: boolean; onChange: (on: boolean) => void; label: string; small?: boolean }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
-      className={`relative shrink-0 rounded-full transition-colors ${small ? 'h-3 w-5' : 'h-[22px] w-[38px]'} ${on ? 'bg-green' : 'bg-white/20'}`}>
-      <span className={`absolute top-[1.5px] aspect-square rounded-full bg-white transition-all ${small ? 'h-[9px]' : 'h-[19px]'}`} style={{ left: on ? (small ? 9.5 : 17.5) : 1.5 }} />
+      className={`relative shrink-0 rounded-full transition-colors duration-200 ${small ? 'h-3 w-5' : 'h-[22px] w-[38px]'} ${on ? 'bg-green' : 'bg-white/20'}`}>
+      <span className={`absolute top-[1.5px] aspect-square rounded-full bg-white transition-all duration-200 ${small ? 'h-[9px]' : 'h-[19px]'}`} style={{ left: on ? (small ? 9.5 : 17.5) : 1.5 }} />
     </button>
   )
 }

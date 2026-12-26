@@ -22,13 +22,13 @@ function SettingsWindow() {
       <nav className="flex w-[182px] shrink-0 flex-col gap-0.5 border-r border-white/8 bg-white/3 p-3">
         {(Object.keys(PANES) as Pane[]).map(p => {
           const { title, icon: Icon } = PANES[p]
-          return <button key={p} type="button" aria-current={p === pane ? 'page' : undefined} onClick={() => setPane(p)} className={`flex h-8 items-center gap-2 rounded-lg px-2.5 text-left ${p === pane ? 'bg-fill-strong font-medium' : 'text-secondary hover:bg-fill'}`}><Icon size={15} />{t(title)}</button>
+          return <button key={p} type="button" aria-current={p === pane ? 'page' : undefined} onClick={() => setPane(p)} className={`tint flex h-8 items-center gap-2 rounded-lg px-2.5 text-left ${p === pane ? 'bg-fill-strong font-medium' : 'text-secondary hover:bg-fill'}`}><Icon size={15} />{t(title)}</button>
         })}
         <span className="flex-1" />
         <span className="px-2.5 text-[11px] text-tertiary">Knotch Desktop {version}</span>
-        <button type="button" onClick={() => send({ type: 'quit' })} className="h-8 rounded-lg px-2.5 text-left text-secondary hover:bg-fill">{t('Quit Knotch')}</button>
+        <button type="button" onClick={() => send({ type: 'quit' })} className="tint h-8 rounded-lg px-2.5 text-left text-secondary hover:bg-fill">{t('Quit Knotch')}</button>
       </nav>
-      <main className="flex-1 overflow-y-auto p-6"><h1 className="mb-4 text-lg font-semibold">{t(title)}</h1><View /></main>
+      <main key={pane} className="fade flex-1 overflow-y-auto p-6"><h1 className="mb-4 text-lg font-semibold">{t(title)}</h1><View /></main>
     </div>
   )
 }
@@ -259,7 +259,7 @@ function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) 
       {problem && <p role="alert" className="mt-2 text-red">{problem}</p>}
       {state === 'installed' && <p className="mt-1.5 text-[11.5px] text-secondary">{t(info.note)}</p>}
       {review && (
-        <div className="mt-3">
+        <div className="fade card mt-3">
           <p className="text-secondary">{provider === 'opencode' ? <>{t('This plugin is saved as')} <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. {t('Disconnecting deletes only that file.')}</>
             : <>{t('This is added to')} <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. {t('Your own entries stay as they are, and a copy of the file is saved first.')}</>}</p>
           <pre className="my-2 max-h-44 overflow-auto rounded-lg bg-black/40 p-2.5 font-mono text-[11px] select-text">{info.addition}</pre>

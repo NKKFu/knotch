@@ -26,8 +26,9 @@ button { cursor: default; }
 /* The original's springs: `smooth` is critically damped, sampled over 1.5 times its nominal duration. */
 :root { --smooth: linear(0, 0.06 4.2%, 0.186, 0.466, 0.682, 0.821, 0.903, 0.949, 0.973, 0.986, 0.993, 0.997, 0.999, 1); --speed: 1; }
 
-.press { transition: transform 0.2s cubic-bezier(0.34, 1.35, 0.64, 1), opacity 0.16s, background-color 0.14s ease-out; }
+.press { transition: transform 0.2s cubic-bezier(0.34, 1.35, 0.64, 1), opacity 0.16s, background-color 0.14s ease-out, color 0.14s ease-out; }
 .press:active { transform: scale(0.88); opacity: 0.75; }
+.press.long:active { transform: scale(0.98); opacity: 0.85; }
 
 /* A part of the silhouette, placed from the center of the screen's top edge. */
 .piece { position: absolute; top: 0; left: 50%; display: block; transform-origin: 0 0; }
@@ -41,9 +42,20 @@ button { cursor: default; }
 @starting-style { .panel-layer { opacity: 0; scale: 0.92; filter: blur(10px); } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
-.fade { transition: opacity 0.3s var(--smooth), scale 0.37s var(--smooth); }
-.fade.leaving { visibility: hidden; }
-@starting-style { .fade { opacity: 0; } .fade.card { scale: 0.97; } }
+/* Content that takes the place of other content: both cross, the old one faster. */
+.fade { transition: opacity calc(0.3s / var(--speed)) var(--smooth), scale calc(0.37s / var(--speed)) var(--smooth), translate calc(0.37s / var(--speed)) var(--smooth); }
+.fade.leaving { opacity: 0; transition-duration: 0.14s; pointer-events: none; }
+.fade.pop.leaving { scale: 0.6; }
+.fade.slide.leaving { translate: calc(var(--way, 0) * -14px) 0; }
+@starting-style { .fade { opacity: 0; } .fade.card { scale: 0.97; } .fade.pop { scale: 0.6; } .fade.slide { translate: calc(var(--way, 0) * 14px) 0; } }
+/* Shown over a row while the cursor is on it, in place of what yields. */
+.reveal, .yield { transition: opacity 0.16s ease-out, visibility 0.16s, color 0.2s ease-out; }
+.reveal { opacity: 0; visibility: hidden; }
+.group:hover .reveal { opacity: 1; visibility: visible; }
+.group:hover .yield { opacity: 0; }
+.tint { transition: color 0.2s ease-out, background-color 0.2s ease-out; }
+/* The selected choice's background, which moves to the next one. */
+.thumb { transition: left calc(0.32s / var(--speed)) var(--smooth), width calc(0.32s / var(--speed)) var(--smooth); }
 
 @keyframes pulse-ring { from { opacity: 1; } to { opacity: 0.3; } }
 .ring-pulse { animation: pulse-ring 0.8s ease-in-out infinite alternate; }
@@ -54,7 +66,8 @@ button { cursor: default; }
 .spokes { animation: spokes 0.8s steps(8) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .ring-pulse, .spokes, .comet { animation-name: none; }
-  .emerge, .emerge.leaving, .fade, .panel-layer { scale: none; filter: none; transition: none; }
+  .emerge, .emerge.leaving, .fade, .fade.leaving, .panel-layer { scale: none !important; translate: none !important; filter: none; transition: none; }
+  .thumb, .reveal, .yield, .tint { transition: none; }
 }
 
 /* The original's thin bars: the filled part follows --fill. */

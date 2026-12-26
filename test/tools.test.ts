@@ -113,6 +113,24 @@ it('follows Codex Cloud conversations, which the thread catalog does not list', 
   expect(chatLink(events[0] as Parameters<typeof chatLink>[0])).toBe(`codex://threads/${named}?hostId=durable`)
 })
 
+it('knows when you stop a remote Codex conversation', () => {
+  const root = temp(), logs = join(root, 'logs'), now = Date.now(), thread = '6b2f0000-0000-83e9-8000-00000000000a', turn = '01a2b303-3e00-7000-8000-000000000001'
+  const line = (ms: number, text: string) => `${new Date(now - ms).toISOString()} info [host-app-server-manager] ${text}\n`
+  const step = (ms: number) => line(ms, `Reasoning summary item completed itemId=rs_1 summary=[] summaryPartCount=0 threadId=${thread} turnId=${turn}`)
+  const folder = join(logs, ...new Date(now).toISOString().slice(0, 10).split('-')), log = join(folder, 'codex-desktop-1.log')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(log, line(60000, `VM lifecycle environmentId=e hostId=durable threadId=${thread} vmEvent=environment_connected`) + step(50000))
+  const seen: string[] = [], watcher = new CodexRemoteWatcher(logs, join(root, 'missing.db'), e => seen.push(e.kind.type))
+  const next = () => { seen.length = 0; watcher.poll(); return seen }
+  expect(next()).toEqual(['turnStarted', 'thinking'])
+  appendFileSync(log, line(40000, `Sending turn interrupt callSite=interruptConversationSelf hostId=durable reason=user-stop threadId=${thread} turnId=${turn}`))
+  expect(next()).toEqual(['interrupted'])
+  appendFileSync(log, step(39000)) // Already on its way when you stopped.
+  expect(next()).toEqual([])
+  appendFileSync(log, step(20000)) // The stop did not work.
+  expect(next()).toEqual(['turnStarted', 'thinking'])
+})
+
 it('reads the cloud sessions out of the Claude CLI answer', () => {
   const answer = (response: object) => '{"type":"control_response","response":{"request_id":"start","subtype":"success"}}\nnoise "cloud"\n'
     + JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'cloud', response } }) + '\n'
@@ -646,6 +664,11 @@ describe('a reply that left something running', () => {
     appendFileSync(path, ended(3))
     await until(() => seen.length === 5)
     expect(seen.slice(2)).toEqual(['turnStarted', 'background', 'turnFinished'])
+    // Stopped with a command running: the next reply does not inherit it.
+    seen.length = 0
+    appendFileSync(path, event('task_started') + started(4) + event('turn_aborted') + event('task_started') + event('task_complete'))
+    await until(() => seen.length === 4)
+    expect(seen).toEqual(['turnStarted', 'interrupted', 'turnStarted', 'turnFinished'])
   })
   it("survives Codex's own hook, which only knows that the reply ended", () => {
     const base = { provider: 'codex' as const, sessionID: 's' }, old = { id: 's', ...base, status: 'working' as const, turnStartedAt: 1, lastEventAt: 1, lastHookAt: 1 }

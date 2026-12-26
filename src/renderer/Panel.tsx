@@ -1,17 +1,18 @@
-import { memo, useEffect, useLayoutEffect, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { baseName, clock, elapsed, untilReset, usagePercent } from '@shared/format'
 import { expandedSize } from '@shared/geometry'
 import { extraHeight, isActive } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
-import { IconButton, Middle, Pill, ProviderIcon, Spinner, StatusOrb, Swap, Symbol } from './parts'
+import { Cross, IconButton, LINGER, Middle, Pill, ProviderIcon, Segments, Spinner, StatusOrb, Swap, Symbol, useFlow } from './parts'
 import { send, useKnotch, useNow, useText } from './state'
 import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
 import { act, SF, TAB_SYMBOLS, VIEWS } from './widgets/Widgets'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
 
+const LISTS = [['sessions', 'Sessions'], ['history', 'History']] as const
 export const Panel = memo(function Panel() {
   const t = useText()
   const { metrics, prefs, pending, extra, fetchingUsage, pinned } = useKnotch(useShallow(({ metrics, prefs, agents, pinned }) => ({
@@ -19,11 +20,14 @@ export const Panel = memo(function Panel() {
   })))
   const [history, setHistory] = useState(false)
   const selected = useKnotch(s => s.widgets?.tab ?? 'agents')
-  useLayoutEffect(() => () => setHistory(false), [])
   const size = expandedSize(metrics, prefs), request = pending[0]
   const side = (size.width - metrics.notch.width) / 2
   // The tabs go around the notch, half on each side. A request for approval always takes the panel.
   const tabs = TABS.filter(id => id === 'agents' || prefs.tabs.includes(id)), tab = request ? 'agents' : selected
+  // A tab comes from the side where its icon is.
+  const [last, setLast] = useState({ tab, way: 0 })
+  if (last.tab !== tab) setLast({ tab, way: Math.sign(tabs.indexOf(tab) - tabs.indexOf(last.tab)) })
+  useLayoutEffect(() => () => { setHistory(false); setLast(l => ({ ...l, way: 0 })) }, [])
   const capacity = Math.min(Math.max(1, Math.floor((side - 22) / 32)), Math.max(1, Math.ceil(tabs.length / 2)))
   return (
     <div className="relative flex flex-col" style={{ width: size.width, height: size.height + extra }}>
@@ -35,22 +39,21 @@ export const Panel = memo(function Panel() {
           <span className="flex-1" /><IconButton label="Settings" symbol="gear" size={12} onClick={() => send({ type: 'openSettings' })} />
         </div>
       </header>
-      <main className="flex min-h-0 flex-1 flex-col gap-2 px-[18px] pt-2">
+      <main className="relative min-h-0 flex-1">
+        <Swap id={tab} linger={LINGER} className="fade slide absolute inset-0 flex flex-col gap-2 px-[18px] pt-2" style={{ '--way': last.way } as CSSProperties}>
         {tab !== 'agents' ? VIEWS[tab]() : <>
         <div className="flex h-[22px] shrink-0 items-center justify-between">
-          <div role="tablist" className="flex gap-0.5">
-            <Segment on={!history} onClick={() => setHistory(false)}>{t('Sessions')}</Segment>
-            <Segment on={history} onClick={() => setHistory(true)}>{t('History')}</Segment>
-          </div>
-          {prefs.agentUsage && (fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
-            : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />)}
+          <Segments items={LISTS} value={history ? 'history' : 'sessions'} onChange={v => setHistory(v === 'history')} />
+          {prefs.agentUsage && <Cross id={fetchingUsage ? 'busy' : 'idle'}>{fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
+            : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />}</Cross>}
         </div>
         <div className="relative min-h-0 flex-1">
-          <Swap id={request?.id ?? (history ? 'history' : 'sessions')} className={`fade absolute inset-0 flex flex-col gap-2 ${request ? 'card' : ''}`}>
+          <Swap id={request?.id ?? (history ? 'history' : 'sessions')} linger={LINGER} className={`fade absolute inset-0 flex flex-col gap-2 ${request ? 'card' : ''}`}>
             {request ? <Permission request={request} more={pending.length - 1} /> : history ? <HistoryList /> : <><Tools /><Sessions /></>}
           </Swap>
         </div>
         </>}
+        </Swap>
       </main>
       <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[10px] font-medium">
         <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
@@ -83,15 +86,12 @@ function Grip({ edge }: { edge: Edge }) {
 function Tab({ id, on }: { id: TabId; on: boolean }) {
   const t = useText()
   return <button type="button" role="tab" aria-selected={on} aria-label={t(TAB_TITLES[id])} title={t(TAB_TITLES[id])} onClick={() => act({ kind: 'tab', tab: id })}
-    className={`grid h-[23px] w-[30px] shrink-0 place-items-center rounded-full ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-white'}`}><SF name={TAB_SYMBOLS[id]} size={13} /></button>
+    className={`press grid h-[23px] w-[30px] shrink-0 place-items-center rounded-full ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-white'}`}><SF name={TAB_SYMBOLS[id]} size={13} /></button>
 }
 
-function Segment({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
-  return <button type="button" role="tab" aria-selected={on} onClick={onClick} className={`h-[21px] rounded-full px-[9px] text-[11.5px] font-semibold ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-secondary'}`}>{children}</button>
-}
 function Empty({ symbol, title, children }: { symbol: SymbolName; title: string; children: string }) {
   const t = useText()
-  return <div className="flex min-h-0 flex-1 items-center justify-center gap-3 px-2">
+  return <div className="fade flex min-h-0 flex-1 items-center justify-center gap-3 px-2">
     <span className="shrink-0 text-tertiary"><Symbol name={symbol} size={22} /></span>
     <div className="min-w-0"><strong className="block text-[13px] font-semibold">{t(title)}</strong><span className="block text-[11.5px] text-secondary">{t(children)}</span></div>
     {symbol === 'sparkles' && <Pill onClick={() => send({ type: 'openSettings', pane: 'agents' })}><span className="flex items-center gap-[5px]"><Symbol name="link" size={10} />{t("Connect agents")}</span></Pill>}
@@ -127,14 +127,14 @@ const ToolCard = memo(function ToolCard({ provider }: { provider: Provider }) {
     <button type="button" title={[help || (note.length ? note.map(t).join('\n') : PROVIDER_TITLES[provider]), t("Click to open")].join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-0 flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
         <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{PROVIDER_TITLES[provider]}</span>
-        {running && <span className="size-[5px] rounded-full bg-green group-hover:hidden" />}<span className="hidden group-hover:block"><Symbol name="open" size={8} /></span>
+        <span className="relative grid size-2.5 shrink-0 place-items-center">{running && <span className="yield size-[5px] rounded-full bg-green" />}<span className="reveal absolute"><Symbol name="open" size={8} /></span></span>
       </div>
       {lines.map(w => {
         const percent = usagePercent(w, remaining)
         return (
           <div key={w.label} className="flex items-center gap-[5px] leading-[13px]">
             <span className="w-5">{w.label === 'Weekly' ? '7 d' : w.label.replace(' hours', ' h')}</span>
-            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 ? TINT.yellow : TINT.green }} /></span>
+            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 ? TINT.yellow : TINT.green }} /></span>
             <span className="w-[42px] text-right @max-[132px]:hidden">{untilReset(w, now)}</span><span className="w-7 text-right text-white">{percent}%</span>
           </div>
         )
@@ -160,10 +160,11 @@ const SESSION_STEP = 48
 const Sessions = memo(function Sessions() {
   const sessions = useKnotch(s => s.agents.sessions), showActivity = useKnotch(s => s.prefs.agentShowCommands)
   const { first, end, scroll } = useRowWindow(sessions.length, SESSION_STEP, 12)
+  const list = useFlow<HTMLDivElement>(sessions.map(s => s.id), 0.96, `${first} ${end}`)
   if (!sessions.length) return <Empty symbol="sparkles" title="No agents running">Connect hooks to approve requests here.</Empty>
   return (
     <div className="scroll min-h-0 flex-1 [overflow-anchor:none]" onScroll={e => scroll(e.currentTarget.scrollTop)}>
-      <div role="list" className="flex flex-col gap-[4px]" style={{ paddingTop: first * SESSION_STEP, paddingBottom: (sessions.length - end) * SESSION_STEP }}>
+      <div ref={list} role="list" className="relative flex flex-col gap-[4px]" style={{ paddingTop: first * SESSION_STEP, paddingBottom: (sessions.length - end) * SESSION_STEP }}>
         {sessions.slice(first, end).map((s, i) => <Row key={s.id} session={s} showActivity={showActivity} index={first + i} total={sessions.length} />)}
       </div>
     </div>
@@ -174,21 +175,20 @@ const Row = memo(function Row({ session: s, showActivity, index, total }: { sess
   const urgent = s.status === 'waiting' || s.status === 'error'
   const subtitle = s.activity && (showActivity || urgent) ? s.activity : isActive(s) ? t(STATUS_TITLE[s.status]) : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
   return (
-    <div role="listitem" aria-posinset={index + 1} aria-setsize={total} className="group relative shrink-0">
+    <div role="listitem" aria-posinset={index + 1} aria-setsize={total} data-flow={s.id} data-wide="" className="group relative shrink-0">
       <button type="button" title={`${PROVIDER_TITLES[s.provider]}\n${t("Click to open the window")}`} onClick={() => send({ type: 'openSession', id: s.id })}
-        className="press flex h-[44px] w-full items-center gap-[11px] rounded-xl bg-white/6 px-2.5 text-left group-hover:bg-white/12">
+        className="press long flex h-[44px] w-full items-center gap-[11px] rounded-xl bg-white/6 px-2.5 text-left group-hover:bg-white/12">
         <StatusOrb status={s.status} provider={s.provider} size={30} />
         <span className="min-w-0 flex-1">
           <span className="flex gap-1.5"><span className="truncate text-[13px] font-semibold">{s.title ?? project(s, s.provider)}</span>{s.title && <span className="shrink-0 text-secondary">{project(s, s.provider)}</span>}</span>
           <span className="mt-px block text-[11.5px] text-secondary" style={urgent ? { color: STATUS_TINT[s.status] } : undefined}><Middle>{subtitle}</Middle></span>
         </span>
-        <span className="shrink-0 text-right text-[11.5px] font-semibold tabular-nums group-hover:hidden" style={{ color: STATUS_TINT[s.status] }}>
+        <span className="relative shrink-0"><span className="yield block text-right text-[11.5px] font-semibold tabular-nums" style={{ color: STATUS_TINT[s.status] }}>
           {isActive(s) && s.turnStartedAt ? <Elapsed since={s.turnStartedAt} /> : t(STATUS_TITLE[s.status])}
           {s.contextPercent !== undefined && <span className="block text-[10.5px] font-normal text-tertiary">{t("context")} {Math.round(s.contextPercent)}%</span>}
-        </span>
-        <span className="hidden shrink-0 text-secondary group-hover:block"><Symbol name="open" size={11} /></span>
+        </span><span className="reveal absolute inset-y-0 right-0 grid place-items-center text-secondary"><Symbol name="open" size={11} /></span></span>
       </button>
-      {!isActive(s) && <span className="absolute top-[12.5px] right-[33px] hidden group-hover:block"><IconButton label="Remove from the list" symbol="close" size={9} onClick={() => send({ type: 'removeSession', id: s.id })} /></span>}
+      {!isActive(s) && <span className="absolute top-[12.5px] right-[33px]"><span className="reveal block"><IconButton label="Remove from the list" symbol="close" size={9} onClick={() => send({ type: 'removeSession', id: s.id })} /></span></span>}
     </div>
   )
 })

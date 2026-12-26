@@ -256,6 +256,8 @@ export class CodexWatcher {
         this.sink({ provider: 'codex', sessionID: log.meta.id, kind: { type: 'turnFinished' }, time: command.time, origin: 'passive', cwd: log.meta.cwd, pid: log.pid })
       }
       for (const e of rolloutEvents(line, log.meta, log.pid)) {
+        // The log never tells the end of a command that was running when you stopped the turn.
+        if (e.kind.type === 'interrupted') log.commands.clear()
         if (mode === 'limits' && e.kind.type !== 'usage') continue
         if (e.kind.type === 'turnFinished' && current && log.commands.size) { log.background = true; e.kind = { type: 'background' } }
         else if (e.kind.type !== 'usage' && e.kind.type !== 'context') log.background = false
