@@ -47,6 +47,8 @@ export interface Prefs {
   agentPassive: boolean
   /** Icons beside the notch while the panel is closed. */
   agentCompact: boolean
+  /** Claude Code sessions in the cloud, asked of its CLI. */
+  agentCloud: boolean
   agentUsage: boolean
   /** Limits as what is left (the bar empties) or as what has been used. */
   agentUsageRemaining: boolean

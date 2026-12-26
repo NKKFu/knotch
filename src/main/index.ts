@@ -235,7 +235,7 @@ async function main(): Promise<void> {
     system.update()
     file.schedule(next)
     if (next.launchAtLogin !== old.launchAtLogin) launchAtLogin(next.launchAtLogin)
-    if (String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage) agents.update()
+    if (String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage || next.agentCloud !== old.agentCloud) agents.update()
     if (!next.agentApprovals) store.deferAll()
     return problem
   })

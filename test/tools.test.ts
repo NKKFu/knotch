@@ -6,14 +6,16 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backgroundTask, ClaudeWatcher, parseRecord, replyEnd } from '../src/main/agents/claude'
 import { ClaudeDesktopSessions } from '../src/main/agents/claude-desktop'
+import { ClaudeCloudSessions, parseClaudeCloud, type CloudSession } from '../src/main/agents/claude-cloud'
 import { ClaudeRemoteSessions, parseClaudeRemoteSnapshot } from '../src/main/agents/claude-remote'
 import { reduce } from '../src/main/agents/reducer'
 import { ADAPTERS } from '../src/main/agents/adapters'
 import { createServer } from 'node:http'
 import { antigravityAppUsage, antigravityEvent, antigravityState, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
+import { AntigravityCloud, cloudChat } from '../src/main/agents/antigravity-cloud'
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
-import { CodexRemoteWatcher, parseSignal } from '../src/main/agents/codex-remote'
+import { CodexRemoteWatcher, parseCloudThread, parseSignal } from '../src/main/agents/codex-remote'
 import { claudeSignedOut, providerOf } from '../src/main/agents/processes'
 import type { AgentEvent } from '../src/main/agents/reducer'
 import { HookServer, socketPath, type HookMessage } from '../src/main/agents/server'
@@ -70,6 +72,86 @@ it('follows a Codex thread on another computer from the desktop log and thread c
   watcher.poll()
   expect(events.map(e => e.kind.type)).toEqual(['turnFinished', 'info'])
   expect(chatLink(events[0] as Parameters<typeof chatLink>[0])).toBe(`codex://threads/${thread}?hostId=remote-control%3Aenv_1`)
+})
+
+it('follows Codex Cloud conversations, which the thread catalog does not list', () => {
+  const root = temp(), logs = join(root, 'logs'), state = join(root, 'state.sqlite'), now = Date.now()
+  const at = (ms: number) => new Date(now - ms).toISOString()
+  const [named, saved, unknown] = ['a', 'b', 'c'].map(end => '6b2f0000-0000-83e9-8000-00000000000' + end) as [string, string, string]
+  const manager = (ms: number, text: string) => `${at(ms)} info [host-app-server-manager] ${text}\n`
+  const start = (ms: number, id: string) => manager(ms, `Reasoning summary turn-start config resolved cloudFollowUp=false conversationId=${id}`)
+  const connected = manager(4000, `VM lifecycle environmentId=ccarenv_1 hostId=durable threadId=${named} vmEvent=environment_connected`)
+  expect(parseCloudThread(connected.trim())).toBe(named)
+  expect(parseCloudThread(manager(0, `x hostId=remote-control:1 threadId=${named}`).trim())).toBeNull()
+  expect(parseCloudThread(manager(0, `x ownerRoutePath=/local/${named}?hostId=durable threadId=${named}`).trim())).toBeNull()
+
+  const db = new DatabaseSync(state)
+  db.exec('CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)')
+  const put = db.prepare('INSERT INTO settings VALUES (?, ?, ?)')
+  put.run('global', 'thread-project-membership-host-ids', JSON.stringify({ [saved]: 'durable', [unknown]: 'other' }))
+  put.run('owner', 'thread-descriptions-v1', JSON.stringify({ [named]: 'Cloud task' }))
+  db.close()
+  const folder = join(logs, ...at(0).slice(0, 10).split('-')), log = join(folder, 'codex-desktop-1.log')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(log, start(5000, named) + start(5000, saved) + start(5000, unknown))
+  const events: AgentEvent[] = [], kinds = () => events.map(e => e.sessionID.at(-1) + ' ' + e.kind.type)
+  // No catalog at all: the cloud does not depend on it.
+  const watcher = new CodexRemoteWatcher(logs, join(root, 'missing.db'), e => events.push(e), state)
+  watcher.poll()
+  expect(kinds()).toEqual(['b turnStarted', 'b thinking'])
+  events.length = 0
+  // The log names the host after the turn began.
+  appendFileSync(log, connected)
+  watcher.poll()
+  expect(kinds()).toEqual(['a turnStarted', 'a thinking', 'a info'])
+  expect(events.at(-1)).toMatchObject({ host: 'durable', kind: { type: 'info', title: 'Cloud task' } })
+  events.length = 0
+  appendFileSync(log, `${at(0)} info [electron-message-handler] [desktop-notifications] received turn-complete conversationId=${named} rendererWindowId=1\n`)
+  watcher.poll()
+  expect(kinds()).toEqual(['a turnFinished', 'a info'])
+  expect(chatLink(events[0] as Parameters<typeof chatLink>[0])).toBe(`codex://threads/${named}?hostId=durable`)
+})
+
+it('reads the cloud sessions out of the Claude CLI answer', () => {
+  const answer = (response: object) => '{"type":"control_response","response":{"request_id":"start","subtype":"success"}}\nnoise "cloud"\n'
+    + JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'cloud', response } }) + '\n'
+  const row = (id: string, status: string, more = {}) => ({ id: 'session_' + id, status, environment_kind: 'anthropic_cloud', title: 'Fix it', repository: { owner: 'me', name: 'site' }, connection_status: 'connected', last_event_at: '2026-01-01T00:00:00Z', ...more })
+  const rows = parseClaudeCloud(answer({ status: 'ok', sessions: [row('a', 'running'), row('b', 'idle', { summary: { status_category: 'failed' } }), row('c', 'idle'), row('d', 'running', { worker_status: 'requires_action' }),
+    row('e', 'archived'), row('f', 'something new'), row('g', 'running', { environment_kind: 'bridge' }), row('../x', 'running'), null] }))
+  expect(rows?.map(r => [r.id, r.state])).toEqual([['session_a', 'running'], ['session_b', 'failed'], ['session_c', 'done'], ['session_d', 'waiting'], ['session_e', 'archived'], ['session_f', 'unknown']])
+  expect(rows![0]).toMatchObject({ live: true, title: 'Fix it', repository: 'site', time: Date.parse('2026-01-01') })
+  expect(parseClaudeCloud(answer({ status: 'unavailable', reason: 'signed_out' }))).toBeNull()
+  expect(parseClaudeCloud('')).toBeNull()
+  expect(chatLink({ provider: 'claude', host: 'cloud', sessionID: 'session_a' })).toBe('https://claude.ai/code/session_a')
+  expect(chatLink({ provider: 'claude', host: 'cloud', sessionID: '../a' })).toBeNull()
+})
+
+it('follows Claude cloud sessions, and keeps them when the CLI does not answer', async () => {
+  vi.useFakeTimers({ now: Date.parse('2026-01-01T01:00:00Z') })
+  stop = () => { cloud.update(false); vi.useRealTimers() }
+  const row = (id: string, state: CloudSession['state'], live = true): CloudSession => ({ id, state, live, time: Date.parse('2026-01-01'), title: 'T' + id, repository: 'site' })
+  let rows: CloudSession[] | null = [row('a', 'running'), row('old', 'done')], reads = 0, events: AgentEvent[] = []
+  const cloud = new ClaudeCloudSessions(async () => { reads++; return rows }, e => events.push(...e))
+  const after = async (ms: number) => { events = []; await vi.advanceTimersByTimeAsync(ms); return events.map(e => e.sessionID + ' ' + e.kind.type) }
+  cloud.update(true)
+  expect(await after(0)).toEqual(['a thinking', 'a info'])
+  expect(events[0]).toMatchObject({ provider: 'claude', host: 'cloud', cwd: 'site', time: Date.parse('2026-01-01') })
+  // Still running: a sign of life each time, unless its machine is gone.
+  expect(await after(20000)).toEqual(['a thinking'])
+  rows = [row('a', 'running', false)]
+  expect(await after(20000)).toEqual([])
+  rows = null
+  expect(await after(20000)).toEqual([])
+  rows = [row('a', 'done'), row('b', 'waiting')]
+  expect(await after(39000)).toEqual([])
+  expect(await after(1000)).toEqual(['a turnFinished', 'b waiting', 'b info'])
+  expect(events[0]!.time).toBe(Date.now())
+  rows = [row('a', 'archived')]
+  expect(await after(20000)).toEqual(['a sessionEnded', 'b sessionEnded'])
+  const before = reads
+  cloud.update(false)
+  await after(3600000)
+  expect(reads).toBe(before)
 })
 
 it('tracks the open Claude Remote Control view without reviving a closed panel', async () => {
@@ -249,6 +331,59 @@ describe('Antigravity', () => {
     write({})
     expect(await antigravityAppUsage(home)).toEqual([
       { label: '5 hours', group: 'Gemini Models', usedPercent: 75, resetsAt: Date.parse('2026-01-01') }, { label: 'Weekly', group: 'Gemini Models', usedPercent: 100, resetsAt: Date.parse('2026-01-02') }])
+  })
+  it('reads the state of a cloud conversation, and leaves its subagents out', () => {
+    const status = (name: string, more = {}) => cloudChat({ status: 'CASCADE_RUN_STATUS_' + name, ...more })?.state
+    expect(['RUNNING', 'BUSY', 'CANCELING', 'IDLE'].map(name => status(name))).toEqual(['running', 'running', 'running', 'done'])
+    expect(status('IDLE', { notFullyIdle: true })).toBe('background')
+    expect(status('RUNNING', { killed: true })).toBe('stopped')
+    expect(cloudChat({ status: 'CASCADE_RUN_STATUS_RUNNING', waitingSteps: [{ step: { requestedInteraction: { permission: {} } } }] })).toMatchObject({ state: 'waiting', permission: true })
+    expect(cloudChat({ trajectoryMetadata: { parentConversationId: 'c1' } })).toBeNull()
+    expect(cloudChat(null)).toBeNull()
+    const folder = (uri: string) => cloudChat({ workspaces: [{ workspaceFolderAbsoluteUri: uri }] })?.cwd
+    expect(folder('file:///home/antigravity')).toBeUndefined()
+    expect(folder('file:///home/antigravity/my%20site/')).toBe('/home/antigravity/my site')
+    expect(folder('nonsense')).toBeUndefined()
+  })
+  it('follows the cloud conversations the open app lists, until it closes', async () => {
+    const home = temp(), folder = join(home, 'antigravity/daemon'), seen: AgentEvent[] = [], asked: string[] = []
+    const kinds = () => seen.map(e => e.sessionID + ' ' + e.kind.type)
+    const chat = (status: string, more = {}) => ({ status: 'CASCADE_RUN_STATUS_' + status, cloud: true, lastUserInputTime: '2026-01-01T00:00:00Z', lastModifiedTime: '2026-01-01T00:01:00Z', annotations: { title: 'Fix it' }, ...more })
+    const frame = (o: object) => { const body = Buffer.from(JSON.stringify(o)), head = Buffer.alloc(5); head.writeUInt32BE(body.length, 1); return Buffer.concat([head, body]) }
+    let reply: import('node:http').ServerResponse | undefined
+    const server = createServer((q, r) => {
+      let body = ''
+      q.on('data', d => { body += d }).on('end', () => {
+        asked.push(body.slice(5))
+        if (q.headers['x-codeium-csrf-token'] !== 'key') { r.writeHead(401).end(); return }
+        r.writeHead(200, { 'Content-Type': 'application/connect+json' }); reply = r
+        r.write(frame({ updates: { a: chat('RUNNING'), old: chat('IDLE'), sub: chat('RUNNING', { trajectoryMetadata: { parentConversationId: 'a' } }) } }))
+      })
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    const cloud = new AntigravityCloud(home, e => seen.push(e), 20), file = join(folder, 'hub.json')
+    stop = () => { cloud.stop(); server.closeAllConnections(); server.close() }
+    const write = (pid: number) => writeFileSync(file, JSON.stringify({ pid, httpPort: (server.address() as { port: number }).port, csrfToken: 'key' }))
+    cloud.start()
+    mkdirSync(folder, { recursive: true }); write(process.pid)
+    await until(() => seen.length === 3)
+    expect(asked[0]).toBe('{"backend":2}')
+    // Only what is going on, and as old news: nothing that began before Knotch gives a notice.
+    expect(kinds()).toEqual(['a turnStarted', 'a thinking', 'a info'])
+    expect(seen.map(e => e.time)).toEqual([Date.parse('2026-01-01T00:00:00Z'), Date.parse('2026-01-01T00:01:00Z'), Date.parse('2026-01-01T00:01:00Z')])
+    seen.length = 0
+    // A message can arrive in pieces.
+    const waiting = frame({ updates: { a: chat('IDLE', { waitingSteps: [{ step: {} }] }) } })
+    reply!.write(waiting.subarray(0, 9)); await new Promise(r => setTimeout(r, 30)); reply!.write(waiting.subarray(9))
+    await until(() => seen.length === 1)
+    expect(seen[0]!.kind).toEqual({ type: 'waiting', reason: 'Has a question for you' })
+    reply!.write(Buffer.concat([frame({ updates: { a: chat('IDLE') } }), frame({ updates: { b: chat('RUNNING') } }), frame({ deletes: ['b'] })]))
+    await until(() => kinds().includes('b sessionEnded'))
+    expect(kinds()).toEqual(['a waiting', 'a turnFinished', 'b turnStarted', 'b thinking', 'b info', 'b sessionEnded'])
+    expect(Date.now() - seen[1]!.time).toBeLessThan(10000)
+    seen.length = 0
+    write(99999999); reply!.end()
+    await until(() => kinds().includes('a sessionEnded'))
   })
   it('follows an open conversation, with its title and folder', async () => {
     const root = join(temp(), 'antigravity'), logs = join(root, 'brain/c1/.system_generated/logs'), seen: AgentEvent[] = []

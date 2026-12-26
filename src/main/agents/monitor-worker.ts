@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import type { Provider } from '@shared/types'
 import { AntigravityWatcher } from './antigravity'
+import { AntigravityCloud } from './antigravity-cloud'
 import { ClaudeWatcher } from './claude'
 import { claudeDesktopRoots } from './claude-desktop'
 import { CodexWatcher } from './codex'
@@ -37,12 +38,16 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
     case 'claude': watcher = new ClaudeWatcher(claudeHome(), cwd => cwd === queryFolder, sink, claudeDesktopRoots()); break
     case 'codex': {
       const local = new CodexWatcher(join(codexHome(), 'sessions'), sink, since)
-      // Conversations on another computer, as seen by the Mac app.
-      const remote = process.platform === 'darwin' ? new CodexRemoteWatcher(codexDesktopLogs(), join(codexHome(), 'sqlite/codex.db'), sink) : undefined
+      // Conversations on another computer or in Codex Cloud, as seen by the Mac app.
+      const remote = process.platform === 'darwin' ? new CodexRemoteWatcher(codexDesktopLogs(), join(codexHome(), 'sqlite/codex.db'), sink, join(codexHome(), '.codex-global-state.sqlite')) : undefined
       watcher = { start: () => { remote?.start(); return local.start() }, stop: () => { local.stop(); remote?.stop() } }
       break
     }
-    case 'antigravity': watcher = new AntigravityWatcher(geminiHome(), sink); break
+    case 'antigravity': {
+      const local = new AntigravityWatcher(geminiHome(), sink), cloud = new AntigravityCloud(geminiHome(), sink)
+      watcher = { start: () => { cloud.start(); return local.start() }, stop: () => { local.stop(); cloud.stop() } }
+      break
+    }
     case 'opencode': watcher = new OpenCodeWatcher(openCodeDatabase(), sink); break
     default: return
   }

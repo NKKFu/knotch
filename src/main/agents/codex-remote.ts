@@ -3,13 +3,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileStat, rows, stampOf } from './database'
 import type { AgentEvent, EventKind } from './reducer'
-import { redact } from './summary'
+import { asObject, redact } from './summary'
 import { LineTail } from './tail'
 
 /**
  * A Codex conversation running on another computer leaves no rollout here. The desktop app does keep two local traces:
  * a thread catalog that says which threads are remote, and its own log, which names a thread and its turn state.
- * Only ids, the state, the title and the folder are read. No conversation text.
+ * A conversation in Codex Cloud is missing from that catalog: the log names its host, and the app's saved state describes it.
+ * Only ids, the state, the title or description and the folder are read. No conversation text.
  */
 
 export const codexDesktopLogs = () => join(homedir(), 'Library/Logs/com.openai.codex')
@@ -42,6 +43,14 @@ export function parseSignal(line: string): Signal | null {
   return null
 }
 
+/** The app's name for the host of every Codex Cloud conversation. */
+const CLOUD = 'durable'
+/** The conversation a log line places in Codex Cloud. */
+export function parseCloudThread(line: string): string | null {
+  const text = LINE.exec(line)?.[3]
+  return text && / hostId=durable(?: |$)/.test(text) ? field(text, 'threadId') ?? field(text, 'conversationId') ?? null : null
+}
+
 /** Turn ids are UUIDv7: the first 48 bits are the time the turn began. */
 function turnStart(turn: string | undefined, seen: number): number {
   if (!turn || turn[14] !== '7') return seen
@@ -55,9 +64,10 @@ export class CodexRemoteWatcher {
   private tails = new Map<string, LineTail>()
   private waiting: Signal[] = []
   private finished = new Map<string, string>()
+  private cloud = new Set<string>()
   private stamp = ''
   private timer?: NodeJS.Timeout
-  constructor(private logs: string, private database: string, private sink: (event: AgentEvent) => void) {}
+  constructor(private logs: string, private database: string, private sink: (event: AgentEvent) => void, private state?: string) {}
 
   start(): void {
     this.poll()
@@ -74,12 +84,14 @@ export class CodexRemoteWatcher {
       for (const line of tail.readNew()) {
         const signal = parseSignal(line)
         if (signal) fresh.push(signal)
+        const thread = parseCloudThread(line)
+        if (thread && !this.cloud.has(thread)) { this.cloud.add(thread); this.stamp = '' }
       }
     }
     this.waiting = [...this.waiting, ...fresh].filter(s => now - s.time < FRESH).sort((a, b) => a.time - b.time).slice(-500)
     if (!this.waiting.length) return
     // The catalog may learn of a thread after the log does: ask again only when something changed.
-    const stamp = stampOf(this.database, this.database + '-wal')
+    const stamp = [this.database, this.state].map(path => path && stampOf(path, path + '-wal')).join()
     if (!fresh.length && stamp === this.stamp) return
     this.stamp = stamp
     this.deliver()
@@ -105,11 +117,12 @@ export class CodexRemoteWatcher {
     const catalog = rows(this.database, `SELECT t.thread_id, t.host_id, h.host_kind, t.display_title, t.cwd
       FROM local_thread_catalog t JOIN local_thread_catalog_hosts h ON h.host_id = t.host_id
       WHERE t.thread_id IN (${ids.map(() => '?').join(',')})`, ...ids)
-    if (!catalog) return
+    const cloud = this.cloudThreads(ids)
+    if (!catalog && !cloud.size) return
     // A thread that also exists on this Mac has a rollout, and the rollout reader follows it.
-    const local = new Set(catalog.filter(r => r['host_kind'] === 'local').map(r => r['thread_id']))
-    const remote = new Map(catalog.filter(r => (r['host_kind'] === 'remote-control' || r['host_kind'] === 'ssh') && !local.has(r['thread_id']))
-      .map(r => [String(r['thread_id']), r]))
+    const local = new Set((catalog ?? []).filter(r => r['host_kind'] === 'local').map(r => r['thread_id']))
+    const remote = new Map<string, Record<string, unknown>>([...cloud, ...(catalog ?? []).filter(r => (r['host_kind'] === 'remote-control' || r['host_kind'] === 'ssh') && !local.has(r['thread_id']))
+      .map(r => [String(r['thread_id']), r] as const)])
     this.waiting = this.waiting.filter(signal => {
       if (local.has(signal.thread)) return false
       const row = remote.get(signal.thread)
@@ -117,6 +130,18 @@ export class CodexRemoteWatcher {
       this.send(signal, row)
       return false
     })
+  }
+
+  /** Which of these run in Codex Cloud, from the log or, when that line is long gone, from the app's saved state. */
+  private cloudThreads(ids: string[]): Map<string, Record<string, unknown>> {
+    const saved = (this.state && rows(this.state, `SELECT key, value FROM settings
+      WHERE key IN ('thread-project-membership-host-ids', 'thread-descriptions-v1')`)) || []
+    const values = (key: string) => saved.filter(r => r['key'] === key).flatMap((r): Record<string, unknown>[] => {
+      try { const value = asObject(JSON.parse(String(r['value']))); return value ? [value] : [] } catch { return [] }
+    })
+    const hosts = values('thread-project-membership-host-ids'), titles = values('thread-descriptions-v1')
+    return new Map(ids.filter(id => this.cloud.has(id) || hosts.some(h => h[id] === CLOUD))
+      .map(id => [id, { host_id: CLOUD, display_title: titles.find(t => typeof t[id] === 'string')?.[id] }]))
   }
 
   private send({ thread, turn, state, time }: Signal, row: Record<string, unknown>): void {

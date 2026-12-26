@@ -180,7 +180,7 @@ function Hotkey({ k, label }: { k: 'hotkey' | 'hotkeyWaiting' | 'hotkeyAgents' |
 
 function Agents() {
   const t = useText()
-  const problem = useKnotch(s => s.agents.problem), entries = useKnotch(s => s.historyCount ?? 0), usage = useKnotch(s => s.prefs.agentUsage), sounds = useKnotch(s => s.prefs.sounds)
+  const problem = useKnotch(s => s.agents.problem), entries = useKnotch(s => s.historyCount ?? 0), usage = useKnotch(s => s.prefs.agentUsage), passive = useKnotch(s => s.prefs.agentPassive), sounds = useKnotch(s => s.prefs.sounds)
   const [tools, setTools] = useState<HookInfo[]>([]), [names, setNames] = useState<string[]>([])
   const reload = () => void window.knotch.hooks().then(setTools)
   useEffect(() => { reload(); void window.knotch.sounds().then(setNames) }, [])
@@ -189,8 +189,9 @@ function Agents() {
       {problem && <p role="alert" className="mb-3 text-yellow">{problem}</p>}
       <p className="mb-4 text-secondary">{t('Knotch only changes a tool’s configuration when you confirm. Approval requests always require a decision.')}</p>
       {tools.map(t => <ToolSettings key={t.provider} info={t} reload={reload} />)}
-      <Group title="Tracking" keys={['agentPassive', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining']}>
+      <Group title="Tracking" keys={['agentPassive', 'agentCloud', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining']}>
         <Toggle k="agentPassive" label="Detect sessions without any setup" note="Reads local session activity. On Windows, it also checks the visible Claude Desktop view for Remote Control." />
+        {passive && <Toggle k="agentCloud" label="Claude Code cloud sessions" note="Asks the Claude Code CLI, which contacts its service every minute, or more often while one runs. No model is called." />}
         <Toggle k="agentCompact" label="Show agents beside the notch" />
         <Toggle k="agentShowCommands" label="Show commands and files in use" note="Knotch masks common secret formats. Approval cards show the full request." />
         <Toggle k="agentUsage" label="Plan limits" note="Runs each tool's own command, which may contact its service. No model is called." />

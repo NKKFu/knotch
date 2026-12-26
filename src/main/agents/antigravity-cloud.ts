@@ -1,0 +1,124 @@
+import { request, type ClientRequest } from 'node:http'
+import { fileURLToPath } from 'node:url'
+import { antigravityServers, type AntigravityServer } from './antigravity'
+import type { AgentEvent, EventKind } from './reducer'
+import { asObject, redact } from './summary'
+
+const SUBSCRIBE = '/exa.language_server_pb.LanguageServerService/JetboxSubscribeToSummaries'
+/** The app asks the same method for the conversations on this computer, in the cloud (2) and through Remote Control (4). */
+const CLOUD = Buffer.from('{"backend":2}')
+const RETRY = 10_000, MAX_RETRY = 120_000, MAX_MESSAGE = 16_000_000
+
+const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+const timeOf = (v: unknown) => Date.parse(str(v) ?? '') || undefined
+
+export interface CloudChat { state: 'running' | 'background' | 'waiting' | 'done' | 'stopped'; permission?: boolean; turn?: number; changed?: number; title?: string; cwd?: string }
+
+/** What one summary says of a conversation; null for subagents, which already show up in the main one. */
+export function cloudChat(value: unknown): CloudChat | null {
+  const s = asObject(value), metadata = asObject(s?.['trajectoryMetadata']), notes = asObject(s?.['annotations'])
+  if (!s || str(metadata?.['parentConversationId'])) return null
+  const waiting = Array.isArray(s['waitingSteps']) ? s['waitingSteps'] : [], status = s['status']
+  const step = asObject(asObject(waiting[0])?.['step']), title = str(notes?.['title']) ?? str(s['summary'])
+  const chat: CloudChat = {
+    state: s['killed'] === true ? 'stopped' : waiting.length ? 'waiting'
+      : ['RUNNING', 'BUSY', 'CANCELING'].some(name => status === 'CASCADE_RUN_STATUS_' + name) ? 'running' : s['notFullyIdle'] === true ? 'background' : 'done',
+    permission: !!asObject(step?.['requestedInteraction'])?.['permission'],
+    turn: timeOf(s['lastUserInputTime']), changed: timeOf(s['lastModifiedTime']), title: title && redact(title, 60)
+  }
+  const folder = asObject(Array.isArray(s['workspaces']) ? s['workspaces'][0] : undefined)?.['workspaceFolderAbsoluteUri']
+  // The bare home folder of the cloud machine names no project.
+  try { const path = fileURLToPath(String(folder), { windows: false }).replace(/(.)\/$/, '$1'); if (!/^\/(home\/[^/]+|root)?$/.test(path)) chat.cwd = path } catch { /* No folder. */ }
+  return chat
+}
+
+/**
+ * Antigravity conversations that run in the cloud. Nothing about them is kept on this computer, but the open app's
+ * local server passes their list on, and then each change. Knotch only talks to that server: the login stays in the app.
+ */
+export class AntigravityCloud {
+  private seen = new Map<string, CloudChat>()
+  private open?: ClientRequest
+  private timer?: NodeJS.Timeout
+  private stopped = false
+  private attempts = 0
+  private delay: number
+  constructor(private gemini: string, private sink: (e: AgentEvent) => void, private retry = RETRY) { this.delay = retry }
+
+  start(): void { this.connect() }
+  stop(): void { this.stopped = true; clearTimeout(this.timer); this.open?.destroy() }
+
+  private connect(): void {
+    if (this.stopped) return
+    const servers = antigravityServers(this.gemini), server = servers[this.attempts % servers.length]
+    if (!server) {
+      // The app was closed: what goes on in the cloud can no longer be seen.
+      for (const id of this.seen.keys()) this.end(id)
+      this.again(this.retry)
+      return
+    }
+    let first = true, buffer = Buffer.alloc(0), over = false
+    const finish = () => {
+      if (over) return
+      over = true
+      asked.destroy()
+      // Another version, or no access to the cloud: ask less and less often, and any other open server too.
+      this.attempts++
+      this.again(this.delay)
+      this.delay = Math.min(this.delay * 2, MAX_RETRY)
+    }
+    const head = Buffer.alloc(5)
+    head.writeUInt32BE(CLOUD.length, 1)
+    const asked = this.open = request({ host: '127.0.0.1', port: server.port, path: SUBSCRIBE, method: 'POST',
+      headers: { 'Content-Type': 'application/connect+json', 'Connect-Protocol-Version': '1', 'X-Codeium-Csrf-Token': server.key } }, reply => {
+      if (reply.statusCode !== 200) { reply.resume(); finish(); return }
+      reply.on('data', (chunk: Buffer) => {
+        if (over) return
+        buffer = Buffer.concat([buffer, chunk])
+        // Each message: a byte of flags, four of length, and JSON. Any flag means the end, or compression nobody asked for.
+        while (buffer.length >= 5) {
+          const size = buffer.readUInt32BE(1)
+          if (buffer[0] || size > MAX_MESSAGE) { finish(); return }
+          if (buffer.length < 5 + size) return
+          const text = buffer.toString('utf8', 5, 5 + size)
+          buffer = buffer.subarray(5 + size)
+          try { this.receive(asObject(JSON.parse(text)) ?? {}, server, first) } catch { finish(); return }
+          first = false
+          this.delay = this.retry
+        }
+      }).on('end', finish).on('error', finish)
+    })
+    asked.on('error', finish).on('close', finish)
+    asked.end(Buffer.concat([head, CLOUD]))
+  }
+  private again(delay: number): void {
+    if (this.stopped) return
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.connect(), delay)
+  }
+
+  private receive(message: Record<string, unknown>, server: AntigravityServer, first: boolean): void {
+    const updates = Object.entries(asObject(message['updates']) ?? {}), present = new Set(updates.map(([id]) => id))
+    // The first message lists every conversation; the rest, only what changed.
+    if (first && updates.length) for (const id of this.seen.keys()) if (!present.has(id)) this.end(id)
+    for (const id of Array.isArray(message['deletes']) ? message['deletes'] : []) if (this.seen.has(id)) this.end(id)
+    for (const [id, value] of updates) {
+      const chat = cloudChat(value), old = this.seen.get(id), rest = chat?.state === 'done' || chat?.state === 'stopped'
+      if (!chat || (!old && rest)) continue
+      this.seen.set(id, chat)
+      const now = Date.now(), base = { provider: 'antigravity', sessionID: id, origin: 'passive', cwd: chat.cwd, pid: server.pid } as const
+      // What was already going on when Knotch arrived is old news.
+      const time = first && !old ? Math.min(now, chat.changed ?? now) : now
+      const emit = (kind: EventKind, at = time) => this.sink({ ...base, kind, time: at })
+      if (!rest && chat.turn && chat.turn !== old?.turn) emit({ type: 'turnStarted' }, Math.min(chat.turn, time))
+      if (chat.state !== old?.state || chat.turn !== old.turn) emit(
+        chat.state === 'waiting' ? { type: 'waiting', reason: chat.permission ? 'Needs your permission' : 'Has a question for you' }
+          : { type: chat.state === 'running' ? 'thinking' : chat.state === 'background' ? 'background' : chat.state === 'done' ? 'turnFinished' : 'interrupted' })
+      if (chat.title && chat.title !== old?.title) emit({ type: 'info', title: chat.title })
+    }
+  }
+  private end(id: string): void {
+    this.seen.delete(id)
+    this.sink({ provider: 'antigravity', sessionID: id, origin: 'passive', time: Date.now(), kind: { type: 'sessionEnded' } })
+  }
+}

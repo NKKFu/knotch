@@ -86,6 +86,10 @@ On Windows, Knotch can detect recent local Claude Code Desktop turns from Deskto
 
 On macOS, Knotch can show a Codex conversation that runs on another computer (remote control or SSH) once the ChatGPT/Codex app has opened it or sent it a message. Knotch reads the thread's host, title and folder from the app's local thread catalog, and its turn state from the app's log. It needs no extra permission, makes no network requests and does not read the conversation. A turn that is stopped or fails on the other computer may not reach the log: the row then changes to no recent signal after 20 minutes.
 
+Knotch also shows Antigravity conversations that run in the cloud while the Antigravity app is open. It asks the app's local daemon, with the port and token from that instance's metadata, for the same conversation list the app shows, and uses each conversation's state, title and folder. The app refreshes that list with its own login: Knotch does not read the login or contact the service itself. Codex Cloud conversations are tracked on macOS from the same app log, while the ChatGPT/Codex app is open and connected to them; the title is the description saved by the app. The log does not say when one waits for your approval.
+
+For Claude Code sessions in the cloud, Knotch asks the installed `claude` CLI for the account's session list, every minute, or every 20 seconds while one runs. The CLI contacts its service with its own login, which Knotch does not read; no message is sent and no model is called. Knotch uses each session's state, title and repository name. The request is internal to the CLI and can change between versions. You can turn it off in Settings. Remote Control sessions from other computers are not included.
+
 ## Local data
 
 - Preferences and task history live in Electron's application data directory for Knotch Desktop. History holds at most 500 entries, with a default retention of 14 days. You can clear it in Settings.

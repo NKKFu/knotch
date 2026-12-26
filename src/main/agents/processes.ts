@@ -5,6 +5,7 @@ import { delimiter, extname, join } from 'node:path'
 import type { Provider, UsageWindow } from '@shared/types'
 import { writeSecure } from '../files'
 import { antigravityAppUsage, parseAntigravityUsage } from './antigravity'
+import { parseClaudeCloud, type CloudSession } from './claude-cloud'
 import { parseClaudeUsage } from './claude'
 import { parseCodexUsage } from './codex'
 
@@ -174,11 +175,26 @@ export async function fetchUsage(provider: Provider, folder: string): Promise<Us
     const input = [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'knotch', title: 'Knotch', version: '1' } } }, { method: 'initialized' }, { id: 2, method: 'account/rateLimits/read' }]
     return parseCodexUsage(await converse(tool, ['app-server'], cwd, input.map(m => JSON.stringify(m)).join('\n') + '\n', /"id":2\b.*\n/))
   }
-  const settings = join(cwd, 'settings.json')
-  writeSecure(settings, '{"disableAllHooks":true}')
-  const usage = parseClaudeUsage(await converse(tool, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--settings', settings], cwd))
+  const usage = parseClaudeUsage(await converse(tool, ['-p', '/usage', ...claudeQuery(cwd)], cwd))
   if (usage) return usage
   return claudeSignedOut(await converse(tool, ['auth', 'status', '--json'], cwd, undefined, undefined, 5000)) ? 'claude-signed-out' : null
+}
+
+function claudeQuery(cwd: string): string[] {
+  const settings = join(cwd, 'settings.json')
+  writeSecure(settings, '{"disableAllHooks":true}')
+  return ['--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--settings', settings]
+}
+
+/** Asks the Claude Code CLI for the account's cloud sessions. It uses its own login; no message is sent and no model is called. */
+export async function fetchClaudeCloud(folder: string): Promise<CloudSession[] | null> {
+  // The CLI refuses this to programs started inside a Claude Code session. converse() removes the variables that tell it so.
+  if (process.env['CLAUDECODE']) return null
+  const tool = findTool('claude'), cwd = queryFolder(folder)
+  if (!tool) return null
+  mkdirSync(cwd, { recursive: true })
+  const input = [['start', 'initialize'], ['cloud', 'list_cloud_sessions']].map(([request_id, subtype]) => JSON.stringify({ type: 'control_request', request_id, request: { subtype } }) + '\n').join('')
+  return parseClaudeCloud(await converse(tool, ['-p', '--input-format', 'stream-json', ...claudeQuery(cwd)], cwd, input, /"request_id":"cloud".*\n/))
 }
 
 function converse(tool: string, args: string[], cwd: string, input?: string, until?: RegExp, timeout = 25000): Promise<string> {

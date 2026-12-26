@@ -99,6 +99,8 @@ const portuguese: Readonly<Record<string, string>> = {
   "Claude Code CLI not found": "CLI do Claude Code não encontrada",
   "Limits unavailable": "Limites indisponíveis",
   "Open it to see limits": "Abra o app para ver os limites",
+  "Claude Code cloud sessions": "Sessões do Claude Code na nuvem",
+  "Asks the Claude Code CLI, which contacts its service every minute, or more often while one runs. No model is called.": "Consulta o CLI do Claude Code, que acessa o serviço a cada minuto, ou mais vezes enquanto uma sessão roda. Nenhum modelo é acionado.",
   "Runs each tool's own command, which may contact its service. No model is called.": "Executa o comando da ferramenta, que pode consultar o serviço. Nenhum modelo é acionado.",
   "Show limits as what is left": "Mostrar o saldo restante",
   "Approvals": "Aprovações",
