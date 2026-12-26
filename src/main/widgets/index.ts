@@ -114,9 +114,9 @@ export class Widgets {
     const key = `${next.start}${next.title}`
     if (due && next.start > now && !this.announced.has(key)) {
       this.announced.add(key)
-      const language = this.hub.state.prefs.language
-      this.post({ key: 'meeting', kind: 'waiting', title: next.title, symbol: next.link ? 'video.fill' : 'calendar', tab: 'calendar', link: next.link, duration: 8,
-        detail: `${translate(language, 'Starts at')} ${new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(next.start)}` })
+      const language = this.hub.state.prefs.language, time = new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(next.start)
+      this.post({ key: 'meeting', kind: 'waiting', title: next.title, short: `${time} · ${next.title}`, symbol: next.link ? 'video.fill' : 'calendar', tab: 'calendar', link: next.link, duration: 8,
+        detail: `${translate(language, 'Starts at')} ${time}` })
     }
     this.meeting = setTimeout(() => this.plan(), Math.max(1000, (due ? next.start + 120000 : next.start - lead) - now))
   }
@@ -228,7 +228,7 @@ export class Widgets {
       case 'terminal.run': if (typeof a.command === 'string') this.run(a.command); break
       case 'terminal.stop': this.stopShell(); break
       case 'reminder.complete': if (this.state.calendar.reminders.some(r => r.id === a.id)) execFile(join(this.resources, 'knotch-calendar'), ['complete', a.id], error => {
-        if (error) this.post({ key: 'reminder', kind: 'error', title: translate(this.hub.state.prefs.language, 'The reminder was not completed'), detail: 'Knotch', duration: 4 })
+        if (error) this.post({ key: 'reminder', kind: 'error', title: translate(this.hub.state.prefs.language, 'Reminder failed'), detail: '', duration: 4 })
         this.readCalendar(true)
       }); break
       case 'calendar.join': { const link = this.state.calendar.events[a.index]?.link; if (link?.startsWith('https://')) { this.collapse(); void shell.openExternal(link) } break }

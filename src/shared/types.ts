@@ -26,7 +26,6 @@ export interface Prefs {
   accentColor: string
   /** Music takes its color from the cover. */
   artworkTint: boolean
-  edgeGlow: boolean
   showMenuBarIcon: boolean
   inFullscreen: 'show' | 'hide'
   /** Activity in a strip under the notch, without covering the menu bar. */
@@ -87,8 +86,12 @@ export interface Notice {
   title: string
   detail: string
   duration: number
-  /** An indicator sits beside the notch, a track does so next to the agents; a notice without a style opens below it. */
+  /** Every notice is one line, where the activity sits. These two take a little less room than the others. */
   style?: 'indicator' | 'track'
+  /** What fits next to the agents, when the title does not. */
+  short?: string
+  /** The agent it is about: its icon takes the place of the symbol. */
+  provider?: Provider
   /** A picture in place of the symbol, such as an album cover. */
   image?: string
   /** Tab to open on click. */

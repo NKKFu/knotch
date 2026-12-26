@@ -110,6 +110,7 @@ const portuguese: Readonly<Record<string, string>> = {
   "Notices": "Notificações",
   "Waiting for you": "Aguardando você",
   "Finished": "Concluído",
+  "Still running": "Ainda rodando",
   "Errors": "Erros",
   "Skip tasks shorter than": "Ignorar tarefas com duração inferior a",
   "Sounds": "Sons",
@@ -325,9 +326,9 @@ const portuguese: Readonly<Record<string, string>> = {
   'Top curve': 'Curva do topo',
   'Accent color': 'Cor de destaque',
   'Music takes its color from the cover': 'A música usa a cor da capa',
-  'Colored edge on notices': 'Borda colorida nos avisos',
   'Starts at': 'Começa às',
-  'The reminder was not completed': 'O lembrete não foi concluído'
+  'Reminder failed': 'Lembrete falhou',
+  'The task stopped with an error': 'A tarefa parou com um erro'
 }
 
 export function translate(language: Prefs['language'], label: string): string {

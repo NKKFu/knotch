@@ -315,12 +315,11 @@ function Appearance() {
   return (
     <>
       <Group title="Panel size" keys={['expandedWidth', 'expandedHeight']}><Range k="expandedWidth" label="Width" min={480} max={1000} step={10} show={v => `${v} pt`} /><Range k="expandedHeight" label="Height" min={200} max={480} step={4} show={v => `${v} pt`} /></Group>
-      <Group title="Look" keys={['cornerRadius', 'topRadius', 'accentColor', 'artworkTint', 'edgeGlow']}>
+      <Group title="Look" keys={['cornerRadius', 'topRadius', 'accentColor', 'artworkTint']}>
         <Range k="cornerRadius" label="Corner radius" min={10} max={40} step={1} show={v => `${v} pt`} />
         <Range k="topRadius" label="Top curve" min={0} max={20} step={1} show={v => `${v} pt`} />
         <Accent />
         <Toggle k="artworkTint" label="Music takes its color from the cover" />
-        <Toggle k="edgeGlow" label="Colored edge on notices" />
       </Group>
       <Group title="Motion" keys={['motion', 'animationSpeed']}><Choice k="motion" label="Style" options={[['calm', 'Calm'], ['natural', 'Natural'], ['lively', 'Lively']]} /><Range k="animationSpeed" label="Speed" min={0.5} max={2} step={0.1} show={v => `${v.toFixed(1)}×`} /></Group>
     </>

@@ -12,13 +12,14 @@ import { reduce } from '../src/main/agents/reducer'
 import { ADAPTERS } from '../src/main/agents/adapters'
 import { createServer } from 'node:http'
 import { antigravityAppUsage, antigravityEvent, antigravityState, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
-import { AntigravityCloud, cloudChat } from '../src/main/agents/antigravity-cloud'
+import { AntigravityCloud, AntigravityTasks, cloudChat } from '../src/main/agents/antigravity-cloud'
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
 import { CodexRemoteWatcher, parseCloudThread, parseSignal } from '../src/main/agents/codex-remote'
 import { claudeSignedOut, providerOf } from '../src/main/agents/processes'
 import type { AgentEvent } from '../src/main/agents/reducer'
 import { HookServer, socketPath, type HookMessage } from '../src/main/agents/server'
+import { codexCommand, CodexWatcher } from '../src/main/agents/codex'
 import { chatLink, replyText } from '../src/main/agents/service'
 import { wingOf } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
@@ -122,7 +123,7 @@ it('reads the cloud sessions out of the Claude CLI answer', () => {
   expect(rows![0]).toMatchObject({ live: true, title: 'Fix it', repository: 'site', time: Date.parse('2026-01-01') })
   expect(parseClaudeCloud(answer({ status: 'unavailable', reason: 'signed_out' }))).toBeNull()
   expect(parseClaudeCloud('')).toBeNull()
-  expect(chatLink({ provider: 'claude', host: 'cloud', sessionID: 'session_a' })).toBe('https://claude.ai/code/session_a')
+  expect(chatLink({ provider: 'claude', host: 'cloud', sessionID: 'session_a' })).toBe('claude://claude.ai/code/session_a')
   expect(chatLink({ provider: 'claude', host: 'cloud', sessionID: '../a' })).toBeNull()
 })
 
@@ -385,6 +386,78 @@ describe('Antigravity', () => {
     write(99999999); reply!.end()
     await until(() => kinds().includes('a sessionEnded'))
   })
+  it('knows which conversations on this computer reply or left something running', async () => {
+    const home = temp(), folder = join(home, 'antigravity/daemon'), told: string[] = [], asked: string[] = []
+    const frame = (o: object) => { const body = Buffer.from(JSON.stringify(o)), head = Buffer.alloc(5); head.writeUInt32BE(body.length, 1); return Buffer.concat([head, body]) }
+    const idle = (more = {}) => ({ status: 'CASCADE_RUN_STATUS_IDLE', ...more })
+    let reply: import('node:http').ServerResponse | undefined
+    const server = createServer((q, r) => {
+      let body = ''
+      q.on('data', d => { body += d }).on('end', () => {
+        asked.push(body.slice(5)); reply = r
+        r.writeHead(200).write(frame({ updates: { a: idle({ notFullyIdle: true }), b: idle(), c: { status: 'CASCADE_RUN_STATUS_RUNNING', notFullyIdle: true } } }))
+      })
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'hub.json'), JSON.stringify({ pid: process.pid, httpPort: (server.address() as { port: number }).port, csrfToken: 'key' }))
+    const tasks = new AntigravityTasks(home, work => told.push([...work].map(w => w.join(' ')).join()), 20)
+    stop = () => { tasks.stop(); server.closeAllConnections(); server.close() }
+    tasks.start()
+    await until(() => told.length === 1)
+    expect(asked).toEqual(['{"backend":1}'])
+    reply!.write(frame({ updates: { a: idle(), c: idle({ notFullyIdle: true }) } }))
+    await until(() => told.length === 2)
+    reply!.end() // The app closed, or its server restarted.
+    await until(() => told.length >= 4)
+    expect(told.slice(0, 4)).toEqual(['a background,c running', 'c background', '', 'a background,c running'])
+  })
+  it('keeps a conversation going while a task it started runs', async () => {
+    const root = join(temp(), 'antigravity'), logs = join(root, 'brain/c1/.system_generated/logs'), seen: AgentEvent[] = [], kinds = () => seen.map(e => e.kind.type)
+    mkdirSync(logs, { recursive: true })
+    writeFileSync(join(logs, 'transcript.jsonl'), line({ type: 'USER_INPUT' }))
+    const w = new AntigravityWatcher(join(root, '..'), e => seen.push(e))
+    stop = () => w.stop()
+    await w.start()
+    await until(() => kinds().includes('turnStarted'))
+    seen.length = 0
+    w.setWork(new Map([['c1', 'background']])) // Still replying: nothing to tell yet.
+    expect(kinds()).toEqual([])
+    appendFileSync(join(logs, 'transcript.jsonl'), line({ type: 'PLANNER_RESPONSE', content: 'x' }))
+    await until(() => seen.length > 0)
+    w.setWork(new Map())
+    w.setWork(new Map([['c1', 'background']])) // The server can also tell after the transcript does.
+    w.setWork(new Map())
+    expect(kinds()).toEqual(['background', 'turnFinished', 'background', 'turnFinished'])
+  })
+  it('goes back to work when a task ends and the reply goes on, before the transcript says so', async () => {
+    const root = join(temp(), 'antigravity'), logs = join(root, 'brain/c1/.system_generated/logs'), log = join(logs, 'transcript.jsonl'), seen: AgentEvent[] = [], kinds = () => seen.map(e => e.kind.type)
+    // The app cuts its times to the second.
+    const add = (o: object, ago = 0) => appendFileSync(log, line({ created_at: new Date(Date.now() - ago).toISOString().slice(0, 19) + 'Z', ...o }))
+    mkdirSync(logs, { recursive: true }); add({ type: 'USER_INPUT' })
+    const w = new AntigravityWatcher(join(root, '..'), e => seen.push(e))
+    stop = () => w.stop()
+    w.setWork(new Map([['c1', 'running']]))
+    await w.start()
+    await until(() => kinds().includes('turnStarted'))
+    seen.length = 0
+    add({ type: 'PLANNER_RESPONSE', content: 'x' })
+    await new Promise(r => setTimeout(r, 1300))
+    expect(kinds()).toEqual([]) // The server still works on it.
+    w.setWork(new Map([['c1', 'background']]))
+    w.setWork(new Map([['c1', 'running']]))
+    expect(kinds()).toEqual(['background', 'thinking'])
+    // Lines older than that, even out of order, are still news.
+    add({ type: 'GENERIC' }, 1000); add({ type: 'USER_INPUT' }, 4000)
+    await until(() => kinds().includes('turnStarted'))
+    const times = seen.map(e => e.time)
+    expect(times).toEqual([...times].sort((a, b) => a - b))
+    seen.length = 0
+    w.setWork(new Map()) // Now the transcript decides.
+    expect(kinds()).toEqual([])
+    add({ type: 'PLANNER_RESPONSE', content: 'x' })
+    await until(() => kinds().includes('turnFinished'))
+  })
   it('follows an open conversation, with its title and folder', async () => {
     const root = join(temp(), 'antigravity'), logs = join(root, 'brain/c1/.system_generated/logs'), seen: AgentEvent[] = []
     mkdirSync(logs, { recursive: true }); mkdirSync(join(root, 'presence'))
@@ -551,6 +624,35 @@ describe('a reply that left something running', () => {
     w.start()
     await new Promise(r => setTimeout(r, 2300))
     expect(seen.map(e => `${e.sessionID} ${e.kind.type}`)).toEqual(['idle sessionStarted', 'waiting waiting'])
+  })
+  it('is followed in Codex until its last command ends', async () => {
+    const folder = temp(), path = join(folder, 'rollout-one.jsonl'), seen: string[] = []
+    const row = (type: string, payload: object) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + '\n'
+    const started = (id: number) => row('response_item', { type: 'custom_tool_call_output', call_id: 'c', output: [{ type: 'input_text', text: JSON.stringify({ output: 'private', session_id: id }) }] })
+    const ended = (id: number) => row('event_msg', { type: 'item_completed', item: { type: 'CommandExecution', process_id: String(id), status: 'completed' } })
+    const event = (type: string) => row('event_msg', { type })
+    expect(codexCommand(started(7))).toMatchObject({ id: '7', running: true })
+    expect(codexCommand(ended(7))).toMatchObject({ id: '7', running: false })
+    expect(codexCommand(row('response_item', { type: 'message', content: '"session_id":7' }))).toBeNull()
+    const w = new CodexWatcher(folder, e => { if (e.kind.type !== 'info') seen.push(e.kind.type) }, Date.now() - 1000)
+    stop = () => w.stop()
+    // What an old log left open is not taken for running.
+    writeFileSync(path, row('session_meta', { id: 'one', cwd: '/w' }) + event('task_started') + started(1) + event('task_complete'))
+    await w.start()
+    expect(seen).toEqual(['turnStarted', 'turnFinished'])
+    appendFileSync(path, ended(1) + event('task_started') + started(2) + started(3) + event('task_complete') + ended(2))
+    await until(() => seen.length === 4)
+    await new Promise(r => setTimeout(r, 100))
+    appendFileSync(path, ended(3))
+    await until(() => seen.length === 5)
+    expect(seen.slice(2)).toEqual(['turnStarted', 'background', 'turnFinished'])
+  })
+  it("survives Codex's own hook, which only knows that the reply ended", () => {
+    const base = { provider: 'codex' as const, sessionID: 's' }, old = { id: 's', ...base, status: 'working' as const, turnStartedAt: 1, lastEventAt: 1, lastHookAt: 1 }
+    const task = reduce({ ...base, kind: { type: 'background' }, time: 2, origin: 'passive' }, old)
+    expect(reduce({ ...base, kind: { type: 'turnFinished' }, time: 3, origin: 'hook' }, task).status).toBe('background')
+    expect(reduce({ ...base, kind: { type: 'turnFinished' }, time: 4, origin: 'passive' }, task).status).toBe('done')
+    expect(reduce({ ...base, kind: { type: 'background' }, time: 3, origin: 'passive' }, { ...old, status: 'done' }).status).toBe('background')
   })
   it('keeps its time running and, with hooks, still ends', () => {
     const base = { provider: 'claude' as const, sessionID: 's' }, old = { id: 's', ...base, status: 'working' as const, turnStartedAt: 1, lastEventAt: 1 }

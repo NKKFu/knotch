@@ -6,12 +6,12 @@ export const toVector = (s: Shape): number[] => [s.width, s.height, s.top, s.bot
 export const fromVector = (v: number[]): Shape => ({ width: v[0]!, height: v[1]!, top: v[2]!, bottom: v[3]! })
 
 export const FOOTER = 12
-export const BANNER_HEIGHT = 52
-export const BANNER_WIDTH = 372
 /** Room on each side of the notch for an indicator. */
 export const INDICATOR_WING = 112
-/** A new track takes the same room, or what the agents beside it already use. */
-export const trackWing = (wing: number) => Math.max(INDICATOR_WING, wing)
+/** The other notices say a little more. */
+export const NOTICE_WING = 136
+/** Room for a notice, or what the agents beside it already use. */
+export const noticeWing = (wing: number, style?: Notice['style']) => Math.max(style ? INDICATOR_WING : NOTICE_WING, wing)
 /** Height of the strip under the notch, when activity sits there. */
 export const STRIP = 26
 /** Room around the panel for its shadow. */
@@ -99,9 +99,7 @@ export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, e
       return { width: w + 2 * wing + 16, height: h + 5, top: 7, bottom: 13 }
     case 'live': if (prefs.activityBelow) return { width: w + 20, height: h + STRIP, top: 6, bottom: 13 }
       return { width: w + 2 * wing, height: h, top: 6, bottom: 12 }
-    case 'notification':
-      if (style === 'track') return shapeFor('live', m, trackWing(wing), prefs)
-      return style === 'indicator' ? { width: w + 2 * INDICATOR_WING, height: h + 2, top: 6, bottom: 13 } : { width: Math.max(BANNER_WIDTH, w + 150), height: h + BANNER_HEIGHT, top: 10, bottom: 24 }
+    case 'notification': return shapeFor('live', m, noticeWing(wing, style), prefs)
     case 'expanded': {
       const size = expandedSize(m, prefs)
       return { width: size.width, height: size.height + extraHeight, top: prefs.topRadius, bottom: prefs.cornerRadius }

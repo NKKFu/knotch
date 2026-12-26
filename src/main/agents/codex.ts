@@ -52,6 +52,22 @@ export function rolloutEvents(line: string, meta: Meta, pid?: number, now = Date
     default: return []
   }
 }
+/** A command that a log line leaves running, or that ended. Only its number is used. */
+export function codexCommand(line: string): { id: string; running: boolean; time: number } | null {
+  const head = line.slice(0, 260), ended = head.includes('"item_completed"')
+  if (!ended && !head.includes('_call_output"')) return null
+  if (!/process_id|session_id|session ID/.test(line)) return null
+  try {
+    const o = JSON.parse(line) as Payload, p = asObject(o['payload']), time = Date.parse(String(o['timestamp'] ?? '')) || Date.now()
+    if (ended) {
+      const item = asObject(p?.['item']), id = item?.['process_id']
+      return item?.['type'] === 'CommandExecution' && (typeof id === 'string' || typeof id === 'number') ? { id: String(id), running: false, time } : null
+    }
+    // The tool answers with a number to come back to when the command outlives the call.
+    const id = /session_id[\\"\s]*:\s*(\d{1,9})\b|running with session ID (\d{1,9})\b/.exec(JSON.stringify(p?.['output'] ?? ''))
+    return id ? { id: (id[1] ?? id[2])!, running: true, time } : null
+  } catch { return null }
+}
 function windowsFrom(limits: Payload, used: string, minutes: string, resets: string): UsageWindow[] {
   return ['primary', 'secondary'].flatMap(key => {
     const w = asObject(limits[key])
@@ -72,7 +88,7 @@ export function parseCodexUsage(output: string): UsageWindow[] | null {
   return null
 }
 
-interface Log { path: string; meta?: Meta; tail?: LineTail; pid?: number; size: number; time: number }
+interface Log { path: string; meta?: Meta; tail?: LineTail; pid?: number; size: number; time: number; commands: Set<string>; background?: boolean }
 const RECENT = 24
 
 // File notifications make new sessions visible immediately. Some systems do
@@ -216,7 +232,7 @@ export class CodexWatcher {
       if (meta?.subagent) { this.offsets.set(path, size); return }
       // An incomplete session header is retried by the size poll.
       const tail = meta ? new LineTail(path, offset && offset > 0 && offset < size ? offset : undefined, 400_000) : undefined
-      log = { path, size: -1, time: info.mtimeMs, meta: meta ?? undefined, pid, tail }
+      log = { path, size: -1, time: info.mtimeMs, meta: meta ?? undefined, pid, tail, commands: new Set() }
       this.logs.set(path, log)
       this.offsets.delete(path)
       if (this.logs.size > RECENT) {
@@ -228,10 +244,23 @@ export class CodexWatcher {
     }
     if (log.size === size) return
     if (!log.meta || !log.tail) { log.size = size; return }
+    // An old log can name a command that died with its app: only with a known process, or from now on, is it running.
+    const current = log.size >= 0 || !!log.pid
     log.size = size
     log.time = info.mtimeMs
     for (const line of log.tail.readNew()) {
-      for (const e of rolloutEvents(line, log.meta, log.pid)) if (mode !== 'limits' || e.kind.type === 'usage') this.sink(e)
+      const command = codexCommand(line)
+      if (command?.running) log.commands.add(command.id)
+      else if (command && log.commands.delete(command.id) && !log.commands.size && log.background) {
+        log.background = false
+        this.sink({ provider: 'codex', sessionID: log.meta.id, kind: { type: 'turnFinished' }, time: command.time, origin: 'passive', cwd: log.meta.cwd, pid: log.pid })
+      }
+      for (const e of rolloutEvents(line, log.meta, log.pid)) {
+        if (mode === 'limits' && e.kind.type !== 'usage') continue
+        if (e.kind.type === 'turnFinished' && current && log.commands.size) { log.background = true; e.kind = { type: 'background' } }
+        else if (e.kind.type !== 'usage' && e.kind.type !== 'context') log.background = false
+        this.sink(e)
+      }
     }
   }
 }

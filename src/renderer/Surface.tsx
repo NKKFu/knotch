@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { cornerPath, FLARE, flarePath, fromVector, piecesOf, shapePath, toVector, type Pieces, type Shape } from '@shared/geometry'
+import { cornerPath, FLARE, flarePath, fromVector, piecesOf, toVector, type Pieces, type Shape } from '@shared/geometry'
 import { evaluate, settling, type Spring } from '@shared/spring'
 
 interface Morph { from: number[]; velocity: number[]; to: number[]; spring: Spring; duration: number }
@@ -42,10 +42,10 @@ function buildRuns(parts: Part[], m: Morph) {
 }
 
 /** Only the transforms move. Interruptions preserve position and velocity. */
-export function Surface({ shape, panel, springFor, elevated, edge, hidden, instant, children }: {
-  shape: Shape; panel: Shape; springFor: (growing: boolean) => Spring; elevated: boolean; edge: string; hidden: boolean; instant?: boolean; children: ReactNode
+export function Surface({ shape, panel, springFor, elevated, hidden, instant, children }: {
+  shape: Shape; panel: Shape; springFor: (growing: boolean) => Spring; elevated: boolean; hidden: boolean; instant?: boolean; children: ReactNode
 }) {
-  const nodes = useRef<Partial<Record<keyof Pieces, HTMLElement | null>>>({}), outline = useRef<SVGSVGElement>(null), line = useRef<SVGPathElement>(null)
+  const nodes = useRef<Partial<Record<keyof Pieces, HTMLElement | null>>>({})
   const morph = useRef<Morph | null>(null), current = useRef(shape), runs = useRef<Animation[]>([])
   const at = (name: keyof Pieces) => (node: HTMLElement | null) => { nodes.current[name] = node }
   const { width, height, top, bottom } = shape
@@ -84,8 +84,6 @@ export function Surface({ shape, panel, springFor, elevated, edge, hidden, insta
       runs.current = []
       // At rest the content already fits: without clips it needs no layers of its own.
       for (const [, node] of clips) { node.style.transform = 'none'; node.style.overflow = 'visible' }
-      line.current!.setAttribute('d', shapePath(target, 0))
-      outline.current!.style.opacity = '1'
     }
     for (const [name, node] of all) node.style.transform = rest[name]
     if (instant || duration < 0.02 || matchMedia('(prefers-reduced-motion: reduce)').matches) { settle(); return }
@@ -97,7 +95,6 @@ export function Surface({ shape, panel, springFor, elevated, edge, hidden, insta
       prepared.current = null
     } else runs.current = buildRuns(all, m)
     for (const [name, node] of clips) if (name.startsWith('clip')) node.style.overflow = 'hidden'
-    outline.current!.style.opacity = '0'
     morph.current = m
     runs.current[0]!.onfinish = settle
     for (const run of runs.current) run.play()
@@ -115,8 +112,6 @@ export function Surface({ shape, panel, springFor, elevated, edge, hidden, insta
       <div ref={at('clipLeft')} className="absolute inset-0"><div ref={at('holdLeft')} className="absolute inset-0">
         <div ref={at('clipRight')} className="absolute inset-0"><div ref={at('holdRight')} className="absolute inset-0">{children}</div></div>
       </div></div>
-      {/* One point up: the top stroke stays off screen and only the visible outline appears. */}
-      <svg ref={outline} className="pointer-events-none absolute -top-px left-1/2 size-px overflow-visible transition-opacity duration-200"><path ref={line} fill="none" strokeWidth="1" style={{ stroke: edge, transition: 'stroke .45s' }} /></svg>
     </div>
   )
 }
