@@ -6,6 +6,7 @@ import { isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { Cross, IconButton, LINGER, Middle, Pill, ProviderIcon, Segments, Spinner, StatusOrb, Swap, Symbol, useFlow } from './parts'
+import { Level, NoticeIcon, said, spoken } from './notice'
 import { send, useKnotch, useNow, useText } from './state'
 import { homeTabs, TAB_TITLES, TABS, type TabId } from '@shared/widgets'
 import { Home } from './widgets/Home'
@@ -47,6 +48,7 @@ export const Panel = memo(function Panel() {
         </Swap>
       </main>
       <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[10px] font-medium">
+        <Indicator />
         <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
           className={`press group flex h-5 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
           {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full bg-white transition-transform duration-200 ${pinned ? 'translate-x-2' : ''}`} /></span>
@@ -59,6 +61,16 @@ export const Panel = memo(function Panel() {
     </div>
   )
 })
+
+/** Volume, brightness and the rest, which show beside the notch while the panel is closed. */
+function Indicator() {
+  const n = useKnotch(s => (s.phase === 'expanded' && s.notice?.style === 'indicator' ? s.notice : null))
+  return <Swap id={n ? said(n) : ''} linger={LINGER} className="fade absolute left-[18px] flex h-5 max-w-[36%] items-center text-[11px] font-semibold">
+    {n && <span role="status" aria-label={spoken(n)} className="flex min-w-0 items-center gap-1.5">
+      <NoticeIcon notice={n} /><span className="shrink-0">{n.title}</span>{n.level !== undefined ? <Level notice={n} /> : <span className="min-w-0 truncate text-secondary">{n.detail}</span>}
+    </span>}
+  </Swap>
+}
 
 const Agents = memo(function Agents() {
   const [history, setHistory] = useState(false), usage = useKnotch(s => s.prefs.agentUsage), fetchingUsage = useKnotch(s => s.agents.fetchingUsage), pending = useKnotch(s => s.agents.pending), request = pending[0]

@@ -114,6 +114,17 @@ it('notices wait in line, and the same key updates in place', () => {
   vi.useRealTimers()
 })
 
+it('shows a level at once, and brings back what it interrupted', () => {
+  vi.useFakeTimers()
+  const seen: (string | undefined)[] = [], center = new NoticeCenter(n => seen.push(n?.title))
+  const post = (key: string, level?: number) => center.post({ key, title: key, detail: '', kind: 'done', duration: 1, level })
+  post('agent'); post('volume', 0.5); post('brightness', 0.5); post('volume', 0.6)
+  expect(seen).toEqual(['agent', 'volume', 'brightness', 'volume'])
+  vi.advanceTimersByTime(2100)
+  expect(seen.slice(4)).toEqual(['agent', undefined])
+  vi.useRealTimers()
+})
+
 describe('the pieces of the silhouette', () => {
   const read = (t: string) => { const [x, y, sx, sy] = [...t.matchAll(/-?[\d.]+/g)].map(Number) as [number, number, number, number]; return { x, y, sx, sy } }
   it('cover the same outline as the path', () => {

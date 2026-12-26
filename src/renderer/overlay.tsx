@@ -5,14 +5,15 @@ import { useShallow } from 'zustand/react/shallow'
 import { noticeWing, shapeFor, STRIP } from '@shared/geometry'
 import { liveWing, MEETING_WING, MUSIC_WING, panelExtra, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, evaluate, opening, settling } from '@shared/spring'
-import { NOTICE_TINT, STATUS_TINT, TINT } from '@shared/tint'
+import { STATUS_TINT, TINT } from '@shared/tint'
 import './style.css'
+import { Level, NoticeIcon, said, spoken, tintOf } from './notice'
 import { Elapsed, Panel } from './Panel'
 import type { Notice } from '@shared/types'
 import { act, SF, useAccent } from './widgets/Widgets'
 import { clock } from '@shared/format'
 import type { Metrics } from '@shared/types'
-import { Cross, ProviderIcon, StatusOrb, Swap, Symbol, useFlow } from './parts'
+import { Cross, StatusOrb, Swap, Symbol, useFlow } from './parts'
 import { play } from './sounds'
 import { connect, send, useKnotch, useNow, useText } from './state'
 import { Surface } from './Surface'
@@ -182,23 +183,6 @@ function Summary({ active, waiting, finished, status, since }: AgentStrip) {
   if (finished) return <span className="flex items-center gap-[3px]" style={{ color: TINT.green }}><Symbol name="check" size={9} />{finished} {t("of")} {active + finished}</span>
   return <span className="tint" style={{ color: STATUS_TINT[status] }}>{active > 1 ? `${active} ${t("active")}` : since ? <Elapsed since={since} /> : null}</span>
 }
-
-const NOTICE_SYMBOL = { done: 'check', waiting: 'hand', error: 'alert' } as const
-const INDICATOR_TINT: Record<string, string> = { white: '#ffffff', green: '#4adb82', yellow: '#ffc93d', blue: '#5c9cff', orange: '#ff9e45', red: '#ff615c' }
-const tintOf = (n: Notice) => n.style === 'track' ? '#ffffff' : n.style ? INDICATOR_TINT[n.tint ?? ''] ?? '#ffffff' : NOTICE_TINT[n.kind]
-
-/** The size of an agent's icon in the same line. */
-function NoticeIcon({ notice: n }: { notice: Notice }) {
-  if (n.image) return <img src={n.image} alt="" draggable={false} className="size-[18px] shrink-0 rounded-[5px] object-cover" />
-  if (n.provider) return <ProviderIcon provider={n.provider} size={18} />
-  return <span className="shrink-0" style={{ color: tintOf(n) }}>{n.symbol ? <SF name={n.symbol} size={13} /> : <Symbol name={NOTICE_SYMBOL[n.kind]} size={12} />}</span>
-}
-function Level({ notice: n }: { notice: Notice }) {
-  return <span className="h-[5px] w-16 shrink-0 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-150" style={{ width: `${Math.min(1, n.level ?? 0) * 100}%`, background: tintOf(n) }} /></span>
-}
-/** A level moves within the same notice; other words take the place of the old ones. */
-const said = (n: Notice) => n.level === undefined ? [n.key, n.title, n.short, n.detail].join('/') : n.key
-const spoken = (n: Notice) => [n.title, n.detail].filter(Boolean).join(', ')
 
 /** Icon and a few words, across from the agents. */
 function NoticeBeside({ notice: n }: { notice: Notice }) {
