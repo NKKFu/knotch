@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.4.3](https://github.com/NKKFu/knotch/releases/tag/v0.4.3) — 2026-12-26
 
 - Made the new track notice a single line beside the notch, and kept running agents visible while it shows.
 - Added tracking of Antigravity conversations that run in the cloud, while the Antigravity app is open.
