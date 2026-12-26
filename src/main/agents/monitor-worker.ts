@@ -45,7 +45,7 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
     }
     case 'antigravity': {
       const local = new AntigravityWatcher(geminiHome(), sink), cloud = new AntigravityCloud(geminiHome(), sink)
-      const tasks = new AntigravityTasks(geminiHome(), ids => local.setTasks(ids))
+      const tasks = new AntigravityTasks(geminiHome(), work => local.setWork(work))
       watcher = { start: () => { cloud.start(); tasks.start(); return local.start() }, stop: () => { local.stop(); cloud.stop(); tasks.stop() } }
       break
     }

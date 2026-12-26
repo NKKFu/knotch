@@ -1,6 +1,6 @@
 import { request, type ClientRequest } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { antigravityServers, type AntigravityServer } from './antigravity'
+import { antigravityServers, type AntigravityServer, type AntigravityWork } from './antigravity'
 import type { AgentEvent, EventKind } from './reducer'
 import { asObject, redact } from './summary'
 
@@ -69,15 +69,15 @@ function summaries(server: AntigravityServer, backend: number, receive: (message
 }
 
 /**
- * Conversations on this computer whose reply is over while a command or subagent goes on. Their transcripts do not
- * tell; the local servers of the app and the CLI do, each for its own.
+ * Conversations on this computer that are replying, or whose reply is over while a command or subagent goes on. Their
+ * transcripts do not tell; the local servers of the app and the CLI do, each for its own.
  */
 export class AntigravityTasks {
-  private open = new Map<number, { asked?: ClientRequest; ids: Set<string>; delay: number; next: number }>()
+  private open = new Map<number, { asked?: ClientRequest; work: Map<string, 'running' | 'background'>; delay: number; next: number }>()
   private timer?: NodeJS.Timeout
   private stopped = false
   private last = ''
-  constructor(private gemini: string, private changed: (ids: ReadonlySet<string>) => void, private retry = RETRY) {}
+  constructor(private gemini: string, private changed: (work: AntigravityWork) => void, private retry = RETRY) {}
 
   start(): void { this.look(); this.timer = setInterval(() => this.look(), this.retry) }
   stop(): void { this.stopped = true; clearInterval(this.timer); for (const { asked } of this.open.values()) asked?.destroy() }
@@ -86,16 +86,18 @@ export class AntigravityTasks {
     const servers = antigravityServers(this.gemini), ports = new Set(servers.map(s => s.port))
     for (const [port, one] of this.open) if (!ports.has(port)) { this.open.delete(port); one.asked?.destroy() }
     for (const server of servers) {
-      const one = this.open.get(server.port) ?? { ids: new Set<string>(), delay: this.retry, next: 0 }
+      const one = this.open.get(server.port) ?? { work: new Map<string, 'running' | 'background'>(), delay: this.retry, next: 0 }
       if (one.asked || Date.now() < one.next) continue
       this.open.set(server.port, one)
       one.asked = summaries(server, LOCAL, (message, first) => {
-        if (first) one.ids.clear()
+        if (first) one.work.clear()
         one.delay = this.retry
-        for (const id of Array.isArray(message['deletes']) ? message['deletes'] : []) one.ids.delete(id)
+        for (const id of Array.isArray(message['deletes']) ? message['deletes'] : []) one.work.delete(id)
         for (const [id, value] of Object.entries(asObject(message['updates']) ?? {})) {
-          if (cloudChat(value)?.state === 'background') one.ids.add(id)
-          else one.ids.delete(id)
+          const state = cloudChat(value)?.state
+          if (state === 'background') one.work.set(id, state)
+          else if (state === 'running' || state === 'waiting') one.work.set(id, 'running')
+          else one.work.delete(id)
         }
         this.tell()
       }, () => {
@@ -103,17 +105,17 @@ export class AntigravityTasks {
         one.asked = undefined
         one.next = Date.now() + one.delay
         one.delay = Math.min(one.delay * 2, MAX_RETRY)
-        one.ids.clear()
+        one.work.clear()
         this.tell()
       })
     }
   }
   private tell(): void {
     if (this.stopped) return
-    const ids = [...this.open.values()].flatMap(one => [...one.ids]).sort(), key = ids.join()
+    const work = new Map([...this.open.values()].flatMap(one => [...one.work])), key = [...work].sort().join()
     if (key === this.last) return
     this.last = key
-    this.changed(new Set(ids))
+    this.changed(work)
   }
 }
 
