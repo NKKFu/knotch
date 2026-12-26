@@ -1,14 +1,14 @@
-import { INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
-import { liveWing, MUSIC_WING } from '../src/shared/phase'
+import { contentHeight, HOME_GAP, INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
+import { homeTray, liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
-import { applyLine, nowPlaying } from '../src/main/widgets/media'
+import { applyLine, compareMedia, flip, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
 import { parseBattery, parseMemory, parseNetwork } from '../src/main/widgets/system'
 import { Clocks } from '../src/main/widgets/time'
 import { merge } from '../src/main/prefs'
 import { parseNotice } from '../src/main/system-events'
 import { defaults } from '../src/shared/defaults'
-import { emptyWidgets } from '../src/shared/widgets'
+import { emptyWidgets, homeRest, homeTabs } from '../src/shared/widgets'
 
 describe('system readings', () => {
   it('parses memory, network and battery', () => {
@@ -23,6 +23,51 @@ describe('now playing', () => {
     const next = applyLine(first, '{"type":"data","diff":true,"payload":{"playing":false,"artist":null}}')!
     expect(nowPlaying(next)).toMatchObject({ title: 'A', artist: '', playing: false })
     expect(applyLine(next, 'not json')).toBeNull()
+  })
+})
+describe('media of every app', () => {
+  const item = (id: string, over: Record<string, unknown> = {}) => ({ id, app: id, bundleIdentifier: `app.${id}`, title: `track ${id}`, artist: 'x', playing: false, elected: false, duration: 200, can: [0, 1, 2], ...over })
+  const read = (list: unknown[], before = [] as ReturnType<typeof readSources> & object) => readSources(JSON.stringify({ type: 'sources', list }), before)!
+  it('lists them in a steady order and keeps covers that did not change', () => {
+    const first = read([item('1', { artworkData: 'AA', artworkMimeType: 'image/png' }), item('2', { elected: 1, playing: 1, can: [4, 5] })])
+    expect(first.map(s => [s.id, s.playing, s.control, s.skips])).toEqual([['1', false, false, false], ['2', true, true, true]])
+    const next = read([item('3'), item('2'), item('1', { sameArtwork: true }), item('4', { title: '' })], first)
+    expect(next.map(s => s.id)).toEqual(['1', '2', '3'])
+    expect(next[0]!.artwork).toBe('data:image/png;base64,AA')
+    expect(read([item('1')], first)[0]!.artwork).toBeUndefined()
+    expect(readSources('nope', [])).toBeNull()
+  })
+  it('puts what plays first, then the app that gets the media keys', () => {
+    expect(mainOf(read([item('1'), item('2', { elected: true })]))).toBe('2')
+    expect(mainOf(read([item('1', { playing: true }), item('2', { elected: true })]))).toBe('1')
+    expect(mainOf([])).toBeUndefined()
+  })
+  it('announces a start, a resume, a pause and a new track, once each', () => {
+    let heard = new Map<string, string>()
+    const step = (...list: unknown[]) => { const r = compareMedia(heard, read(list)); heard = r.heard; return r.news && [r.news.source.id, r.news.playing] }
+    const on = { playing: true }
+    expect(step(item('1'))).toBeUndefined()
+    expect(step(item('1', on))).toEqual(['1', true])
+    expect(step(item('1', on))).toBeUndefined()
+    expect(step(item('1', { ...on, title: 'next' }), item('2'))).toEqual(['1', true])
+    expect(step(item('1', { title: 'next' }), item('2', on))).toEqual(['2', true])
+    expect(step(item('1', { title: 'next' }), item('2'))).toEqual(['2', false])
+    expect(step(item('1', { ...on, title: 'next' }), item('2'))).toEqual(['1', true])
+    expect(step(item('2'))).toBeUndefined()
+    // An app's alert sound.
+    expect(step(item('3', { ...on, duration: 2 }))).toBeUndefined()
+  })
+  it('pauses and resumes from where the track is', () => {
+    const [on] = read([item('1', { playing: true, elapsedTime: 10, timestamp: new Date(1000).toISOString() })])
+    const off = flip(on!, false, 6000)
+    expect(off).toMatchObject({ playing: false, elapsed: 15, at: 6000 })
+    expect(flip(off, true, 9000)).toMatchObject({ playing: true, elapsed: 15, at: 9000 })
+    expect(flip(off, false, 9000)).toBe(off)
+  })
+  it('writes AppleScript only for the apps that have it', () => {
+    expect(scriptFor('com.spotify.client', 'toggle')).toBe('if application id "com.spotify.client" is running then tell application id "com.spotify.client" to playpause')
+    expect(scriptFor('com.apple.Music', 12.7)).toContain('set player position to 12')
+    expect(scriptFor('com.brave.Browser', 'toggle')).toBeNull()
   })
 })
 describe('clocks', () => {
@@ -50,6 +95,33 @@ describe('tab preferences', () => {
     const p = merge(defaults('darwin'), { tabs: ['clipboard', 'nope'], timeZones: ['Europe/Paris', 'No/Where'] })
     expect(p.tabs).toEqual(['agents', 'clipboard'])
     expect(p.timeZones).toEqual(['Europe/Paris'])
+  })
+  it('keeps up to four known tiles in Home, in order, and shows those with their tab on', () => {
+    const p = merge(defaults('darwin'), { tabs: ['music', 'files'], home: ['files', 'home', 'nope', 'files', 'agents', 'time', 'music', 'system'] })
+    expect(p.home).toEqual(['files', 'agents', 'time', 'music'])
+    expect(homeTabs(p)).toEqual(['files', 'agents', 'music'])
+  })
+  it('grows Home to fit whole tabs, up to most of the screen, and gives way to a request', () => {
+    const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, one = contentHeight(metrics, defaults('darwin'))
+    const extra = (home: string[], screen = 982, pending: unknown[] = []) => panelExtra({ metrics: { ...metrics, screen }, prefs: merge(defaults('darwin'), { home }), agents: { ...emptyAgents(), pending } as never, widgets: { ...emptyWidgets(), tab: 'home' } })
+    expect(extra([])).toBe(0)
+    expect(extra(['music'])).toBe(0)
+    expect(extra(['music', 'system'])).toBe(one + HOME_GAP)
+    expect(extra(['music', 'system', 'time', 'files'], 700)).toBeCloseTo(700 * 0.8 - 244)
+    expect(extra(['music', 'system'], 982, [{}])).toBe(0)
+  })
+  it('gives a tab in Home the height chosen for it, within what it needs', () => {
+    const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, base = merge(defaults('darwin'), { home: ['music', 'calendar'] }), one = contentHeight(metrics, base)
+    const p = merge(base, { homeHeights: { music: 20, calendar: 300.4, home: 200, nope: 200, time: 'x' } })
+    expect(p.homeHeights).toEqual({ music: 148, calendar: 300 })
+    const extra = (prefs: typeof p) => panelExtra({ metrics, prefs, agents: emptyAgents(), widgets: { ...emptyWidgets(), tab: 'home' } })
+    expect(extra(p)).toBe(148 + 300 + HOME_GAP - one)
+    // Customizing it makes room for the tools to add.
+    const editing = panelExtra({ metrics, prefs: p, agents: emptyAgents(), widgets: { ...emptyWidgets(), tab: 'home' }, editingHome: true })
+    expect(homeRest(p)).not.toContain('music')
+    expect(editing).toBe(extra(p) + homeTray(p))
+    // Lower than a tab of its own, the panel gets shorter.
+    expect(extra(merge(base, { home: ['calendar'], homeHeights: { calendar: 100 } }))).toBe(100 - one)
   })
   it('leaves the clipboard history off until asked for', () => expect(defaults('darwin').tabs).not.toContain('clipboard'))
 })
@@ -79,7 +151,7 @@ describe('activity beside the notch', () => {
   it('gives way to agents and shows music only while it plays', () => {
     const prefs = defaults('darwin'), widgets = emptyWidgets()
     expect(liveWing({ agents: emptyAgents(), prefs, widgets })).toBe(0)
-    widgets.media.now = { title: 'a', artist: '', album: '', playing: true, duration: 0, elapsed: 0, at: 0, rate: 1 }
+    widgets.media = { available: true, main: '1', sources: [{ id: '1', app: '', bundle: '', elected: true, control: true, skips: true, title: 'a', artist: '', album: '', playing: true, duration: 0, elapsed: 0, at: 0, rate: 1 }] }
     expect(liveWing({ agents: emptyAgents(), prefs, widgets })).toBe(MUSIC_WING)
     expect(liveWing({ agents: emptyAgents(), prefs: { ...prefs, musicCompact: false }, widgets })).toBe(0)
   })

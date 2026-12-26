@@ -129,7 +129,7 @@ function General() {
       </Group>
       <Group title="Music and calendar" keys={['musicCompact', 'musicTrackPeek', 'reminders', 'meetingNotice']}>
         <Toggle k="musicCompact" label="Show the music beside the notch" />
-        <Toggle k="musicTrackPeek" label="Announce a new track" />
+        <Toggle k="musicTrackPeek" label="Announce tracks, play and pause" />
         <Toggle k="reminders" label="Show reminders in the Calendar tab" />
         <Toggle k="meetingNotice" label="Warn five minutes before a meeting" />
       </Group>

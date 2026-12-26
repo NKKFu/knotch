@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cornerPath, FLARE, flarePath, fromVector, piecesOf, toVector, type Pieces, type Shape } from '@shared/geometry'
 import { evaluate, settling, type Spring } from '@shared/spring'
 
-interface Morph { from: number[]; velocity: number[]; to: number[]; spring: Spring; duration: number }
+interface Morph { from: number[]; velocity: number[]; to: number[]; spring: Spring; duration: number; open: Shape }
 
 function sample(m: Morph, t: number): { values: number[]; speeds: number[] } {
   if (t >= m.duration) return { values: m.to, speeds: [0, 0, 0, 0] }
@@ -14,19 +14,19 @@ const FRAME = 1 / 120, SHADOW_FADE = 250
 type Part = [keyof Pieces, HTMLElement]
 const durationOf = (spring: Spring, from: number[], to: number[], speeds: number[]) =>
   Math.max(...to.map((v, i) => settling(spring, from[i]! - v, speeds[i]!)))
-const transitionKey = (from: number[], to: number[], spring: Spring) => JSON.stringify([from, to, spring])
+const transitionKey = (from: number[], to: number[], spring: Spring, open: Shape) => JSON.stringify([from, to, spring, open.width, open.height])
 
 // Repeated opens and closes share keyframes. Mid-flight reversals still use
 // the exact sampled velocity and never displace the common transitions.
 const transitions = new Map<string, Record<keyof Pieces, Keyframe[]>>()
 function keyframes(m: Morph) {
-  const key = m.velocity.every(v => !v) ? transitionKey(m.from, m.to, m.spring) : ''
+  const key = m.velocity.every(v => !v) ? transitionKey(m.from, m.to, m.spring, m.open) : ''
   const cached = key && transitions.get(key)
   if (cached) return cached
   const count = Math.ceil(m.duration / FRAME)
   const tracks = {} as Record<keyof Pieces, Keyframe[]>
   for (let i = 0; i <= count; i++) {
-    const frame = piecesOf(fromVector(sample(m, i / count * m.duration).values))
+    const frame = piecesOf(fromVector(sample(m, i / count * m.duration).values), m.open)
     for (const name of Object.keys(frame) as (keyof Pieces)[]) (tracks[name] ??= []).push({ transform: frame[name] })
   }
   if (key) {
@@ -58,10 +58,10 @@ export function Surface({ shape, panel, springFor, elevated, hidden, instant, ch
     if (elevated || hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const task = requestIdleCallback(() => {
       const from = [width, height, top, bottom], to = toVector(panel), spring = { response, damping }
-      const velocity = [0, 0, 0, 0], key = transitionKey(from, to, spring)
+      const velocity = [0, 0, 0, 0], key = transitionKey(from, to, spring, panel)
       if (prepared.current?.key === key) return
       const duration = durationOf(spring, from, to, velocity)
-      const runs = buildRuns(Object.entries(nodes.current) as Part[], { from, to, spring, velocity, duration })
+      const runs = buildRuns(Object.entries(nodes.current) as Part[], { from, to, spring, velocity, duration, open: panel })
       prepared.current = { key, runs }
     })
     return () => cancelIdleCallback(task)
@@ -77,7 +77,7 @@ export function Surface({ shape, panel, springFor, elevated, hidden, instant, ch
     morph.current = null
     current.current = target
 
-    const all = Object.entries(nodes.current) as Part[], rest = piecesOf(target)
+    const all = Object.entries(nodes.current) as Part[], rest = piecesOf(target, panel)
     const clips = all.filter(([name]) => name.startsWith('clip') || name.startsWith('hold'))
     const settle = () => {
       morph.current = null
@@ -88,9 +88,9 @@ export function Surface({ shape, panel, springFor, elevated, hidden, instant, ch
     for (const [name, node] of all) node.style.transform = rest[name]
     if (instant || duration < 0.02 || matchMedia('(prefers-reduced-motion: reduce)').matches) { settle(); return }
 
-    const m: Morph = { from: values, velocity: speeds, to, spring, duration }
+    const m: Morph = { from: values, velocity: speeds, to, spring, duration, open: panel }
     const cached = prepared.current
-    if (cached && speeds.every(v => !v) && cached.key === transitionKey(values, to, spring)) {
+    if (cached && speeds.every(v => !v) && cached.key === transitionKey(values, to, spring, panel)) {
       runs.current = cached.runs
       prepared.current = null
     } else runs.current = buildRuns(all, m)
@@ -102,7 +102,7 @@ export function Surface({ shape, panel, springFor, elevated, hidden, instant, ch
 
   return (
     <div className="absolute inset-0 transition-opacity" style={{ opacity: hidden ? 0 : 1, transitionDuration: hidden ? '100ms' : '220ms' }}>
-      <div className="pointer-events-none absolute inset-0" style={{ opacity: elevated ? 1 : 0, transition: `opacity ${SHADOW_FADE}ms ease-out` }}><i ref={at('shadow')} className="piece rounded-b-[30px]" style={{ width: 400, height: 200, boxShadow: '0 6px 28px rgb(0 0 0 / .5)' }} /></div>
+      <div className="pointer-events-none absolute inset-0" style={{ opacity: elevated ? 1 : 0, transition: `opacity ${SHADOW_FADE}ms ease-out` }}><i ref={at('shadow')} className="piece" style={{ width: panel.width - 2, height: panel.height - 1, borderRadius: `0 0 ${panel.bottom}px ${panel.bottom}px`, boxShadow: '0 6px 28px rgb(0 0 0 / .5)' }} /></div>
       <div className="pointer-events-none absolute inset-0">
         <i ref={at('body')} className="piece size-[100px] bg-black" /><i ref={at('base')} className="piece size-[100px] bg-black" />
         {(['left', 'right'] as const).map(side => <i key={side} ref={at(`${side}Corner`)} className="piece size-16"><svg width="64" height="64" className="block"><path d={cornerPath(64)} /></svg></i>)}

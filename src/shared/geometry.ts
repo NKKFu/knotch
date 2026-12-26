@@ -60,8 +60,8 @@ export const flarePath = (size: number) => `M0 0C${size * 0.5523} 0 ${size} ${si
 
 export type Pieces = Record<'body' | 'base' | 'leftCorner' | 'rightCorner' | 'leftFlare' | 'rightFlare' | 'shadow' | 'clipLeft' | 'holdLeft' | 'clipRight' | 'holdRight', string>
 
-/** CSS transform of each piece, measured from the center of the screen's top edge. */
-export function piecesOf(s: Shape): Pieces {
+/** CSS transform of each piece, measured from the center of the screen's top edge. `open` is the open panel, whose shadow is drawn at its own size: stretched, it would grow with the panel. */
+export function piecesOf(s: Shape, open: { width: number; height: number } = { width: 402, height: 201 }): Pieces {
   const h = Math.max(0, s.height), half = Math.max(0, s.width / 2), t = Math.max(0, Math.min(s.top, h / 2))
   const reach = Math.min(Math.max(0, s.bottom) * REACH, h - t, half)
   const n = (v: number) => Math.round(v * 1000) / 1000
@@ -75,7 +75,7 @@ export function piecesOf(s: Shape): Pieces {
     rightCorner: put(half, h - reach, -reach / 64, reach / 64),
     leftFlare: put(-half - t, 0, t / FLARE, t / FLARE),
     rightFlare: put(half + t, 0, -t / FLARE, t / FLARE),
-    shadow: put(-half + 1, 0, Math.max(0, half - 1) / 200, Math.max(0, h - 1) / 200),
+    shadow: put(-half + 1, 0, Math.max(0, s.width - 2) / (open.width - 2), Math.max(0, h - 1) / (open.height - 1)),
     // The window is wider than any shape: moving its frame in by the difference cuts at the side and at the base.
     clipLeft: `translate(calc(50vw - ${n(half)}px), calc(${n(h)}px - 100vh))`, holdLeft: `translate(calc(${n(half)}px - 50vw), calc(100vh - ${n(h)}px))`,
     clipRight: `translate(calc(${n(half)}px - 50vw), 0px)`, holdRight: `translate(calc(50vw - ${n(half)}px), 0px)`
@@ -86,6 +86,11 @@ export const expandedSize = (m: Metrics, prefs: Prefs) => ({
   width: Math.max(prefs.expandedWidth, m.notch.width + 260),
   height: Math.max(prefs.expandedHeight, m.notch.height + 150) + FOOTER
 })
+
+/** Room for the content of a tab: the panel without the tabs above, "Keep open" below and the space between them. */
+export const contentHeight = (m: Metrics, prefs: Prefs) => expandedSize(m, prefs).height - Math.max(m.notch.height, 30) - 3 - 34 - 8
+/** Between two tabs in Home: a line and the space around it. */
+export const HOME_GAP = 17
 
 /** Turns state into the silhouette of each phase. `wing` is the width of the activity on each side. */
 export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0, style?: Notice['style']): Shape {

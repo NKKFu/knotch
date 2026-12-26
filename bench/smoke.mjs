@@ -18,7 +18,9 @@ const socket = windows ? '\\\\.\\pipe\\knotch-desktop-' + createHash('sha256').u
 mkdirSync(data)
 mkdirSync(sessions, { recursive: true })
 writeFileSync(join(data, 'preferences.json'), JSON.stringify({
-  format: 4, agentProviders: ['codex'], agentPassive: true, agentUsage: false, agentNotifyDone: false, agentNotifyWaiting: false, sounds: false, trigger: 'click'
+  format: 4, agentProviders: ['codex'], agentPassive: true, agentUsage: false, agentNotifyDone: false, agentNotifyWaiting: false, sounds: false, trigger: 'click',
+  // Whatever plays on this computer would keep it from resting.
+  musicCompact: false, musicTrackPeek: false
 }))
 const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, 'codex'), CLAUDE_CONFIG_DIR: join(home, 'claude'),
   XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, KNOTCH_DATA: data }

@@ -7,10 +7,11 @@ module.exports = function build(resources, frameworks, arch = process.arch) {
   const target = arch === 'arm64' ? 'arm64' : 'x86_64', vendor = 'vendor/mediaremote-adapter'
   const framework = join(frameworks, 'MediaRemoteAdapter.framework')
   for (const dir of [resources, framework]) mkdirSync(dir, { recursive: true })
-  const sources = readdirSync(join(vendor, 'Sources'), { recursive: true }).filter(f => f.endsWith('.m')).map(f => join(vendor, 'Sources', f))
+  const sources = ['src/native/media.m', ...readdirSync(join(vendor, 'Sources'), { recursive: true }).filter(f => f.endsWith('.m')).map(f => join(vendor, 'Sources', f))]
   execFileSync('/usr/bin/xcrun', ['clang', '-arch', target, '-mmacosx-version-min=13.0', '-fobjc-arc', '-w', '-dynamiclib', ...sources,
     '-I', join(vendor, 'include'), '-I', join(vendor, 'Sources'), '-framework', 'Foundation', '-framework', 'AppKit', '-framework', 'UniformTypeIdentifiers',
     '-install_name', '@rpath/MediaRemoteAdapter.framework/MediaRemoteAdapter', '-o', join(framework, 'MediaRemoteAdapter')], { stdio: 'inherit' })
+  copyFileSync('src/native/media.pl', join(resources, 'knotch-media.pl'))
   copyFileSync(join(vendor, 'bin/mediaremote-adapter.pl'), join(resources, 'mediaremote-adapter.pl'))
   for (const name of ['calendar', 'events']) execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-swift-version', '5', '-suppress-warnings', '-target', target + '-apple-macos14.0',
     'src/native/' + name + '.swift', '-o', join(resources, 'knotch-' + name)], { stdio: 'inherit' })

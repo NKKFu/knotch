@@ -18,7 +18,7 @@ if (!process.versions.electron) {
     for (const name of ['node_modules', 'resources']) symlinkSync(join(root, name), join(home, name))
     const { version } = JSON.parse(readFileSync(join(root, 'package.json')))
     writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'knotch-ui-test', version, main: 'desktop.cjs' }))
-    writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 4, agentPassive: false, agentUsage: false,
+    writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 5, tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], agentPassive: false, agentUsage: false,
       agentProviders: ['codex', 'claude'], agentNotifyWaiting: false, trigger: 'click', sounds: false }))
     const env = { ...process.env, HOME: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), CLAUDE_CONFIG_DIR: join(home, 'claude'),
       KNOTCH_NOTCH: '185x32', KNOTCH_PLAIN: '1', KNOTCH_SCREENSHOTS: screenshots, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home }

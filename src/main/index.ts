@@ -160,9 +160,10 @@ async function main(): Promise<void> {
       case 'expand': overlay.expand(); break
       case 'collapse': overlay.collapse(); break
       case 'pin': overlay.pin(c.on); break
+      case 'editHome': overlay.editHome(c.on === true); break
       case 'resize':
         if (c.edge !== null && !['left', 'right', 'bottom'].includes(c.edge)) break
-        overlay.resize(c.edge)
+        overlay.resize(c.edge, c.block)
         if (!c.edge) file.schedule(hub.state.prefs)
         break
       case 'openSettings': overlay.collapse(); openSettings(c.pane); break
@@ -173,7 +174,7 @@ async function main(): Promise<void> {
       case 'playSound': playSound(c.name); break
       case 'refreshUsage': void agents.refreshUsage(); break
       case 'clearHistory': store.clearHistory(); break
-      case 'widget': widgets.handle(c.action); break
+      case 'widget': if (c.action.kind === 'tab') overlay.editHome(false); widgets.handle(c.action); break
       case 'diagnostics': void clipboard.writeText(diagnostics()); break
       case 'permission': if (process.platform === 'darwin' && ['Accessibility', 'Calendars', 'Reminders'].includes(c.pane)) void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${c.pane}`); break
       case 'quit': app.quit()
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
   /** Facts about this installation, without paths, names or anything that was copied or played. */
   function diagnostics(): string {
     const { version, platform, prefs, metrics, agents: a } = hub.state
-    const helpers = ['knotch-calendar', 'knotch-events', 'mediaremote-adapter.pl'].map(f => `${f}: ${existsSync(join(resources, f)) ? 'ok' : 'missing'}`)
+    const helpers = ['knotch-calendar', 'knotch-events', 'knotch-media.pl', 'mediaremote-adapter.pl'].map(f => `${f}: ${existsSync(join(resources, f)) ? 'ok' : 'missing'}`)
     return [`Knotch Desktop ${version} · ${platform} ${process.getSystemVersion()} · ${process.arch}`, `notch: ${metrics.physical ? `${metrics.notch.width}x${metrics.notch.height}` : 'none'}`,
       `tabs: ${prefs.tabs.join(', ')}`, `notices: ${prefs.indicators.join(', ')}`, `sessions: ${a.sessions.length}`,
       ...(platform === 'darwin' ? [`accessibility: ${systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'not allowed'}`, ...helpers] : [])].join('\n')
@@ -229,7 +230,7 @@ async function main(): Promise<void> {
     if (next.language !== old.language) settings?.setTitle(text('Knotch Settings'))
     if (next.language !== old.language || next.showMenuBarIcon !== old.showMenuBarIcon) refreshTray()
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
-    if (String(next.tabs) !== String(old.tabs)) widgets.update()
+    if (String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home)) widgets.update()
     // The system asks for the permission; the keys are taken over once it is given and Knotch restarts.
     if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
     system.update()

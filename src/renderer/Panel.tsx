@@ -2,23 +2,25 @@ import { memo, useEffect, useLayoutEffect, useState, type CSSProperties } from '
 import { useShallow } from 'zustand/react/shallow'
 import { baseName, clock, elapsed, untilReset, usagePercent } from '@shared/format'
 import { expandedSize } from '@shared/geometry'
-import { extraHeight, isActive } from '@shared/phase'
+import { isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { Cross, IconButton, LINGER, Middle, Pill, ProviderIcon, Segments, Spinner, StatusOrb, Swap, Symbol, useFlow } from './parts'
 import { send, useKnotch, useNow, useText } from './state'
-import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
+import { homeTabs, TAB_TITLES, TABS, type TabId } from '@shared/widgets'
+import { Home } from './widgets/Home'
 import { act, SF, TAB_SYMBOLS, VIEWS } from './widgets/Widgets'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
 
+/** The whole of a tab, on its own or in Home. */
+const viewOf = (tab: Exclude<TabId, 'home'>) => (tab === 'agents' ? <Agents /> : VIEWS[tab]())
 const LISTS = [['sessions', 'Sessions'], ['history', 'History']] as const
 export const Panel = memo(function Panel() {
   const t = useText()
-  const { metrics, prefs, pending, extra, fetchingUsage, pinned } = useKnotch(useShallow(({ metrics, prefs, agents, pinned }) => ({
-    metrics, prefs, pinned, pending: agents.pending, extra: extraHeight(agents), fetchingUsage: agents.fetchingUsage
+  const { metrics, prefs, pending, extra, pinned, editing } = useKnotch(useShallow(({ metrics, prefs, agents, pinned, widgets, editingHome }) => ({
+    metrics, prefs, pinned, editing: !!editingHome, pending: agents.pending, extra: panelExtra({ metrics, prefs, agents, widgets, editingHome })
   })))
-  const [history, setHistory] = useState(false)
   const selected = useKnotch(s => s.widgets?.tab ?? 'agents')
   const size = expandedSize(metrics, prefs), request = pending[0]
   const side = (size.width - metrics.notch.width) / 2
@@ -27,7 +29,7 @@ export const Panel = memo(function Panel() {
   // A tab comes from the side where its icon is.
   const [last, setLast] = useState({ tab, way: 0 })
   if (last.tab !== tab) setLast({ tab, way: Math.sign(tabs.indexOf(tab) - tabs.indexOf(last.tab)) })
-  useLayoutEffect(() => () => { setHistory(false); setLast(l => ({ ...l, way: 0 })) }, [])
+  useLayoutEffect(() => () => { setLast(l => ({ ...l, way: 0 })) }, [])
   const capacity = Math.min(Math.max(1, Math.floor((side - 22) / 32)), Math.max(1, Math.ceil(tabs.length / 2)))
   return (
     <div className="relative flex flex-col" style={{ width: size.width, height: size.height + extra }}>
@@ -41,18 +43,7 @@ export const Panel = memo(function Panel() {
       </header>
       <main className="relative min-h-0 flex-1">
         <Swap id={tab} linger={LINGER} className="fade slide absolute inset-0 flex flex-col gap-2 px-[18px] pt-2" style={{ '--way': last.way } as CSSProperties}>
-        {tab !== 'agents' ? VIEWS[tab]() : <>
-        <div className="flex h-[22px] shrink-0 items-center justify-between">
-          <Segments items={LISTS} value={history ? 'history' : 'sessions'} onChange={v => setHistory(v === 'history')} />
-          {prefs.agentUsage && <Cross id={fetchingUsage ? 'busy' : 'idle'}>{fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
-            : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />}</Cross>}
-        </div>
-        <div className="relative min-h-0 flex-1">
-          <Swap id={request?.id ?? (history ? 'history' : 'sessions')} linger={LINGER} className={`fade absolute inset-0 flex flex-col gap-2 ${request ? 'card' : ''}`}>
-            {request ? <Permission request={request} more={pending.length - 1} /> : history ? <HistoryList /> : <><Tools /><Sessions /></>}
-          </Swap>
-        </div>
-        </>}
+        {tab === 'home' ? <Home view={viewOf} editing={editing} /> : viewOf(tab)}
         </Swap>
       </main>
       <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[10px] font-medium">
@@ -60,10 +51,30 @@ export const Panel = memo(function Panel() {
           className={`press group flex h-5 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
           {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full bg-white transition-transform duration-200 ${pinned ? 'translate-x-2' : ''}`} /></span>
         </button>
+        {tab === 'home' && homeTabs(prefs).length > 0 && <button type="button" aria-pressed={editing} onClick={() => send({ type: 'editHome', on: !editing })}
+          className={`press absolute right-[18px] flex h-5 items-center gap-1.5 ${editing ? 'rounded-full bg-accent px-2.5 font-semibold text-black' : 'text-secondary hover:text-white'}`}>
+          {!editing && <SF name="slider.horizontal.3" size={9} />}{t(editing ? 'Done editing' : 'Customize')}</button>}
       </footer>
       <Grip edge="left" /><Grip edge="right" /><Grip edge="bottom" />
     </div>
   )
+})
+
+const Agents = memo(function Agents() {
+  const [history, setHistory] = useState(false), usage = useKnotch(s => s.prefs.agentUsage), fetchingUsage = useKnotch(s => s.agents.fetchingUsage), pending = useKnotch(s => s.agents.pending), request = pending[0]
+  useLayoutEffect(() => () => setHistory(false), [])
+  return <>
+    <div className="flex h-[22px] shrink-0 items-center justify-between">
+      <Segments items={LISTS} value={history ? 'history' : 'sessions'} onChange={v => setHistory(v === 'history')} />
+      {usage && <Cross id={fetchingUsage ? 'busy' : 'idle'}>{fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
+        : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />}</Cross>}
+    </div>
+    <div className="relative min-h-0 flex-1">
+      <Swap id={request?.id ?? (history ? 'history' : 'sessions')} linger={LINGER} className={`fade absolute inset-0 flex flex-col gap-2 ${request ? 'card' : ''}`}>
+        {request ? <Permission request={request} more={pending.length - 1} /> : history ? <HistoryList /> : <><Tools /><Sessions /></>}
+      </Swap>
+    </div>
+  </>
 })
 
 /** What resizes the panel while held: the side borders change the width, the divider the height. */

@@ -1,7 +1,8 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { NowPlaying, WidgetsState } from '@shared/widgets'
+import { shell } from 'electron'
+import type { MediaSource, MediaState, NowPlaying } from '@shared/widgets'
 
 /** Full or partial (`diff`) updates from the stream, accumulated. */
 export function applyLine(payload: Record<string, unknown>, line: string): Record<string, unknown> | null {
@@ -17,25 +18,87 @@ export function nowPlaying(p: Record<string, unknown>): NowPlaying | null {
   if (!text('title')) return null
   const stamp = Date.parse(text('timestamp'))
   return {
-    title: text('title'), artist: text('artist'), album: text('album'), playing: p['playing'] === true,
+    title: text('title'), artist: text('artist'), album: text('album'), playing: !!p['playing'],
     duration: num('duration'), elapsed: num('elapsedTime'), rate: num('playbackRate', 1) || 1, at: Number.isFinite(stamp) ? stamp : Date.now(),
     artwork: text('artworkData') ? `data:${text('artworkMimeType') || 'image/jpeg'};base64,${text('artworkData')}` : undefined
   }
 }
 
+/** Apps with commands of their own, which work whatever macOS elects. */
+const SCRIPTED = ['com.spotify.client', 'com.apple.Music']
+type Command = 'toggle' | 'next' | 'previous'
+const CODES = { toggle: 2, next: 4, previous: 5 }, SEEK = 24
+
+/** One line of the helper: every app with media, in a steady order. A cover comes only when it is new. */
+export function readSources(line: string, before: MediaSource[]): MediaSource[] | null {
+  let message: { type?: string; list?: Record<string, unknown>[] }
+  try { message = JSON.parse(line) } catch { return null }
+  if (message?.type !== 'sources' || !Array.isArray(message.list)) return null
+  const found = message.list.flatMap((p): MediaSource[] => {
+    const track = nowPlaying(p), id = p['id']
+    if (!track || typeof id !== 'string') return []
+    const old = before.find(s => s.id === id), bundle = String(p['bundleIdentifier'] ?? ''), elected = !!p['elected'], can = Array.isArray(p['can']) ? p['can'] : []
+    return [{
+      ...track, artwork: p['sameArtwork'] ? old?.artwork : track.artwork, icon: old?.icon, id, bundle, app: String(p['app'] ?? bundle), path: typeof p['path'] === 'string' ? p['path'] : undefined,
+      elected, control: elected || SCRIPTED.includes(bundle), skips: can.includes(CODES.next) || can.includes(CODES.previous)
+    }]
+  })
+  const place = (s: MediaSource) => { const i = before.findIndex(b => b.id === s.id); return i < 0 ? before.length : i }
+  return found.sort((a, b) => place(a) - place(b))
+}
+/** The same source playing or paused, from the position it has now. */
+export function flip(s: MediaSource, playing: boolean, now = Date.now()): MediaSource {
+  if (s.playing === playing) return s
+  const elapsed = s.elapsed + (s.playing ? Math.max(0, now - s.at) / 1000 * s.rate : 0)
+  return { ...s, playing, elapsed: s.duration ? Math.min(s.duration, elapsed) : elapsed, at: now }
+}
+/** What plays comes first; between equals, the app that gets the media keys. */
+export function mainOf(sources: MediaSource[]): string | undefined {
+  const playing = sources.filter(s => s.playing), from = playing.length ? playing : sources
+  return (from.find(s => s.elected) ?? from[0])?.id
+}
+/** What started or paused since the last time. A sound of a few seconds, such as an app's alert, is not media to announce. */
+export function compareMedia(before: Map<string, string>, sources: MediaSource[]): { heard: Map<string, string>; news?: { source: MediaSource; playing: boolean } } {
+  const heard = new Map<string, string>()
+  let news: { source: MediaSource; playing: boolean } | undefined
+  for (const source of sources) {
+    if (source.duration > 0 && source.duration < 10) continue
+    const track = `${source.title}\n${source.artist}`, was = before.get(source.id)
+    if (source.playing) { heard.set(source.id, track); if (was !== track) news = { source, playing: true } }
+    else if (was !== undefined && !news) news = { source, playing: false }
+  }
+  return { heard, news }
+}
+/** AppleScript for one app, which never starts it. */
+export function scriptFor(bundle: string, command: Command | number): string | null {
+  if (!SCRIPTED.includes(bundle)) return null
+  const what = typeof command === 'number' ? `set player position to ${Math.floor(command)}` : { toggle: 'playpause', next: 'next track', previous: 'previous track' }[command]
+  return `if application id "${bundle}" is running then tell application id "${bundle}" to ${what}`
+}
+
+/** Exit codes of `src/native/media.m`. */
+const UNSUPPORTED = 3, NOT_ELECTED = 4
 /**
- * The system's Now Playing through mediaremote-adapter (BSD-3), the route left since macOS 15.4.
- * The helper only writes when something changes.
+ * What every app has to play, through mediaremote-adapter (BSD-3), the route left since macOS 15.4, and `src/native/media.m`.
+ * The helper only writes when something changes. Where macOS does not list the apps, the adapter's own stream gives the elected one.
  */
 export class Media {
   private child?: ChildProcess
   private failures = 0
   private retry?: NodeJS.Timeout
   private wanted = false
+  private single = false
+  private state: MediaState = { available: true, sources: [] }
+  /** What macOS last said, and what a button asked for until macOS agrees. */
+  private actual: MediaSource[] = []
+  private asked?: { id: string; playing: boolean }
+  private patience?: NodeJS.Timeout
   private script: string
+  private adapter: string
   private framework: string
-  constructor(resources: string, private change: (media: WidgetsState['media']) => void) {
-    this.script = join(resources, 'mediaremote-adapter.pl')
+  constructor(resources: string, private change: (media: MediaState) => void) {
+    this.script = join(resources, 'knotch-media.pl')
+    this.adapter = join(resources, 'mediaremote-adapter.pl')
     this.framework = join(resources, '../Frameworks/MediaRemoteAdapter.framework')
   }
   start(): void {
@@ -43,27 +106,72 @@ export class Media {
     this.wanted = true; this.failures = 0
     this.launch()
   }
+  private show(sources: MediaSource[], available = true): void {
+    this.actual = sources
+    const asked = this.asked
+    if (asked && sources.find(s => s.id === asked.id)?.playing === asked.playing) this.settle()
+    if (this.asked) sources = sources.map(s => s.id === this.asked!.id ? flip(s, this.asked!.playing) : s)
+    this.state = { available, sources, main: mainOf(sources) }
+    this.change(this.state)
+  }
+  private settle(): void { clearTimeout(this.patience); this.asked = undefined }
   private launch(): void {
-    if (!existsSync(this.script) || !existsSync(this.framework)) { this.change({ available: false, now: null }); return }
-    const child = this.child = spawn('/usr/bin/perl', [this.script, this.framework, 'stream', '--debounce=50'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    if (!existsSync(this.adapter) || !existsSync(this.framework)) { this.show([], false); return }
+    const single = this.single ||= !existsSync(this.script)
+    const child = this.child = spawn('/usr/bin/perl', single ? [this.adapter, this.framework, 'stream', '--debounce=50'] : [this.script, this.library, 'stream'], { stdio: ['ignore', 'pipe', 'ignore'] })
     let buffer = '', payload: Record<string, unknown> = {}
     child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
       buffer += chunk
       const lines = buffer.split('\n')
       buffer = lines.pop()!
-      let changed = false
-      for (const line of lines) { const next = applyLine(payload, line); if (next) { payload = next; changed = true } }
-      if (changed) { this.failures = 0; this.change({ available: true, now: nowPlaying(payload) }) }
+      let sources: MediaSource[] | null = null
+      for (const line of lines) {
+        if (!single) { sources = readSources(line, sources ?? this.actual) ?? sources; continue }
+        const next = applyLine(payload, line)
+        if (!next) continue
+        payload = next
+        const track = nowPlaying(payload)
+        sources = track ? [{ ...track, id: '0', app: '', bundle: '', elected: true, control: true, skips: true }] : []
+      }
+      if (sources) { this.failures = 0; this.show(sources) }
     })
     child.on('error', () => {})
-    child.on('close', () => {
+    child.on('close', code => {
       if (this.child !== child || !this.wanted) return
-      if (++this.failures > 6) this.change({ available: false, now: null })
+      if (code === UNSUPPORTED && !single) { this.single = true; this.launch(); return }
+      if (++this.failures > 6) this.show([], false)
       else this.retry = setTimeout(() => this.launch(), Math.min(30000, 2 ** this.failures * 1000))
     })
   }
-  private command(args: string[]): void { execFile('/usr/bin/perl', [this.script, this.framework, ...args], { timeout: 5000 }, () => {}) }
-  send(command: 'toggle' | 'next' | 'previous'): void { this.command(['send', String({ toggle: 2, next: 4, previous: 5 }[command])]) }
-  seek(seconds: number): void { if (Number.isFinite(seconds) && seconds >= 0) this.command(['seek', String(Math.floor(seconds * 1e6))]) }
-  stop(): void { this.wanted = false; clearTimeout(this.retry); this.child?.kill(); this.child = undefined }
+  private get library(): string { return join(this.framework, 'MediaRemoteAdapter') }
+  /** To the app macOS elected, if it still is; otherwise to the app itself, or else it is brought forward. */
+  private command(id: string | undefined, code: number, own: Command | number): void {
+    const source = this.state.sources.find(s => s.id === (id ?? this.state.main))
+    if (!source) return
+    if (this.single) {
+      execFile('/usr/bin/perl', [this.adapter, this.framework, ...(typeof own === 'number' ? ['seek', String(Math.floor(own * 1e6))] : ['send', String(code)])], { timeout: 5000 }, () => {})
+      return
+    }
+    const direct = () => {
+      const script = scriptFor(source.bundle, own)
+      if (!script) this.open(source.id)
+      // Refused in System Settings, or no answer: the app is one click away.
+      else execFile('/usr/bin/osascript', ['-e', script], { timeout: 60000 }, error => { if (error) this.open(source.id) })
+    }
+    if (!source.elected) { direct(); return }
+    execFile('/usr/bin/perl', [this.script, this.library, 'send', source.id, String(code), ...(typeof own === 'number' ? [String(own)] : [])], { timeout: 5000 }, error => { if (error?.code === NOT_ELECTED) direct() })
+  }
+  /** A play or pause shows at once. Without an answer from macOS, what it last said comes back. */
+  send(command: Command, id = this.state.main): void {
+    const source = this.state.sources.find(s => s.id === id)
+    this.command(id, CODES[command], command)
+    if (command !== 'toggle' || !source?.control) return
+    this.settle()
+    this.asked = { id: source.id, playing: !source.playing }
+    this.patience = setTimeout(() => { this.asked = undefined; this.show(this.actual) }, 1500)
+    this.show(this.actual)
+  }
+  seek(seconds: number, id?: string): void { if (Number.isFinite(seconds) && seconds >= 0) this.command(id, SEEK, seconds) }
+  open(id: string): void { const path = this.state.sources.find(s => s.id === id)?.path; if (path) void shell.openPath(path) }
+  stop(): void { this.wanted = false; this.settle(); clearTimeout(this.retry); this.child?.kill(); this.child = undefined }
 }

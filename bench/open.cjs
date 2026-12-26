@@ -18,7 +18,7 @@ if (!process.versions.electron) {
     writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'knotch-opening-test', main: 'open.cjs', version: '0.0.1' }))
     const glide = process.argv.includes('--glide')
     const hover = glide || process.argv.includes('--hover')
-    writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 4, agentPassive: false, agentUsage: false,
+    writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 5, tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], agentPassive: false, agentUsage: false,
       agentProviders: ['codex'], trigger: hover ? 'hover' : 'click', sounds: false, agentNotifyDone: false, agentNotifyWaiting: false }))
     const env = { ...process.env, HOME: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: home,
       XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), KNOTCH_NOTCH: '185x32', KNOTCH_PLAIN: '1' }

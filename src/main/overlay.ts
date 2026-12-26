@@ -2,7 +2,8 @@ import { join } from 'node:path'
 import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
 import { merge } from './prefs'
 import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
-import { extraHeight, liveWing, MAX_ICONS, phaseOf, wingWidth } from '@shared/phase'
+import { homeTabs, type TabId } from '@shared/widgets'
+import { HOME_MOST, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
 import type { Edge, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { keepInPlace } from './mac'
@@ -20,7 +21,7 @@ export class Overlay {
   private bounds: Rectangle = { x: 0, y: 0, width: 0, height: 0 }
   private expanded = false
   private hovering = false
-  private drag: { edge: Edge; x: number; y: number; width: number; height: number } | null = null
+  private drag: { edge: Edge; x: number; y: number; width: number; height: number; block?: TabId; moved?: boolean } | null = null
   private interactive = false
   private fullscreen = false
   private hidden = false
@@ -91,7 +92,7 @@ export class Overlay {
     const unsubscribe = hub.onPatch(patch => {
       const old = prefs
       if (patch.prefs) prefs = patch.prefs
-      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight) this.place()
+      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.tabs) !== String(prefs.tabs)) this.place()
       else if (patch.notice !== undefined || patch.widgets || old !== prefs || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
     })
     this.cleanup = () => {
@@ -128,7 +129,8 @@ export class Overlay {
     const wanted = Math.ceil(Math.max(size.width, widestStrip)) + 2 * SHADOW
     // Matching parity keeps the center pixel aligned on both odd and even screens.
     const width = Math.min(display.bounds.width, wanted + ((wanted ^ display.bounds.width) & 1))
-    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(size.height) + 70 + SHADOW }
+    // Always as tall as Home can get: changing with it, the window would cut the panel while it moves.
+    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(Math.max(size.height + 70, prefs.tabs.includes('home') ? display.bounds.height * HOME_MOST : 0)) + SHADOW }
     if (JSON.stringify(next) !== JSON.stringify(this.bounds) || this.window.getBounds().y !== next.y) this.window.setBounds(next)
     this.bounds = next
     this.refresh()
@@ -139,8 +141,8 @@ export class Overlay {
   private get shape(): Shape {
     const state = this.hub.state
     if (this.geometry?.state === state) return this.geometry.shape
-    const { phase, metrics, agents, prefs } = state
-    const shape = shapeFor(phase, metrics, liveWing(state), prefs, extraHeight(agents), this.hub.state.notice?.style)
+    const { phase, metrics, prefs } = state
+    const shape = shapeFor(phase, metrics, liveWing(state), prefs, panelExtra(state), this.hub.state.notice?.style)
     this.geometry = { state, shape }
     return shape
   }
@@ -167,7 +169,7 @@ export class Overlay {
     this.refresh()
   }
   /** Starts or ends a drag of a border. The cursor is followed from here, as the window resizes under it. */
-  resize(edge: Edge | null): void {
+  resize(edge: Edge | null, block?: TabId): void {
     if (!edge) {
       if (!this.drag) return
       this.drag = null
@@ -175,13 +177,28 @@ export class Overlay {
       this.cursorEntered = false; this.outsideSince = 0; this.lastSample = undefined
       this.hub.set({ resizing: false })
     } else if (this.expanded) {
-      const { metrics, prefs } = this.hub.state, size = expandedSize(metrics, prefs), at = this.cursor()
-      this.drag = { edge, x: at.x, y: at.y, width: size.width, height: size.height - FOOTER }
+      const { metrics, prefs, agents } = this.hub.state, size = expandedSize(metrics, prefs), at = this.cursor()
+      // In Home, the border of the panel is the one of its last tab.
+      const home = this.hub.state.widgets?.tab === 'home' && !agents.pending.length ? homeTabs(prefs) : []
+      const target = edge === 'bottom' ? block ? home.find(t => t === block) : home.at(-1) : undefined
+      if (block && !target) return
+      this.drag = { edge, x: at.x, y: at.y, width: size.width, height: target ? homeBlock(target, metrics, prefs, agents) : size.height - FOOTER, block: target }
       this.hub.set({ resizing: true })
     }
   }
   private dragTo(p: { x: number; y: number }): void {
     const d = this.drag!, old = this.hub.state.prefs
+    // A click on a border chooses nothing.
+    if (!d.moved && p.x === d.x && p.y === d.y) return
+    d.moved = true
+    if (d.block) {
+      const { [d.block]: _, ...rest } = old.homeHeights, height = d.height + p.y - d.y
+      // Close to the height it has on its own, it goes back to that one.
+      const { metrics, agents } = this.hub.state, own = homeBlock(d.block, metrics, { ...old, homeHeights: rest }, agents)
+      const prefs = merge(old, { homeHeights: Math.abs(height - own) <= 6 ? rest : { ...rest, [d.block]: height } })
+      if (prefs.homeHeights[d.block] !== old.homeHeights[d.block]) this.hub.set({ prefs })
+      return
+    }
     // Centered under the notch: both sides move by the same amount, so the dragged one stays under the cursor.
     const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + p.y - d.y) }
       : { expandedWidth: Math.round(d.width + (d.edge === 'left' ? -2 : 2) * (p.x - d.x)) })
@@ -192,7 +209,14 @@ export class Overlay {
     this.resize(null)
     if (this.expanded) this.lastWarmup = Date.now()
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
+    this.editHome(false)
     this.refresh()
+  }
+  /** While on, the panel stays open: it changes size under the cursor, which may end up outside. */
+  editHome(on: boolean): void {
+    if (!!this.hub.state.editingHome === on) return
+    this.cursorEntered = false; this.outsideSince = 0
+    this.hub.set({ editingHome: on && this.expanded })
   }
   toggle(): void { if (this.expanded) { this.pin(false); this.collapse() } else this.expand() }
   describe(): string { const { phase, peeking } = this.hub.state; return peeking ? 'stepped aside' : phase }
@@ -207,7 +231,8 @@ export class Overlay {
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')
     // Back off only after this window has actually received pass-through moves.
     // Near the target and on systems without forwarding, retain the regular fallback.
-    const far = point.y - this.bounds.y > this.bounds.height || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
+    // The room that Home may need below the panel is as far as anywhere else.
+    const far = point.y - this.bounds.y > expandedSize(this.hub.state.metrics, this.hub.state.prefs).height + 70 + SHADOW || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
     if (this.forwarded && !moved && !near && !timing && far && !this.hub.state.peeking) this.quietTicks++
     else this.quietTicks = 0
     const interval = timing || (near && moved) ? NEAR : moved || near ? 16 : this.quietTicks >= 64 ? RESTING : FAR
@@ -257,7 +282,7 @@ export class Overlay {
 
     if (open) {
       if (isInside(this.shape, dx, depth, 8)) { this.cursorEntered = true; this.outsideSince = 0 }
-      else if (this.cursorEntered && !s.pinned) {
+      else if (this.cursorEntered && !s.pinned && !s.editingHome) {
         if (!this.outsideSince) this.outsideSince = now
         if (now - this.outsideSince >= s.prefs.collapseDelay * 1000) { this.outsideSince = 0; this.collapse() }
       } else this.outsideSince = 0

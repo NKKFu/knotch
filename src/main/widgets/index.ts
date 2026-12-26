@@ -4,10 +4,11 @@ import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { app, clipboard, dialog, nativeImage, shell, type WebContents } from 'electron'
-import { emptyWidgets, TABS, type Clip, type Launcher, type TabId, type WidgetAction, type WidgetsState } from '@shared/widgets'
+import { emptyWidgets, homeTabs, TABS, type Clip, type Launcher, type TabId, type WidgetAction, type WidgetsState } from '@shared/widgets'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
-import { Media } from './media'
+import { appIcon } from '../icons'
+import { compareMedia, Media } from './media'
 import { Sampler } from './system'
 import { Clocks } from './time'
 import type { Notice } from '@shared/types'
@@ -33,15 +34,18 @@ export class Widgets {
   private watching?: NodeJS.Timeout
   private lastCopy = ''
   private shell?: ChildProcess
-  private track?: string
+  /** What each source was playing when it was last announced; none before the first reading. */
+  private heard?: Map<string, string>
   private peek?: NodeJS.Timeout
+  /** The start on screen, while its cover may still come. */
+  private playing?: { id: string; artwork?: string; until: number }
   private reading?: NodeJS.Timeout
   private meeting?: NodeJS.Timeout
   private announced = new Set<string>()
 
   constructor(private hub: Hub, private folder: string, private resources: string, ring: (title: string) => void, private collapse: () => void, private post: (notice: Omit<Notice, 'id'>) => void) {
     this.sampler = new Sampler(existsSync(join(resources, 'knotch-events')) ? join(resources, 'knotch-events') : undefined)
-    this.media = new Media(resources, media => { this.set({ media }); this.announce() })
+    this.media = new Media(resources, media => { this.set({ media }); void this.sourceIcons(); this.announce() })
     this.clocks = new Clocks(() => this.state.time, time => this.set({ time }), ring)
     const saved = <T>(name: string): T[] => { const list = readJSON<unknown>(join(folder, name), []); return Array.isArray(list) ? list as T[] : [] }
     this.set({
@@ -50,6 +54,7 @@ export class Widgets {
       launchers: saved<Launcher>('launchers.json').filter(l => typeof l.target === 'string' && typeof l.title === 'string')
     })
     void this.icons()
+    if (this.enabled('home')) this.set({ tab: 'home' })
     this.update()
     // Never asks for anything at launch: only reads what was already allowed.
     if (this.enabled('calendar')) this.readCalendar(true)
@@ -75,17 +80,21 @@ export class Widgets {
   }
   setOpen(open: boolean): void { this.open = open; this.refresh() }
 
+  /** On screen, in its own tab or in Home. */
+  private showing(tab: TabId): boolean {
+    return this.open && (this.state.tab === tab || this.state.tab === 'home' && homeTabs(this.hub.state.prefs).includes(tab))
+  }
   private refresh(): void {
-    const tab = this.open ? this.state.tab : null
-    if (tab === 'system' && !this.sampling) {
+    if (this.showing('system') && !this.sampling) {
       this.sampler.reset()
       const read = async () => {
         const system = await this.sampler.sample()
         if (this.sampling) { this.set({ system }); this.sampling = setTimeout(read, 2000) }
       }
       this.sampling = setTimeout(read, 0)
-    } else if (tab !== 'system') { clearTimeout(this.sampling); this.sampling = undefined }
-    if (tab === 'calendar') this.readCalendar()
+    } else if (!this.showing('system')) { clearTimeout(this.sampling); this.sampling = undefined }
+    // Only the tab itself may ask for the permission.
+    if (this.showing('calendar')) this.readCalendar(this.state.tab !== 'calendar')
   }
 
   private readCalendar(quiet = false): void {
@@ -121,19 +130,35 @@ export class Widgets {
     this.meeting = setTimeout(() => this.plan(), Math.max(1000, (due ? next.start + 120000 : next.start - lead) - now))
   }
 
-  /** The new track, after its cover had time to arrive. */
+  /** Icons of the apps with media, read once for each. */
+  private appIcons = new Map<string, Promise<string | undefined>>()
+  private async sourceIcons(): Promise<void> {
+    await Promise.all(this.state.media.sources.filter(s => s.path && !s.icon).map(async ({ path }) => {
+      if (!this.appIcons.has(path!)) this.appIcons.set(path!, this.icon(path!))
+      const icon = await this.appIcons.get(path!), { media } = this.state
+      if (icon && media.sources.some(s => s.path === path && !s.icon)) this.set({ media: { ...media, sources: media.sources.map(s => s.path === path ? { ...s, icon } : s) } })
+    }))
+  }
+  /** What starts is announced at once, and its cover joins when it comes. A pause waits a moment, as some players report one between tracks. */
   private announce(): void {
-    const now = this.state.media.now, key = now ? `${now.title}\n${now.artist}` : undefined
-    if (!key || key === this.track) return
-    const first = this.track === undefined
-    this.track = key
+    const { sources } = this.state.media
     clearTimeout(this.peek)
-    if (first) return
-    this.peek = setTimeout(() => {
-      const track = this.state.media.now
-      if (!this.hub.state.prefs.musicTrackPeek || !track?.playing || this.open) return
-      this.post({ key: 'music', kind: 'done', style: 'track', title: track.title, detail: track.artist || track.album, image: track.artwork, symbol: 'music.note', tab: 'music', duration: 2.6 })
-    }, 450)
+    if (!this.heard) { this.heard = compareMedia(new Map(), sources).heard; return }
+    const { news } = compareMedia(this.heard, sources), last = this.playing
+    if (news?.playing) this.tell()
+    else if (news) this.peek = setTimeout(() => this.tell(), 100)
+    else if (last && Date.now() < last.until && sources.some(s => s.id === last.id && s.playing && s.artwork && s.artwork !== last.artwork)) this.tell(last.id)
+  }
+  private tell(again?: string): void {
+    const { heard, news } = compareMedia(this.heard!, this.state.media.sources)
+    this.heard = heard
+    const source = again ? this.state.media.sources.find(s => s.id === again) : news?.source
+    this.playing = undefined
+    if (!source || !this.hub.state.prefs.musicTrackPeek || this.open) return
+    const base = { key: 'music', kind: 'done', style: 'track', title: source.title, tab: 'music' } as const
+    if (source.playing) this.playing = { id: source.id, artwork: source.artwork, until: Date.now() + 2000 }
+    this.post(source.playing ? { ...base, detail: source.artist || source.album || source.app, image: source.artwork, symbol: 'music.note', duration: 2.6 }
+      : { ...base, detail: translate(this.hub.state.prefs.language, 'Paused'), symbol: 'pause.fill', duration: 1.8 })
   }
 
   private run(command: string): void {
@@ -176,6 +201,7 @@ export class Widgets {
   private saveLaunchers(launchers: Launcher[]): void { this.set({ launchers }); writeSecure(join(this.folder, 'launchers.json'), JSON.stringify(launchers.map(({ icon: _, ...l }) => l))) }
 
   private async icon(path: string): Promise<string | undefined> {
+    if (process.platform === 'darwin' && path.endsWith('.app')) { const icon = await appIcon(path); if (icon) return icon }
     try { return (await app.getFileIcon(path, { size: 'normal' })).toDataURL() } catch { return undefined }
   }
   private async thumbnail(path: string): Promise<string | undefined> {
@@ -206,8 +232,9 @@ export class Widgets {
       case 'files.discard': this.saveFiles(files.filter(f => !chosen.includes(f.path))); break
       case 'clips.favorite': this.saveClips(clips.map(c => c.id === a.id ? { ...c, favorite: !c.favorite } : c)); break
       case 'tab': if (TABS.includes(a.tab) && (a.tab === 'agents' || this.enabled(a.tab))) { this.set({ tab: a.tab }); this.refresh() } break
-      case 'media': if (['toggle', 'next', 'previous'].includes(a.command)) this.media.send(a.command); break
-      case 'media.seek': this.media.seek(a.seconds); break
+      case 'media': if (['toggle', 'next', 'previous'].includes(a.command)) this.media.send(a.command, a.id); break
+      case 'media.seek': this.media.seek(a.seconds, a.id); break
+      case 'media.open': this.collapse(); this.media.open(a.id); break
       case 'files.add': {
         const added = a.paths.filter(p => typeof p === 'string' && isAbsolute(p) && existsSync(p) && !files.some(f => f.path === p)).map(path => ({ path, name: basename(path) }))
         this.saveFiles([...added, ...files].slice(0, SHELF_LIMIT))

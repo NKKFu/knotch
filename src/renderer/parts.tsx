@@ -115,13 +115,16 @@ export function useFlow<T extends HTMLElement>(order: string[], from: number, re
     const at = new Map<string, Spot>()
     for (const node of host.children) if (node instanceof HTMLElement && node.dataset['flow'] && !node.inert) at.set(node.dataset['flow'], { node, left: node.offsetLeft, top: node.offsetTop })
     before.current = { all: new Set(order), at }
-    if (!old || still()) return
+    // Under a drag, everything follows the cursor at once.
+    if (!old || still() || useKnotch.getState().resizing) return
     const timing = { duration: 320 / Math.max(0.25, useKnotch.getState().prefs.animationSpeed), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     const hidden = { opacity: 0, scale: String(from) }
     for (const [id, { node, left, top }] of at) {
       const was = old.at.get(id)
       if (!was) { if (!old.all.has(id)) node.animate([hidden, {}], timing); continue }
       const x = was.left - left, y = was.top - top
+      // The one being dragged is already where the cursor is.
+      if (node.dataset['held'] !== undefined) continue
       // Added to a move still under way, which goes on from where it is.
       if (x || y) node.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'translate(0, 0)' }], { ...timing, composite: 'add' })
     }

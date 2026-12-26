@@ -1,5 +1,6 @@
-import type { AgentSession, AgentsState, Phase, Prefs } from './types'
-import type { WidgetsState } from './widgets'
+import type { AgentSession, AgentsState, Metrics, Phase, Prefs } from './types'
+import { contentHeight, expandedSize, HOME_GAP } from './geometry'
+import { homeLimit, homeRest, homeTabs, mainSource, type TabId, type WidgetsState } from './widgets'
 
 /** The single precedence rule between states. */
 export function phaseOf(i: { expanded: boolean; hovering: boolean; hasNotice: boolean; hasLive: boolean }): Phase {
@@ -77,10 +78,31 @@ export function liveWing({ agents, prefs, widgets }: { agents: AgentsState; pref
   const wing = wingOf(agents, prefs.agentCompact)
   if (wing) return wing
   if (widgets?.calendar.upcoming && prefs.tabs.includes('calendar')) return MEETING_WING
-  return prefs.musicCompact && prefs.tabs.includes('music') && widgets?.media.now?.playing ? MUSIC_WING : 0
+  return prefs.musicCompact && prefs.tabs.includes('music') && mainSource(widgets?.media)?.playing ? MUSIC_WING : 0
 }
 /** Tool cards do not take space from sessions: the panel grows to fit up to three. */
 export function extraHeight(agents: AgentsState): number {
   if (agents.pending.length || !agents.tools.length) return 0
   return agents.sessions.length < 2 ? 0 : agents.sessions.length === 2 ? 22 : 70
+}
+/** The height of one tab in Home: the one chosen for it, or what it has on its own. */
+export function homeBlock(tab: TabId, metrics: Metrics, prefs: Prefs, agents?: AgentsState): number {
+  const chosen = prefs.homeHeights[tab]
+  if (chosen !== undefined) return homeLimit(tab, chosen)
+  return contentHeight(metrics, prefs) + (tab === 'agents' ? agents ? extraHeight(agents) : 70 : 0)
+}
+/** How much of the screen Home can take. */
+export const HOME_MOST = 0.8
+/** The row of tools to add, shown while customizing Home: a second one when they may not fit. */
+export const homeTray = (prefs: Prefs): number => { const n = homeRest(prefs).length; return n ? n > 5 ? 74 : 42 : 0 }
+/** Home holds whole tabs, one under the other: `wanted` is the height for all of them, `extra` what the panel changes for that, up to most of the screen. */
+export function homeHeight(metrics: Metrics, prefs: Prefs, agents?: AgentsState, editing = false): { wanted: number; extra: number } {
+  const tabs = homeTabs(prefs), one = contentHeight(metrics, prefs), base = expandedSize(metrics, prefs).height
+  const wanted = tabs.length ? tabs.reduce((sum, tab) => sum + homeBlock(tab, metrics, prefs, agents), (tabs.length - 1) * HOME_GAP + (editing ? homeTray(prefs) : 0)) : one
+  return { wanted, extra: Math.min(wanted - one, Math.max(0, (metrics.screen ?? 800) * HOME_MOST - base)) }
+}
+/** What the panel grows over the size chosen for it. */
+export function panelExtra({ metrics, prefs, agents, widgets, editingHome }: { metrics: Metrics; prefs: Prefs; agents: AgentsState; widgets?: WidgetsState; editingHome?: boolean }): number {
+  if (agents.pending.length) return 0
+  return widgets?.tab === 'home' ? homeHeight(metrics, prefs, agents, editingHome).extra : extraHeight(agents)
 }

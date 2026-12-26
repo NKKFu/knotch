@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { defaults } from '@shared/defaults'
 import { INDICATORS, PROVIDERS, type Prefs } from '@shared/types'
-import { TABS } from '@shared/widgets'
+import { HOME_LIMIT, homeLimit, HOME_TABS, TABS, type TabId } from '@shared/widgets'
 import { readJSON, writeSecure } from './files'
 
 const RANGES: Partial<Record<keyof Prefs, [number, number]>> = {
@@ -31,6 +31,8 @@ export function merge(base: Prefs, patch: unknown): Prefs {
   const out = next as unknown as Prefs
   out.agentProviders = [...new Set(out.agentProviders.filter(p => PROVIDERS.includes(p)))]
   out.tabs = TABS.filter(t => t === 'agents' || out.tabs.includes(t))
+  out.home = [...new Set(out.home)].filter(t => HOME_TABS.includes(t)).slice(0, HOME_LIMIT)
+  out.homeHeights = Object.fromEntries(Object.entries(out.homeHeights ?? {}).filter(([t, h]) => HOME_TABS.includes(t as TabId) && Number.isFinite(h)).map(([t, h]) => [t, homeLimit(t as TabId, h)]))
   out.indicators = INDICATORS.filter(i => out.indicators.includes(i))
   out.timeZones = out.timeZones.filter(validZone).slice(0, 8)
   return out
@@ -53,6 +55,8 @@ export class PrefsFile {
     if (saved && saved['collapseDelay'] === old[1]) delete saved['collapseDelay']
     // Tools added later start turned on, like in a new installation.
     if (format < 3 && Array.isArray(saved?.['agentProviders'])) saved['agentProviders'] = [...saved['agentProviders'] as unknown[], ...PROVIDERS.slice(2)]
+    // The Home tab came later and starts turned on.
+    if (format < 5 && Array.isArray(saved?.['tabs'])) saved['tabs'] = ['home', ...saved['tabs'] as unknown[]]
     return merge(defaults(platform), saved)
   }
   schedule(prefs: Prefs): void {
@@ -66,5 +70,5 @@ export class PrefsFile {
     try { this.save(this.pending); this.pending = undefined }
     catch (error) { console.error('Could not save preferences', error) }
   }
-  save(prefs: Prefs): void { writeSecure(this.path, JSON.stringify({ format: 4, ...prefs }, null, 2)) }
+  save(prefs: Prefs): void { writeSecure(this.path, JSON.stringify({ format: 5, ...prefs }, null, 2)) }
 }

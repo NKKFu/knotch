@@ -1,4 +1,4 @@
-import type { WidgetAction, WidgetsState } from './widgets'
+import type { TabId, WidgetAction, WidgetsState } from './widgets'
 export type Phase = 'idle' | 'live' | 'hover' | 'notification' | 'expanded'
 
 export interface Prefs {
@@ -61,6 +61,10 @@ export interface Prefs {
   agentHistoryDays: number
   /** Tabs of the panel; agents is always one. */
   tabs: string[]
+  /** What the Home tab shows, in order. */
+  home: TabId[]
+  /** Heights chosen for the tabs in Home; the others get the height they have on their own. */
+  homeHeights: Partial<Record<TabId, number>>
   timeZones: string[]
   /** System changes shown beside the notch. */
   indicators: string[]
@@ -74,7 +78,8 @@ export interface Prefs {
   soundError: string
 }
 
-export interface Metrics { notch: { width: number; height: number }; physical: boolean }
+/** `screen`: height of the display, which limits how tall the panel gets. */
+export interface Metrics { notch: { width: number; height: number }; physical: boolean; screen?: number }
 
 export type SoundName = 'done' | 'waiting' | 'error'
 export const INDICATORS = ['volume', 'brightness', 'charger', 'lowBattery', 'audioDevice', 'bluetooth', 'microphone', 'camera', 'capsLock']
@@ -171,6 +176,8 @@ export interface Snapshot {
   peeking: boolean
   /** The panel is being dragged by a corner: it follows the cursor without springs. */
   resizing?: boolean
+  /** The Home tab is being customized. */
+  editingHome?: boolean
   widgets?: WidgetsState
   notice: Notice | null
   prefs: Prefs
@@ -195,8 +202,9 @@ export type Decision = 'allow' | 'deny' | 'defer'
 export type Command =
   | { type: 'click' } | { type: 'expand' } | { type: 'collapse' } | { type: 'quit' }
   | { type: 'pin'; on: boolean }
+  | { type: 'editHome'; on: boolean }
   /** Drag of a border: the sides change the width, the bottom the height; `null` releases it. */
-  | { type: 'resize'; edge: Edge | null }
+  | { type: 'resize'; edge: Edge | null; /** The tab in Home above the line being dragged. */ block?: TabId }
   | { type: 'widget'; action: WidgetAction }
   | { type: 'openSettings'; pane?: string }
   | { type: 'decide'; id: string; decision: Decision }

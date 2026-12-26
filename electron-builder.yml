@@ -28,7 +28,7 @@ mac:
   category: public.app-category.developer-tools
   extendInfo:
     LSUIElement: true
-    NSAppleEventsUsageDescription: Knotch selects the terminal tab of the session you click.
+    NSAppleEventsUsageDescription: Knotch selects the terminal tab of the session you click, and plays or pauses Spotify and Music.
     NSCalendarsFullAccessUsageDescription: Knotch shows your next events in the Calendar tab.
     NSRemindersFullAccessUsageDescription: Knotch shows today's reminders in the Calendar tab.
 win:
