@@ -1,5 +1,5 @@
 import { contentHeight, HOME_GAP, INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
-import { liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
+import { homeTray, liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
 import { applyLine, compareMedia, flip, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
@@ -8,7 +8,7 @@ import { Clocks } from '../src/main/widgets/time'
 import { merge } from '../src/main/prefs'
 import { parseNotice } from '../src/main/system-events'
 import { defaults } from '../src/shared/defaults'
-import { emptyWidgets, homeTabs } from '../src/shared/widgets'
+import { emptyWidgets, homeRest, homeTabs } from '../src/shared/widgets'
 
 describe('system readings', () => {
   it('parses memory, network and battery', () => {
@@ -116,6 +116,10 @@ describe('tab preferences', () => {
     expect(p.homeHeights).toEqual({ music: 148, calendar: 300 })
     const extra = (prefs: typeof p) => panelExtra({ metrics, prefs, agents: emptyAgents(), widgets: { ...emptyWidgets(), tab: 'home' } })
     expect(extra(p)).toBe(148 + 300 + HOME_GAP - one)
+    // Customizing it makes room for the tools to add.
+    const editing = panelExtra({ metrics, prefs: p, agents: emptyAgents(), widgets: { ...emptyWidgets(), tab: 'home' }, editingHome: true })
+    expect(homeRest(p)).not.toContain('music')
+    expect(editing).toBe(extra(p) + homeTray(p))
     // Lower than a tab of its own, the panel gets shorter.
     expect(extra(merge(base, { home: ['calendar'], homeHeights: { calendar: 100 } }))).toBe(100 - one)
   })

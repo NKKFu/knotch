@@ -176,6 +176,8 @@ export interface Snapshot {
   peeking: boolean
   /** The panel is being dragged by a corner: it follows the cursor without springs. */
   resizing?: boolean
+  /** The Home tab is being customized. */
+  editingHome?: boolean
   widgets?: WidgetsState
   notice: Notice | null
   prefs: Prefs
@@ -200,6 +202,7 @@ export type Decision = 'allow' | 'deny' | 'defer'
 export type Command =
   | { type: 'click' } | { type: 'expand' } | { type: 'collapse' } | { type: 'quit' }
   | { type: 'pin'; on: boolean }
+  | { type: 'editHome'; on: boolean }
   /** Drag of a border: the sides change the width, the bottom the height; `null` releases it. */
   | { type: 'resize'; edge: Edge | null; /** The tab in Home above the line being dragged. */ block?: TabId }
   | { type: 'widget'; action: WidgetAction }

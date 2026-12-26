@@ -18,9 +18,9 @@ import { connect, send, useKnotch, useNow, useText } from './state'
 import { Surface } from './Surface'
 
 function Overlay() {
-  const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, widgets }) => ({
+  const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, editingHome, widgets }) => ({
     phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
-    extra: panelExtra({ metrics, prefs, agents, widgets }), pending: agents.pending.length > 0
+    extra: panelExtra({ metrics, prefs, agents, widgets, editingHome }), pending: agents.pending.length > 0
   })))
   const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !agentWing ? said(notice) : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
   const panel = shapeFor('expanded', metrics, 0, prefs, extra)

@@ -160,6 +160,7 @@ async function main(): Promise<void> {
       case 'expand': overlay.expand(); break
       case 'collapse': overlay.collapse(); break
       case 'pin': overlay.pin(c.on); break
+      case 'editHome': overlay.editHome(c.on === true); break
       case 'resize':
         if (c.edge !== null && !['left', 'right', 'bottom'].includes(c.edge)) break
         overlay.resize(c.edge, c.block)
@@ -173,7 +174,7 @@ async function main(): Promise<void> {
       case 'playSound': playSound(c.name); break
       case 'refreshUsage': void agents.refreshUsage(); break
       case 'clearHistory': store.clearHistory(); break
-      case 'widget': widgets.handle(c.action); break
+      case 'widget': if (c.action.kind === 'tab') overlay.editHome(false); widgets.handle(c.action); break
       case 'diagnostics': void clipboard.writeText(diagnostics()); break
       case 'permission': if (process.platform === 'darwin' && ['Accessibility', 'Calendars', 'Reminders'].includes(c.pane)) void shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?Privacy_${c.pane}`); break
       case 'quit': app.quit()

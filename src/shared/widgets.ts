@@ -5,6 +5,8 @@ export const TAB_TITLES: Record<TabId, string> = { home: 'Home', agents: 'Agents
 /** What the Home tab can hold, up to four at a time. */
 export const HOME_TABS: readonly TabId[] = TABS.filter(t => t !== 'home')
 export const HOME_LIMIT = 4
+/** What can still be added, in the order of the tabs. */
+export const homeRest = ({ home, tabs }: { home: TabId[]; tabs: string[] }): TabId[] => HOME_TABS.filter(id => (id === 'agents' || tabs.includes(id)) && !home.includes(id))
 /** The least each one needs to be of use. */
 const HOME_LEAST: Partial<Record<TabId, number>> = { agents: 140, music: 148, system: 130, files: 148, time: 124 }
 export const homeLimit = (tab: TabId, height: number): number => Math.round(Math.min(480, Math.max(HOME_LEAST[tab] ?? 96, height)))

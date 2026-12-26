@@ -129,7 +129,7 @@ export class Overlay {
     const wanted = Math.ceil(Math.max(size.width, widestStrip)) + 2 * SHADOW
     // Matching parity keeps the center pixel aligned on both odd and even screens.
     const width = Math.min(display.bounds.width, wanted + ((wanted ^ display.bounds.width) & 1))
-    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(size.height + Math.max(70, prefs.tabs.includes('home') ? homeHeight(metrics, prefs).extra : 0)) + SHADOW }
+    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(size.height + Math.max(70, prefs.tabs.includes('home') ? homeHeight(metrics, prefs, undefined, true).extra : 0)) + SHADOW }
     if (JSON.stringify(next) !== JSON.stringify(this.bounds) || this.window.getBounds().y !== next.y) this.window.setBounds(next)
     this.bounds = next
     this.refresh()
@@ -205,8 +205,10 @@ export class Overlay {
     this.resize(null)
     if (this.expanded) this.lastWarmup = Date.now()
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
+    this.editHome(false)
     this.refresh()
   }
+  editHome(on: boolean): void { if (!!this.hub.state.editingHome !== on) this.hub.set({ editingHome: on && this.expanded }) }
   toggle(): void { if (this.expanded) { this.pin(false); this.collapse() } else this.expand() }
   describe(): string { const { phase, peeking } = this.hub.state; return peeking ? 'stepped aside' : phase }
   /** Kept open by the panel's switch, until it is clicked again. */

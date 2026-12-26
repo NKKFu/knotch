@@ -115,7 +115,8 @@ export function useFlow<T extends HTMLElement>(order: string[], from: number, re
     const at = new Map<string, Spot>()
     for (const node of host.children) if (node instanceof HTMLElement && node.dataset['flow'] && !node.inert) at.set(node.dataset['flow'], { node, left: node.offsetLeft, top: node.offsetTop })
     before.current = { all: new Set(order), at }
-    if (!old || still()) return
+    // Under a drag, everything follows the cursor at once.
+    if (!old || still() || useKnotch.getState().resizing) return
     const timing = { duration: 320 / Math.max(0.25, useKnotch.getState().prefs.animationSpeed), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     const hidden = { opacity: 0, scale: String(from) }
     for (const [id, { node, left, top }] of at) {
@@ -149,6 +150,7 @@ export function Segments<T extends string>({ items, value, onChange }: { items: 
   useLayoutEffect(() => {
     const on = box.current!.querySelector<HTMLElement>('[aria-selected=true]')
     if (on) Object.assign(thumb.current!.style, { left: on.offsetLeft + 'px', width: on.offsetWidth + 'px' })
+    thumb.current!.style.opacity = on ? '' : '0'
   }, [value, language])
   return (
     <div ref={box} role="tablist" className="relative flex shrink-0 gap-0.5">

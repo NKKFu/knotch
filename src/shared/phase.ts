@@ -1,6 +1,6 @@
 import type { AgentSession, AgentsState, Metrics, Phase, Prefs } from './types'
 import { contentHeight, expandedSize, HOME_GAP } from './geometry'
-import { homeLimit, homeTabs, mainSource, type TabId, type WidgetsState } from './widgets'
+import { homeLimit, homeRest, homeTabs, mainSource, type TabId, type WidgetsState } from './widgets'
 
 /** The single precedence rule between states. */
 export function phaseOf(i: { expanded: boolean; hovering: boolean; hasNotice: boolean; hasLive: boolean }): Phase {
@@ -91,14 +91,16 @@ export function homeBlock(tab: TabId, metrics: Metrics, prefs: Prefs, agents?: A
   if (chosen !== undefined) return homeLimit(tab, chosen)
   return contentHeight(metrics, prefs) + (tab === 'agents' ? agents ? extraHeight(agents) : 70 : 0)
 }
+/** The row of tools to add, shown while customizing Home: a second one when they may not fit. */
+export const homeTray = (prefs: Prefs): number => { const n = homeRest(prefs).length; return n ? n > 5 ? 74 : 42 : 0 }
 /** Home holds whole tabs, one under the other: `wanted` is the height for all of them, `extra` what the panel changes for that, up to most of the screen. */
-export function homeHeight(metrics: Metrics, prefs: Prefs, agents?: AgentsState): { wanted: number; extra: number } {
+export function homeHeight(metrics: Metrics, prefs: Prefs, agents?: AgentsState, editing = false): { wanted: number; extra: number } {
   const tabs = homeTabs(prefs), one = contentHeight(metrics, prefs), base = expandedSize(metrics, prefs).height
-  const wanted = tabs.length ? tabs.reduce((sum, tab) => sum + homeBlock(tab, metrics, prefs, agents), (tabs.length - 1) * HOME_GAP) : one
+  const wanted = tabs.length ? tabs.reduce((sum, tab) => sum + homeBlock(tab, metrics, prefs, agents), (tabs.length - 1) * HOME_GAP + (editing ? homeTray(prefs) : 0)) : one
   return { wanted, extra: Math.min(wanted - one, Math.max(0, (metrics.screen ?? 800) * 0.8 - base)) }
 }
 /** What the panel grows over the size chosen for it. */
-export function panelExtra({ metrics, prefs, agents, widgets }: { metrics: Metrics; prefs: Prefs; agents: AgentsState; widgets?: WidgetsState }): number {
+export function panelExtra({ metrics, prefs, agents, widgets, editingHome }: { metrics: Metrics; prefs: Prefs; agents: AgentsState; widgets?: WidgetsState; editingHome?: boolean }): number {
   if (agents.pending.length) return 0
-  return widgets?.tab === 'home' ? homeHeight(metrics, prefs, agents).extra : extraHeight(agents)
+  return widgets?.tab === 'home' ? homeHeight(metrics, prefs, agents, editingHome).extra : extraHeight(agents)
 }

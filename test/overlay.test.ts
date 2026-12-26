@@ -44,6 +44,15 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
   })
   afterEach(() => { overlay.stop(); vi.useRealTimers(); vi.unstubAllEnvs() })
 
+  it('stops customizing Home once the panel closes', () => {
+    overlay.expand()
+    overlay.editHome(true)
+    expect(hub.state.editingHome).toBe(true)
+    overlay.collapse()
+    expect(hub.state.editingHome).toBe(false)
+    overlay.editHome(true)
+    expect(hub.state.editingHome).toBe(false)
+  })
   it('drags one tab in Home at a time, and a click on its line changes nothing', async () => {
     const { emptyWidgets } = await import('../src/shared/widgets')
     hub.set({ widgets: { ...emptyWidgets(), tab: 'home' }, prefs: { ...hub.state.prefs, home: ['music', 'calendar'] } })
