@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.5](https://github.com/NKKFu/knotch/releases/tag/v0.4.5) — 2026-12-26
+
+- Stopping a Codex conversation that runs in the cloud or on another computer now ends it in Knotch too. The app's log was read for replies that end, not for ones you stop.
+- A command that was running when you stop a local Codex reply no longer marks the next reply as still running.
+- Agents beside the notch, sessions, files, clips, reminders and shortcuts now slide to their place and fade in and out. Tabs, notices, summaries, status rings, covers and buttons cross into the next one instead of switching at once.
+
 ## [0.4.4](https://github.com/NKKFu/knotch/releases/tag/v0.4.4) — 2026-12-26
 
 - Made every notice a single line where the activity sits, without the card, its shadow and colored edge, and kept agents visible while any of them shows.

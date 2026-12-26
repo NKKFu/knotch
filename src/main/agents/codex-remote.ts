@@ -37,6 +37,8 @@ export function parseSignal(line: string): Signal | null {
       : status === 'interrupted' ? 'interrupted' : status === 'failed' ? 'failed' : null
     return state && signal(state, field(text, 'conversationId'), field(text, 'latestTurnId'))
   }
+  // Stopped from this app. Nothing else in the log says that the turn is over.
+  if (text.startsWith('Sending turn interrupt ')) return signal('interrupted', field(text, 'threadId'), field(text, 'turnId'))
   // A turn sent from this Mac, then the steps streamed back from the other computer.
   if (text.startsWith('Reasoning summary turn-start ')) return signal('running', field(text, 'conversationId'))
   if (text.startsWith('Reasoning summary item ')) return signal('running', field(text, 'threadId'), field(text, 'turnId'))
@@ -57,13 +59,15 @@ function turnStart(turn: string | undefined, seen: number): number {
   return Math.min(seen, parseInt(turn.slice(0, 8) + turn.slice(9, 13), 16))
 }
 
+/** A step can still arrive this long after a stop. One that comes later means that the stop did not work. */
+const LATE = 10000
 /** Older than this, a state in the log says nothing about now. */
 const FRESH = 20 * 60000
 
 export class CodexRemoteWatcher {
   private tails = new Map<string, LineTail>()
   private waiting: Signal[] = []
-  private finished = new Map<string, string>()
+  private finished = new Map<string, { turn: string; until: number }>()
   private cloud = new Set<string>()
   private stamp = ''
   private timer?: NodeJS.Timeout
@@ -146,8 +150,9 @@ export class CodexRemoteWatcher {
 
   private send({ thread, turn, state, time }: Signal, row: Record<string, unknown>): void {
     // A step that arrives after the end of its own turn does not restart it.
-    if (state === 'running' && turn && this.finished.get(thread) === turn) return
-    if (state !== 'running' && turn) this.finished.set(thread, turn)
+    const over = this.finished.get(thread)
+    if (state === 'running' && turn && over?.turn === turn && time < over.until) return
+    if (state !== 'running' && turn) this.finished.set(thread, { turn, until: state === 'interrupted' ? time + LATE : Infinity })
     const base = {
       provider: 'codex', sessionID: thread, origin: 'passive', host: String(row['host_id']),
       cwd: typeof row['cwd'] === 'string' && row['cwd'] ? row['cwd'] : undefined
