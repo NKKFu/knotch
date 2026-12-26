@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.4.5](https://github.com/NKKFu/knotch/releases/tag/v0.4.5) — 2026-12-26
 
 - Stopping a Codex conversation that runs in the cloud or on another computer now ends it in Knotch too. The app's log was read for replies that end, not for ones you stop.
 - A command that was running when you stop a local Codex reply no longer marks the next reply as still running.
