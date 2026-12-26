@@ -1,5 +1,5 @@
 import type { AgentSession, AgentsState, Phase, Prefs } from './types'
-import type { WidgetsState } from './widgets'
+import { mainSource, type WidgetsState } from './widgets'
 
 /** The single precedence rule between states. */
 export function phaseOf(i: { expanded: boolean; hovering: boolean; hasNotice: boolean; hasLive: boolean }): Phase {
@@ -77,7 +77,7 @@ export function liveWing({ agents, prefs, widgets }: { agents: AgentsState; pref
   const wing = wingOf(agents, prefs.agentCompact)
   if (wing) return wing
   if (widgets?.calendar.upcoming && prefs.tabs.includes('calendar')) return MEETING_WING
-  return prefs.musicCompact && prefs.tabs.includes('music') && widgets?.media.now?.playing ? MUSIC_WING : 0
+  return prefs.musicCompact && prefs.tabs.includes('music') && mainSource(widgets?.media)?.playing ? MUSIC_WING : 0
 }
 /** Tool cards do not take space from sessions: the panel grows to fit up to three. */
 export function extraHeight(agents: AgentsState): number {

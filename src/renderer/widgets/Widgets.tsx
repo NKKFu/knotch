@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, Inbox, LayoutGrid, Link2, Lock, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
+import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, Inbox, LayoutGrid, Link2, Lock, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
-import type { Count, ShelfFile, SystemSample, TabId, WidgetAction } from '@shared/widgets'
+import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
 import { Cross, LINGER, Segments, Swap, useFlow } from '../parts'
 import { send, useKnotch, useNow, useText } from '../state'
 
@@ -10,7 +10,7 @@ export const act = (action: WidgetAction) => send({ type: 'widget', action })
 /** The system's symbols, with a line icon where there are none. */
 const FALLBACK: Record<string, typeof Play> = {
   'music.note': Music2, sparkles: Sparkles, 'gauge.with.dots.needle.50percent': Gauge, tray: Inbox, calendar: CalendarDays, timer: Timer, 'square.grid.2x2': LayoutGrid, 'doc.on.clipboard': ClipboardList, terminal: TerminalIcon, 'stop.fill': Square, circle: Circle,
-  'backward.fill': SkipBack, 'forward.fill': SkipForward, 'pause.fill': Pause, 'play.fill': Play, waveform: AudioLines, 'arrow.down': ArrowDown, 'arrow.up': ArrowUp, xmark: X, 'xmark.circle.fill': X,
+  'backward.fill': SkipBack, 'forward.fill': SkipForward, 'pause.fill': Pause, 'play.fill': Play, waveform: AudioLines, 'arrow.down': ArrowDown, 'arrow.up': ArrowUp, 'arrow.up.right': ArrowUpRight, xmark: X, 'xmark.circle.fill': X,
   'arrow.counterclockwise': RotateCcw, 'forward.end.fill': SkipForward, plus: Plus, 'video.fill': Video, magnifyingglass: Search, star: Star, 'star.fill': Star, trash: Trash2, link: Link2,
   'dot.radiowaves.left.and.right': Radio, eye: Eye, internaldrive: HardDrive, 'checkmark.circle': CheckCircle2, 'text.alignleft': Text, globe: Globe, 'wand.and.stars': Wand2,
   'arrow.down.to.line': ArrowDownToLine, lock: Lock, 'exclamationmark.triangle': TriangleAlert
@@ -68,37 +68,60 @@ export function useAccent(artwork: string | undefined): string {
   }, [artwork])
   return accent
 }
+/** Every app with media: a click shows it, and its button plays or pauses it, or opens the app where that is not possible. */
+function Sources({ sources, chosen, choose }: { sources: MediaSource[]; chosen: string; choose: (id: string) => void }) {
+  const t = useText(), box = useFlow<HTMLDivElement>(sources.map(s => s.id), 0.96)
+  return (
+    <div ref={box} role="group" aria-label={t('Playing on this Mac')} className="relative flex max-h-[146px] w-[186px] shrink-0 flex-col gap-1 self-center overflow-y-auto">
+      {sources.map(s => (
+        <div key={s.id} data-flow={s.id} className={`tint flex h-[42px] shrink-0 items-center rounded-xl pr-1 ${s.id === chosen ? 'bg-white/12' : 'hover:bg-white/6'}`}>
+          <button type="button" aria-pressed={s.id === chosen} title={[s.title, s.app].filter(Boolean).join(' · ')} onClick={() => choose(s.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left">
+            {s.icon ? <img src={s.icon} alt="" draggable={false} className="size-[24px] shrink-0" /> : <span className="grid size-[24px] shrink-0 place-items-center text-secondary"><SF name="music.note" size={14} /></span>}
+            <span className="min-w-0 flex-1"><span className={`tint block truncate text-[12px] font-medium ${s.playing ? '' : 'text-secondary'}`}>{s.title}</span><span className="block truncate text-[10.5px] text-tertiary">{s.app}</span></span>
+          </button>
+          {s.control ? <IconButton symbol={s.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={12} onClick={() => act({ kind: 'media', command: 'toggle', id: s.id })} />
+            : <IconButton symbol="arrow.up.right" label="Open the app" size={11} onClick={() => act({ kind: 'media.open', id: s.id })} />}
+        </div>
+      ))}
+    </div>
+  )
+}
 const Music = memo(function Music() {
-  const media = useKnotch(s => s.widgets!.media), now = useNow(500), track = media.now, t = useText()
+  const media = useKnotch(s => s.widgets!.media), now = useNow(500), t = useText(), [chosen, choose] = useState<string>()
+  const track = media.sources.find(s => s.id === chosen) ?? mainSource(media)
   const [dragging, setDragging] = useState<number | null>(null), [wide, setWide] = useState(0)
   const prefs = useKnotch(s => s.prefs), cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor
   if (!media.available) return <Hint symbol="exclamationmark.triangle" title="Media unavailable" note="macOS refused access to what is playing. Restart Knotch to try again." />
   if (!track) return <Hint symbol="music.note" title="Nothing playing" note="Play something in Spotify, Apple Music or your browser." />
   const position = dragging ?? Math.min(track.duration || Infinity, track.elapsed + (track.playing ? Math.max(0, now - track.at) / 1000 * track.rate : 0))
+  const press = (command: 'toggle' | 'next' | 'previous') => { choose(track.id); act({ kind: 'media', command, id: track.id }) }
   const ratio = track.artwork && wide > 1.25 ? Math.min(16 / 9, wide) : 0, side = ratio ? 138 * 0.82 : 138
   return (
     <div className="flex min-h-0 flex-1 items-center gap-5">
       <span className="relative shrink-0 overflow-hidden rounded-2xl bg-fill-strong" style={{ transition: 'width .3s, height .3s, box-shadow .5s', width: ratio ? side * ratio : side, height: side, boxShadow: `0 0 36px color-mix(in srgb, ${accent} 28%, transparent)` }}>
-        <Swap id={track.artwork ? track.title : ''} linger={LINGER} className="fade absolute inset-0 grid place-items-center">{track.artwork ? <img src={track.artwork} alt="" draggable={false} onLoad={e => setWide(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} className="size-full object-cover" />
+        <Swap id={track.artwork ? `${track.id}/${track.title}` : ''} linger={LINGER} className="fade absolute inset-0 grid place-items-center">{track.artwork ? <img src={track.artwork} alt="" draggable={false} onLoad={e => setWide(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} className="size-full object-cover" />
           : <SF name="music.note" size={55} className="text-secondary" />}</Swap>
       </span>
       <div className="flex h-[146px] min-w-0 flex-1 flex-col justify-between py-1">
         <div className="flex items-start gap-2.5">
-          <div className="min-w-0 flex-1"><Cross id={`${track.title}/${track.artist}`}><strong className="block truncate text-[17px] font-semibold">{track.title}</strong><span className="block truncate text-[13px] text-secondary">{track.artist || track.album}</span></Cross></div>
+          <div className="min-w-0 flex-1"><Cross id={`${track.id}/${track.title}/${track.artist}`}><strong className="block truncate text-[17px] font-semibold">{track.title}</strong><span className="block truncate text-[13px] text-secondary">{track.artist || track.album}</span></Cross></div>
           <span className="pt-[3px]" style={{ color: accent, transition: 'color .4s' }}><Cross id={track.playing ? 'on' : 'off'} className="pop grid place-items-center"><SF name={track.playing ? 'waveform' : 'pause.fill'} size={18} /></Cross></span>
         </div>
         <div>
-          <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1)}
-            onChange={e => setDragging(Number(e.target.value))} onPointerUp={() => { if (dragging !== null) act({ kind: 'media.seek', seconds: dragging }); setDragging(null) }}
+          <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1) || !track.control}
+            onChange={e => setDragging(Number(e.target.value))} onPointerUp={() => { if (dragging !== null) { choose(track.id); act({ kind: 'media.seek', seconds: dragging, id: track.id }) } setDragging(null) }}
             className="scrubber block w-full" style={{ '--fill': `${track.duration ? position / track.duration * 100 : 0}%`, '--accent': accent } as React.CSSProperties} />
           <div className="flex justify-between text-[10.5px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
         </div>
-        <div className="flex items-center justify-center gap-[18px]">
-          <IconButton symbol="backward.fill" label="Previous" size={17} onClick={() => act({ kind: 'media', command: 'previous' })} />
-          <IconButton symbol={track.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={22} onClick={() => act({ kind: 'media', command: 'toggle' })} />
-          <IconButton symbol="forward.fill" label="Next" size={17} onClick={() => act({ kind: 'media', command: 'next' })} />
+        <div className="flex h-[46px] items-center justify-center gap-[18px]">
+          {track.control ? <>
+            <IconButton symbol="backward.fill" label="Previous" size={17} disabled={!track.skips} onClick={() => press('previous')} />
+            <IconButton symbol={track.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={22} onClick={() => press('toggle')} />
+            <IconButton symbol="forward.fill" label="Next" size={17} disabled={!track.skips} onClick={() => press('next')} />
+          </> : <Pill onClick={() => act({ kind: 'media.open', id: track.id })}>{`${t('Go to')} ${track.app}`}</Pill>}
         </div>
       </div>
+      {media.sources.length > 1 && <Sources sources={media.sources} chosen={track.id} choose={choose} />}
     </div>
   )
 })

@@ -7,7 +7,7 @@ import { app, clipboard, dialog, nativeImage, shell, type WebContents } from 'el
 import { emptyWidgets, TABS, type Clip, type Launcher, type TabId, type WidgetAction, type WidgetsState } from '@shared/widgets'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
-import { Media } from './media'
+import { compareMedia, Media } from './media'
 import { Sampler } from './system'
 import { Clocks } from './time'
 import type { Notice } from '@shared/types'
@@ -33,7 +33,8 @@ export class Widgets {
   private watching?: NodeJS.Timeout
   private lastCopy = ''
   private shell?: ChildProcess
-  private track?: string
+  /** What each source was playing when it was last announced; none before the first reading. */
+  private heard?: Map<string, string>
   private peek?: NodeJS.Timeout
   private reading?: NodeJS.Timeout
   private meeting?: NodeJS.Timeout
@@ -41,7 +42,7 @@ export class Widgets {
 
   constructor(private hub: Hub, private folder: string, private resources: string, ring: (title: string) => void, private collapse: () => void, private post: (notice: Omit<Notice, 'id'>) => void) {
     this.sampler = new Sampler(existsSync(join(resources, 'knotch-events')) ? join(resources, 'knotch-events') : undefined)
-    this.media = new Media(resources, media => { this.set({ media }); this.announce() })
+    this.media = new Media(resources, media => { this.set({ media }); void this.sourceIcons(); this.announce() })
     this.clocks = new Clocks(() => this.state.time, time => this.set({ time }), ring)
     const saved = <T>(name: string): T[] => { const list = readJSON<unknown>(join(folder, name), []); return Array.isArray(list) ? list as T[] : [] }
     this.set({
@@ -121,18 +122,26 @@ export class Widgets {
     this.meeting = setTimeout(() => this.plan(), Math.max(1000, (due ? next.start + 120000 : next.start - lead) - now))
   }
 
-  /** The new track, after its cover had time to arrive. */
+  /** Icons of the apps with media, read once for each. */
+  private appIcons = new Map<string, Promise<string | undefined>>()
+  private async sourceIcons(): Promise<void> {
+    await Promise.all(this.state.media.sources.filter(s => s.path && !s.icon).map(async ({ path }) => {
+      if (!this.appIcons.has(path!)) this.appIcons.set(path!, this.icon(path!))
+      const icon = await this.appIcons.get(path!), { media } = this.state
+      if (icon && media.sources.some(s => s.path === path && !s.icon)) this.set({ media: { ...media, sources: media.sources.map(s => s.path === path ? { ...s, icon } : s) } })
+    }))
+  }
+  /** What started or paused, once the cover had time to arrive and a change of track is over. */
   private announce(): void {
-    const now = this.state.media.now, key = now ? `${now.title}\n${now.artist}` : undefined
-    if (!key || key === this.track) return
-    const first = this.track === undefined
-    this.track = key
+    if (!this.heard) { this.heard = compareMedia(new Map(), this.state.media.sources).heard; return }
     clearTimeout(this.peek)
-    if (first) return
     this.peek = setTimeout(() => {
-      const track = this.state.media.now
-      if (!this.hub.state.prefs.musicTrackPeek || !track?.playing || this.open) return
-      this.post({ key: 'music', kind: 'done', style: 'track', title: track.title, detail: track.artist || track.album, image: track.artwork, symbol: 'music.note', tab: 'music', duration: 2.6 })
+      const { heard, news } = compareMedia(this.heard!, this.state.media.sources)
+      this.heard = heard
+      if (!news || !this.hub.state.prefs.musicTrackPeek || this.open) return
+      const { source } = news, base = { key: 'music', kind: 'done', style: 'track', title: source.title, tab: 'music' } as const
+      this.post(news.playing ? { ...base, detail: source.artist || source.album || source.app, image: source.artwork, symbol: 'music.note', duration: 2.6 }
+        : { ...base, detail: translate(this.hub.state.prefs.language, 'Paused'), symbol: 'pause.fill', duration: 1.8 })
     }, 450)
   }
 
@@ -206,8 +215,9 @@ export class Widgets {
       case 'files.discard': this.saveFiles(files.filter(f => !chosen.includes(f.path))); break
       case 'clips.favorite': this.saveClips(clips.map(c => c.id === a.id ? { ...c, favorite: !c.favorite } : c)); break
       case 'tab': if (TABS.includes(a.tab) && (a.tab === 'agents' || this.enabled(a.tab))) { this.set({ tab: a.tab }); this.refresh() } break
-      case 'media': if (['toggle', 'next', 'previous'].includes(a.command)) this.media.send(a.command); break
-      case 'media.seek': this.media.seek(a.seconds); break
+      case 'media': if (['toggle', 'next', 'previous'].includes(a.command)) this.media.send(a.command, a.id); break
+      case 'media.seek': this.media.seek(a.seconds, a.id); break
+      case 'media.open': this.collapse(); this.media.open(a.id); break
       case 'files.add': {
         const added = a.paths.filter(p => typeof p === 'string' && isAbsolute(p) && existsSync(p) && !files.some(f => f.path === p)).map(path => ({ path, name: basename(path) }))
         this.saveFiles([...added, ...files].slice(0, SHELF_LIMIT))

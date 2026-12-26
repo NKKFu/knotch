@@ -1,3 +1,4 @@
+import { mainSource } from '@shared/widgets'
 import { Activity, memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
@@ -154,7 +155,7 @@ function Activity_({ wing, metrics, below, trailing, children }: { wing: number;
 }
 /** Without agents to show: the meeting about to start, or the music playing. */
 function Ambient() {
-  const metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => s.widgets?.media.now)
+  const metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => mainSource(s.widgets?.media))
   const cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor, now = useNow(1000)
   const soon = !!meeting && prefs.tabs.includes('calendar')
   const content = () => {

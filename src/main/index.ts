@@ -182,7 +182,7 @@ async function main(): Promise<void> {
   /** Facts about this installation, without paths, names or anything that was copied or played. */
   function diagnostics(): string {
     const { version, platform, prefs, metrics, agents: a } = hub.state
-    const helpers = ['knotch-calendar', 'knotch-events', 'mediaremote-adapter.pl'].map(f => `${f}: ${existsSync(join(resources, f)) ? 'ok' : 'missing'}`)
+    const helpers = ['knotch-calendar', 'knotch-events', 'knotch-media.pl', 'mediaremote-adapter.pl'].map(f => `${f}: ${existsSync(join(resources, f)) ? 'ok' : 'missing'}`)
     return [`Knotch Desktop ${version} · ${platform} ${process.getSystemVersion()} · ${process.arch}`, `notch: ${metrics.physical ? `${metrics.notch.width}x${metrics.notch.height}` : 'none'}`,
       `tabs: ${prefs.tabs.join(', ')}`, `notices: ${prefs.indicators.join(', ')}`, `sessions: ${a.sessions.length}`,
       ...(platform === 'darwin' ? [`accessibility: ${systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'not allowed'}`, ...helpers] : [])].join('\n')
