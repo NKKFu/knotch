@@ -44,6 +44,31 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
   })
   afterEach(() => { overlay.stop(); vi.useRealTimers(); vi.unstubAllEnvs() })
 
+  it('drags one tab in Home at a time, and a click on its line changes nothing', async () => {
+    const { emptyWidgets } = await import('../src/shared/widgets')
+    hub.set({ widgets: { ...emptyWidgets(), tab: 'home' }, prefs: { ...hub.state.prefs, home: ['music', 'calendar'] } })
+    motion(0, 2)
+    move(0, 200)
+    overlay.resize('bottom', 'music')
+    move(0, 200)
+    overlay.resize(null)
+    expect(hub.state.prefs.homeHeights).toEqual({})
+    const { expandedHeight } = hub.state.prefs
+    overlay.resize('bottom', 'music')
+    move(0, 240)
+    const music = hub.state.prefs.homeHeights.music!
+    move(0, 270)
+    expect(hub.state.prefs.homeHeights).toEqual({ music: music + 30 })
+    overlay.resize(null)
+    // The border of the panel belongs to the last one.
+    overlay.resize('bottom')
+    move(0, 250)
+    expect(Object.keys(hub.state.prefs.homeHeights)).toEqual(['music', 'calendar'])
+    expect(hub.state.prefs.expandedHeight).toBe(expandedHeight)
+    overlay.resize(null)
+    overlay.resize('bottom', 'files')
+    expect(hub.state.resizing).toBe(false)
+  })
   it('resizes from the borders, one direction each, within limits and without closing', () => {
     motion(0, 2)
     const { expandedWidth, expandedHeight } = hub.state.prefs

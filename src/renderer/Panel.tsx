@@ -7,8 +7,8 @@ import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { Cross, IconButton, LINGER, Middle, Pill, ProviderIcon, Segments, Spinner, StatusOrb, Swap, Symbol, useFlow } from './parts'
 import { send, useKnotch, useNow, useText } from './state'
-import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
-import { Home } from './widgets/Home'
+import { homeTabs, TAB_TITLES, TABS, type TabId } from '@shared/widgets'
+import { Home, restore } from './widgets/Home'
 import { act, SF, TAB_SYMBOLS, VIEWS } from './widgets/Widgets'
 
 const project = (s: AgentSession | undefined, p: Provider) => (s?.cwd ? baseName(s.cwd) : PROVIDER_TITLES[p])
@@ -55,7 +55,7 @@ export const Panel = memo(function Panel() {
         {tab === 'home' && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)} className={`press absolute right-[18px] flex h-5 items-center gap-1.5 hover:text-white ${editing ? 'text-white' : 'text-secondary'}`}>
           <SF name="slider.horizontal.3" size={9} />{t(editing ? 'Done editing' : 'Choose what shows here')}</button>}
       </footer>
-      <Grip edge="left" /><Grip edge="right" /><Grip edge="bottom" />
+      <Grip edge="left" /><Grip edge="right" /><Grip edge="bottom" onDoubleClick={tab === 'home' ? () => restore(homeTabs(prefs).at(-1)) : undefined} />
     </div>
   )
 })
@@ -84,11 +84,11 @@ const GRIPS = {
   // Over the divider above "Keep open", which lights up to show it can be held.
   bottom: 'right-[18px] bottom-6 left-[18px] h-2 cursor-ns-resize after:absolute after:inset-x-0 after:bottom-[3px] after:h-px after:bg-white/40 after:opacity-0 hover:after:opacity-100 active:after:opacity-100'
 }
-function Grip({ edge }: { edge: Edge }) {
+function Grip({ edge, onDoubleClick }: { edge: Edge; onDoubleClick?: () => void }) {
   const t = useText()
   const release = () => send({ type: 'resize', edge: null })
   return (
-    <span role="separator" aria-orientation={edge === 'bottom' ? 'horizontal' : 'vertical'} aria-label={t('Drag to resize')} title={t('Drag to resize')} className={`absolute touch-none ${GRIPS[edge]}`}
+    <span role="separator" aria-orientation={edge === 'bottom' ? 'horizontal' : 'vertical'} aria-label={t('Drag to resize')} title={t('Drag to resize')} className={`absolute touch-none ${GRIPS[edge]}`} onDoubleClick={onDoubleClick}
       onPointerDown={e => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); send({ type: 'resize', edge }) }}
       onPointerUp={release} onLostPointerCapture={release} onPointerMove={e => { if (!e.buttons && e.currentTarget.hasPointerCapture(e.pointerId)) release() }} />
   )

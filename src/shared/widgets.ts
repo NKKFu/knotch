@@ -5,6 +5,9 @@ export const TAB_TITLES: Record<TabId, string> = { home: 'Home', agents: 'Agents
 /** What the Home tab can hold, up to four at a time. */
 export const HOME_TABS: readonly TabId[] = TABS.filter(t => t !== 'home')
 export const HOME_LIMIT = 4
+/** The least each one needs to be of use. */
+const HOME_LEAST: Partial<Record<TabId, number>> = { agents: 140, music: 148, system: 130, files: 148, time: 124 }
+export const homeLimit = (tab: TabId, height: number): number => Math.round(Math.min(480, Math.max(HOME_LEAST[tab] ?? 96, height)))
 /** Each one shows only while its tab is turned on. */
 export const homeTabs = ({ home, tabs }: { home: TabId[]; tabs: string[] }): TabId[] => home.filter(t => t === 'agents' || tabs.includes(t))
 

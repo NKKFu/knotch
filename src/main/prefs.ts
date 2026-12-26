@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { defaults } from '@shared/defaults'
 import { INDICATORS, PROVIDERS, type Prefs } from '@shared/types'
-import { HOME_LIMIT, HOME_TABS, TABS } from '@shared/widgets'
+import { HOME_LIMIT, homeLimit, HOME_TABS, TABS, type TabId } from '@shared/widgets'
 import { readJSON, writeSecure } from './files'
 
 const RANGES: Partial<Record<keyof Prefs, [number, number]>> = {
@@ -32,6 +32,7 @@ export function merge(base: Prefs, patch: unknown): Prefs {
   out.agentProviders = [...new Set(out.agentProviders.filter(p => PROVIDERS.includes(p)))]
   out.tabs = TABS.filter(t => t === 'agents' || out.tabs.includes(t))
   out.home = [...new Set(out.home)].filter(t => HOME_TABS.includes(t)).slice(0, HOME_LIMIT)
+  out.homeHeights = Object.fromEntries(Object.entries(out.homeHeights ?? {}).filter(([t, h]) => HOME_TABS.includes(t as TabId) && Number.isFinite(h)).map(([t, h]) => [t, homeLimit(t as TabId, h)]))
   out.indicators = INDICATORS.filter(i => out.indicators.includes(i))
   out.timeZones = out.timeZones.filter(validZone).slice(0, 8)
   return out

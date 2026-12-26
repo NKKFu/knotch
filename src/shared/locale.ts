@@ -183,6 +183,7 @@ const portuguese: Readonly<Record<string, string>> = {
   "Click to let the panel collapse on its own again": "Clique para voltar a fechar o painel automaticamente",
   "The panel stays open until you click here again": "O painel fica aberto até você clicar aqui novamente",
   "Keep open": "Manter aberto",
+  'Drag to change the height. Double-click to restore it.': 'Arraste para mudar a altura. Clique duas vezes para voltar ao normal.',
   "Drag to resize": "Arraste para redimensionar",
   "Connect agents": "Conectar agentes",
   "No agents running": "Nenhum agente em execução",

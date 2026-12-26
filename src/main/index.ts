@@ -162,7 +162,7 @@ async function main(): Promise<void> {
       case 'pin': overlay.pin(c.on); break
       case 'resize':
         if (c.edge !== null && !['left', 'right', 'bottom'].includes(c.edge)) break
-        overlay.resize(c.edge)
+        overlay.resize(c.edge, c.block)
         if (!c.edge) file.schedule(hub.state.prefs)
         break
       case 'openSettings': overlay.collapse(); openSettings(c.pane); break

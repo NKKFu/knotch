@@ -63,6 +63,8 @@ export interface Prefs {
   tabs: string[]
   /** What the Home tab shows, in order. */
   home: TabId[]
+  /** Heights chosen for the tabs in Home; the others get the height they have on their own. */
+  homeHeights: Partial<Record<TabId, number>>
   timeZones: string[]
   /** System changes shown beside the notch. */
   indicators: string[]
@@ -199,7 +201,7 @@ export type Command =
   | { type: 'click' } | { type: 'expand' } | { type: 'collapse' } | { type: 'quit' }
   | { type: 'pin'; on: boolean }
   /** Drag of a border: the sides change the width, the bottom the height; `null` releases it. */
-  | { type: 'resize'; edge: Edge | null }
+  | { type: 'resize'; edge: Edge | null; /** The tab in Home above the line being dragged. */ block?: TabId }
   | { type: 'widget'; action: WidgetAction }
   | { type: 'openSettings'; pane?: string }
   | { type: 'decide'; id: string; decision: Decision }

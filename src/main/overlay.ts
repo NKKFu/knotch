@@ -2,8 +2,8 @@ import { join } from 'node:path'
 import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
 import { merge } from './prefs'
 import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
-import { homeTabs } from '@shared/widgets'
-import { homeHeight, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
+import { homeTabs, type TabId } from '@shared/widgets'
+import { homeBlock, homeHeight, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
 import type { Edge, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { keepInPlace } from './mac'
@@ -21,7 +21,7 @@ export class Overlay {
   private bounds: Rectangle = { x: 0, y: 0, width: 0, height: 0 }
   private expanded = false
   private hovering = false
-  private drag: { edge: Edge; x: number; y: number; width: number; height: number; shared: number } | null = null
+  private drag: { edge: Edge; x: number; y: number; width: number; height: number; block?: TabId; moved?: boolean } | null = null
   private interactive = false
   private fullscreen = false
   private hidden = false
@@ -92,7 +92,7 @@ export class Overlay {
     const unsubscribe = hub.onPatch(patch => {
       const old = prefs
       if (patch.prefs) prefs = patch.prefs
-      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.home) !== String(prefs.home) || String(old.tabs) !== String(prefs.tabs)) this.place()
+      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.home) !== String(prefs.home) || JSON.stringify(old.homeHeights) !== JSON.stringify(prefs.homeHeights) || String(old.tabs) !== String(prefs.tabs)) this.place()
       else if (patch.notice !== undefined || patch.widgets || old !== prefs || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
     })
     this.cleanup = () => {
@@ -168,7 +168,7 @@ export class Overlay {
     this.refresh()
   }
   /** Starts or ends a drag of a border. The cursor is followed from here, as the window resizes under it. */
-  resize(edge: Edge | null): void {
+  resize(edge: Edge | null, block?: TabId): void {
     if (!edge) {
       if (!this.drag) return
       this.drag = null
@@ -176,17 +176,27 @@ export class Overlay {
       this.cursorEntered = false; this.outsideSince = 0; this.lastSample = undefined
       this.hub.set({ resizing: false })
     } else if (this.expanded) {
-      const { metrics, prefs } = this.hub.state, size = expandedSize(metrics, prefs), at = this.cursor()
-      this.drag = { edge, x: at.x, y: at.y, width: size.width, height: size.height - FOOTER,
-        // In Home, every tab there gets its part of the change.
-        shared: this.hub.state.widgets?.tab === 'home' ? Math.max(1, homeTabs(prefs).length) : 1 }
+      const { metrics, prefs, agents } = this.hub.state, size = expandedSize(metrics, prefs), at = this.cursor()
+      // In Home, the border of the panel is the one of its last tab.
+      const home = this.hub.state.widgets?.tab === 'home' && !agents.pending.length ? homeTabs(prefs) : []
+      const target = edge === 'bottom' ? block ? home.find(t => t === block) : home.at(-1) : undefined
+      if (block && !target) return
+      this.drag = { edge, x: at.x, y: at.y, width: size.width, height: target ? homeBlock(target, metrics, prefs, agents) : size.height - FOOTER, block: target }
       this.hub.set({ resizing: true })
     }
   }
   private dragTo(p: { x: number; y: number }): void {
     const d = this.drag!, old = this.hub.state.prefs
+    // A click on a border chooses nothing.
+    if (!d.moved && p.x === d.x && p.y === d.y) return
+    d.moved = true
+    if (d.block) {
+      const prefs = merge(old, { homeHeights: { ...old.homeHeights, [d.block]: d.height + p.y - d.y } })
+      if (prefs.homeHeights[d.block] !== old.homeHeights[d.block]) this.hub.set({ prefs })
+      return
+    }
     // Centered under the notch: both sides move by the same amount, so the dragged one stays under the cursor.
-    const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + (p.y - d.y) / d.shared) }
+    const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + p.y - d.y) }
       : { expandedWidth: Math.round(d.width + (d.edge === 'left' ? -2 : 2) * (p.x - d.x)) })
     if (prefs.expandedWidth !== old.expandedWidth || prefs.expandedHeight !== old.expandedHeight) this.hub.set({ prefs })
   }

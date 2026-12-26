@@ -110,6 +110,15 @@ describe('tab preferences', () => {
     expect(extra(['music', 'system', 'time', 'files'], 700)).toBeCloseTo(700 * 0.8 - 244)
     expect(extra(['music', 'system'], 982, [{}])).toBe(0)
   })
+  it('gives a tab in Home the height chosen for it, within what it needs', () => {
+    const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, base = merge(defaults('darwin'), { home: ['music', 'calendar'] }), one = contentHeight(metrics, base)
+    const p = merge(base, { homeHeights: { music: 20, calendar: 300.4, home: 200, nope: 200, time: 'x' } })
+    expect(p.homeHeights).toEqual({ music: 148, calendar: 300 })
+    const extra = (prefs: typeof p) => panelExtra({ metrics, prefs, agents: emptyAgents(), widgets: { ...emptyWidgets(), tab: 'home' } })
+    expect(extra(p)).toBe(148 + 300 + HOME_GAP - one)
+    // Lower than a tab of its own, the panel gets shorter.
+    expect(extra(merge(base, { home: ['calendar'], homeHeights: { calendar: 100 } }))).toBe(100 - one)
+  })
   it('leaves the clipboard history off until asked for', () => expect(defaults('darwin').tabs).not.toContain('clipboard'))
 })
 
