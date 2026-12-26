@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
+import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Menu, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
 import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
 import { Cross, LINGER, Segments, Swap, useFlow } from '../parts'
@@ -9,7 +9,7 @@ export const act = (action: WidgetAction) => send({ type: 'widget', action })
 
 /** The system's symbols, with a line icon where there are none. */
 const FALLBACK: Record<string, typeof Play> = {
-  house: House, 'slider.horizontal.3': SlidersHorizontal, 'music.note': Music2, sparkles: Sparkles, 'gauge.with.dots.needle.50percent': Gauge, tray: Inbox, calendar: CalendarDays, timer: Timer, 'square.grid.2x2': LayoutGrid, 'doc.on.clipboard': ClipboardList, terminal: TerminalIcon, 'stop.fill': Square, circle: Circle,
+  house: House, 'line.3.horizontal': Menu, 'slider.horizontal.3': SlidersHorizontal, 'music.note': Music2, sparkles: Sparkles, 'gauge.with.dots.needle.50percent': Gauge, tray: Inbox, calendar: CalendarDays, timer: Timer, 'square.grid.2x2': LayoutGrid, 'doc.on.clipboard': ClipboardList, terminal: TerminalIcon, 'stop.fill': Square, circle: Circle,
   'backward.fill': SkipBack, 'forward.fill': SkipForward, 'pause.fill': Pause, 'play.fill': Play, waveform: AudioLines, 'arrow.down': ArrowDown, 'arrow.up': ArrowUp, 'arrow.up.right': ArrowUpRight, xmark: X, 'xmark.circle.fill': X,
   'arrow.counterclockwise': RotateCcw, 'forward.end.fill': SkipForward, plus: Plus, 'video.fill': Video, magnifyingglass: Search, star: Star, 'star.fill': Star, trash: Trash2, link: Link2,
   'dot.radiowaves.left.and.right': Radio, eye: Eye, internaldrive: HardDrive, 'checkmark.circle': CheckCircle2, 'text.alignleft': Text, globe: Globe, 'wand.and.stars': Wand2,

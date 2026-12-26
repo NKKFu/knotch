@@ -53,6 +53,22 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     overlay.editHome(true)
     expect(hub.state.editingHome).toBe(false)
   })
+  it('stays open while customizing Home, and until the cursor is back over it', () => {
+    overlay.expand()
+    motion(0, 2)
+    move(0, 100)
+    overlay.editHome(true)
+    move(0, 900)
+    vi.advanceTimersByTime(5000)
+    expect(hub.state.phase).toBe('expanded')
+    overlay.editHome(false)
+    vi.advanceTimersByTime(5000)
+    expect(hub.state.phase).toBe('expanded')
+    move(0, 100)
+    move(0, 900)
+    vi.advanceTimersByTime(5000)
+    expect(hub.state.phase).not.toBe('expanded')
+  })
   it('drags one tab in Home at a time, and a click on its line changes nothing', async () => {
     const { emptyWidgets } = await import('../src/shared/widgets')
     hub.set({ widgets: { ...emptyWidgets(), tab: 'home' }, prefs: { ...hub.state.prefs, home: ['music', 'calendar'] } })
@@ -68,6 +84,10 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     const music = hub.state.prefs.homeHeights.music!
     move(0, 270)
     expect(hub.state.prefs.homeHeights).toEqual({ music: music + 30 })
+    // Back near the height of its own, there is nothing to keep.
+    move(0, 204)
+    expect(hub.state.prefs.homeHeights).toEqual({})
+    move(0, 270)
     overlay.resize(null)
     // The border of the panel belongs to the last one.
     overlay.resize('bottom')

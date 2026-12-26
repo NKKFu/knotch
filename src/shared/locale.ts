@@ -303,7 +303,7 @@ const portuguese: Readonly<Record<string, string>> = {
   'Music and calendar': 'Música e calendário',
   'Show the music beside the notch': 'Mostrar a música ao lado do notch',
   'Announce tracks, play and pause': 'Avisar ao tocar, pausar ou trocar de faixa',
-  'Home': 'Início', 'Customize': 'Personalizar', 'Compact': 'Compacto', 'Tall': 'Alto', 'Move up': 'Mover para cima', 'Move down': 'Mover para baixo', 'Add': 'Adicionar', 'Home is full': 'O início está cheio', 'Add up to four tools below.': 'Adicione até quatro ferramentas abaixo.', 'Your home is empty': 'Seu início está vazio', 'Put more than one tool in the same place.': 'Junte mais de uma ferramenta no mesmo lugar.', 'Done editing': 'Pronto',
+  'Home': 'Início', 'Customize': 'Personalizar', 'Drag to move': 'Arraste para mover', 'Move up': 'Mover para cima', 'Move down': 'Mover para baixo', 'Add': 'Adicionar', 'Home is full': 'O início está cheio', 'Add up to four tools below.': 'Adicione até quatro ferramentas abaixo.', 'Your home is empty': 'Seu início está vazio', 'Put more than one tool in the same place.': 'Junte mais de uma ferramenta no mesmo lugar.', 'Done editing': 'Pronto',
   'Paused': 'Pausado', 'Go to': 'Ir para o', 'Open the app': 'Abrir o app', 'Playing on this Mac': 'Mídias neste Mac',
   'Show reminders in the Calendar tab': 'Mostrar lembretes na aba Calendário',
   'Warn five minutes before a meeting': 'Avisar cinco minutos antes de uma reunião',

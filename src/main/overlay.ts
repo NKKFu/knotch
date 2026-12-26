@@ -3,7 +3,7 @@ import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'ele
 import { merge } from './prefs'
 import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
 import { homeTabs, type TabId } from '@shared/widgets'
-import { homeBlock, homeHeight, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
+import { HOME_MOST, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
 import type { Edge, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { keepInPlace } from './mac'
@@ -92,7 +92,7 @@ export class Overlay {
     const unsubscribe = hub.onPatch(patch => {
       const old = prefs
       if (patch.prefs) prefs = patch.prefs
-      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.home) !== String(prefs.home) || JSON.stringify(old.homeHeights) !== JSON.stringify(prefs.homeHeights) || String(old.tabs) !== String(prefs.tabs)) this.place()
+      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.tabs) !== String(prefs.tabs)) this.place()
       else if (patch.notice !== undefined || patch.widgets || old !== prefs || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
     })
     this.cleanup = () => {
@@ -129,7 +129,8 @@ export class Overlay {
     const wanted = Math.ceil(Math.max(size.width, widestStrip)) + 2 * SHADOW
     // Matching parity keeps the center pixel aligned on both odd and even screens.
     const width = Math.min(display.bounds.width, wanted + ((wanted ^ display.bounds.width) & 1))
-    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(size.height + Math.max(70, prefs.tabs.includes('home') ? homeHeight(metrics, prefs, undefined, true).extra : 0)) + SHADOW }
+    // Always as tall as Home can get: changing with it, the window would cut the panel while it moves.
+    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(Math.max(size.height + 70, prefs.tabs.includes('home') ? display.bounds.height * HOME_MOST : 0)) + SHADOW }
     if (JSON.stringify(next) !== JSON.stringify(this.bounds) || this.window.getBounds().y !== next.y) this.window.setBounds(next)
     this.bounds = next
     this.refresh()
@@ -191,7 +192,10 @@ export class Overlay {
     if (!d.moved && p.x === d.x && p.y === d.y) return
     d.moved = true
     if (d.block) {
-      const prefs = merge(old, { homeHeights: { ...old.homeHeights, [d.block]: d.height + p.y - d.y } })
+      const { [d.block]: _, ...rest } = old.homeHeights, height = d.height + p.y - d.y
+      // Close to the height it has on its own, it goes back to that one.
+      const { metrics, agents } = this.hub.state, own = homeBlock(d.block, metrics, { ...old, homeHeights: rest }, agents)
+      const prefs = merge(old, { homeHeights: Math.abs(height - own) <= 6 ? rest : { ...rest, [d.block]: height } })
       if (prefs.homeHeights[d.block] !== old.homeHeights[d.block]) this.hub.set({ prefs })
       return
     }
@@ -208,7 +212,12 @@ export class Overlay {
     this.editHome(false)
     this.refresh()
   }
-  editHome(on: boolean): void { if (!!this.hub.state.editingHome !== on) this.hub.set({ editingHome: on && this.expanded }) }
+  /** While on, the panel stays open: it changes size under the cursor, which may end up outside. */
+  editHome(on: boolean): void {
+    if (!!this.hub.state.editingHome === on) return
+    this.cursorEntered = false; this.outsideSince = 0
+    this.hub.set({ editingHome: on && this.expanded })
+  }
   toggle(): void { if (this.expanded) { this.pin(false); this.collapse() } else this.expand() }
   describe(): string { const { phase, peeking } = this.hub.state; return peeking ? 'stepped aside' : phase }
   /** Kept open by the panel's switch, until it is clicked again. */
@@ -273,7 +282,7 @@ export class Overlay {
 
     if (open) {
       if (isInside(this.shape, dx, depth, 8)) { this.cursorEntered = true; this.outsideSince = 0 }
-      else if (this.cursorEntered && !s.pinned) {
+      else if (this.cursorEntered && !s.pinned && !s.editingHome) {
         if (!this.outsideSince) this.outsideSince = now
         if (now - this.outsideSince >= s.prefs.collapseDelay * 1000) { this.outsideSince = 0; this.collapse() }
       } else this.outsideSince = 0

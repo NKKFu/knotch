@@ -123,6 +123,8 @@ export function useFlow<T extends HTMLElement>(order: string[], from: number, re
       const was = old.at.get(id)
       if (!was) { if (!old.all.has(id)) node.animate([hidden, {}], timing); continue }
       const x = was.left - left, y = was.top - top
+      // The one being dragged is already where the cursor is.
+      if (node.dataset['held'] !== undefined) continue
       // Added to a move still under way, which goes on from where it is.
       if (x || y) node.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'translate(0, 0)' }], { ...timing, composite: 'add' })
     }
@@ -150,7 +152,6 @@ export function Segments<T extends string>({ items, value, onChange }: { items: 
   useLayoutEffect(() => {
     const on = box.current!.querySelector<HTMLElement>('[aria-selected=true]')
     if (on) Object.assign(thumb.current!.style, { left: on.offsetLeft + 'px', width: on.offsetWidth + 'px' })
-    thumb.current!.style.opacity = on ? '' : '0'
   }, [value, language])
   return (
     <div ref={box} role="tablist" className="relative flex shrink-0 gap-0.5">
