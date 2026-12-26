@@ -1,7 +1,7 @@
 import { Activity, memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
-import { BANNER_HEIGHT, BANNER_WIDTH, INDICATOR_WING, shapeFor, STRIP, trackWing } from '@shared/geometry'
+import { noticeWing, shapeFor, STRIP } from '@shared/geometry'
 import { extraHeight, liveWing, MEETING_WING, MUSIC_WING, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, evaluate, opening, settling } from '@shared/spring'
 import { NOTICE_TINT, STATUS_TINT, TINT } from '@shared/tint'
@@ -11,7 +11,7 @@ import type { Notice } from '@shared/types'
 import { act, SF, useAccent } from './widgets/Widgets'
 import { clock } from '@shared/format'
 import type { Metrics } from '@shared/types'
-import { StatusOrb, Swap, Symbol } from './parts'
+import { ProviderIcon, StatusOrb, Swap, Symbol } from './parts'
 import { play } from './sounds'
 import { connect, send, useKnotch, useNow, useText } from './state'
 import { Surface } from './Surface'
@@ -21,10 +21,9 @@ function Overlay() {
     phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
     extra: extraHeight(agents), pending: agents.pending.length > 0
   })))
-  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !(notice.style === 'track' && agentWing) ? notice.key : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
+  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !agentWing ? notice.key : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
   const panel = shapeFor('expanded', metrics, 0, prefs, extra)
   const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, notice?.style)
-  const edge = phase === 'notification' && notice && !notice.style && prefs.edgeGlow ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ type: 'collapse' }) }
@@ -47,8 +46,8 @@ function Overlay() {
       <div onDragEnter={e => { if (files(e)) { send({ type: 'expand' }); act({ kind: 'tab', tab: 'files' }) } }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (files(e)) act({ kind: 'files.add', paths: Array.from(e.dataTransfer.files, f => window.knotch.pathFor(f)) }) }}
         className="h-full" style={{ '--speed': Math.max(0.25, prefs.animationSpeed), '--color-accent': prefs.accentColor } as CSSProperties} onWheel={wheel} onClick={open ? undefined : () => send({ type: 'click' })}>
-        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open || (phase === 'notification' && !notice?.style)} edge={edge} hidden={peeking} instant={resizing}>
-          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view === 'nothing' ? null : <Banner />}</Swap>
+        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing}>
+          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view === 'nothing' ? null : <NoticeAlone />}</Swap>
           {(open || !pending) && <PanelLayer open={open} />}
         </Surface>
       </div>
@@ -90,7 +89,7 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
 function Sides() {
   const metrics = useKnotch(s => s.metrics)
   const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip), below = useKnotch(s => s.prefs.activityBelow)
-  const track = useKnotch(s => s.phase === 'notification' && s.notice?.style === 'track' ? s.notice : null)
+  const notice = useKnotch(s => s.phase === 'notification' ? s.notice : null)
   const icons = useRef<HTMLDivElement>(null)
   // No need to keep a compositor layer moving for a session that has been
   // silent for a while. Keep the colored status ring and all waiting alerts.
@@ -116,7 +115,7 @@ function Sides() {
   }, [])
   // While the sides fold back, they keep showing what they had.
   if (strip.shown.length) last.current = strip
-  const { shown, hidden } = last.current, own = wingWidth(shown.length + hidden), wing = track ? trackWing(own) : own
+  const { shown, hidden } = last.current, own = wingWidth(shown.length + hidden), wing = notice ? noticeWing(own, notice.style) : own
   // The icons ride the edge as the sides widen or narrow, instead of jumping to where it will be.
   const placed = useRef(wing)
   useLayoutEffect(() => {
@@ -129,7 +128,7 @@ function Sides() {
     return () => run.cancel()
   }, [wing, below])
   return (
-    <Activity_ wing={wing} metrics={metrics} below={below} trailing={track ? <Track key="track" notice={track} /> : <Summary {...last.current} />}>
+    <Activity_ wing={wing} metrics={metrics} below={below} trailing={notice ? <NoticeBeside key={notice.key} notice={notice} /> : <Summary {...last.current} />}>
       <div ref={icons} className="flex items-center gap-[5px]">
         {shown.map(s => <StatusOrb key={s.id} status={s.status} provider={s.provider} size={Math.min(22, (below ? STRIP : metrics.notch.height) - 4)} />)}
         {hidden > 0 && <span className="text-[11px] text-secondary">+{hidden}</span>}
@@ -141,7 +140,7 @@ function Sides() {
 function Activity_({ wing, metrics, below, trailing, children }: { wing: number; metrics: Metrics; below: boolean; trailing: ReactNode; children: ReactNode }) {
   if (below) return (
     <div className="flex items-center justify-between gap-1.5 px-[9px] text-[11.5px] font-semibold" style={{ width: metrics.notch.width + 20, height: STRIP - 3, marginTop: metrics.notch.height - 1 }}>
-      {children}<div className="min-w-0 whitespace-nowrap tabular-nums">{trailing}</div>
+      {children}<div className="flex min-w-0 justify-end whitespace-nowrap tabular-nums">{trailing}</div>
     </div>
   )
   return (
@@ -178,54 +177,44 @@ function Summary({ active, waiting, finished, status, since }: AgentStrip) {
 }
 
 const NOTICE_SYMBOL = { done: 'check', waiting: 'hand', error: 'alert' } as const
-function Banner() {
-  const notice = useKnotch(s => s.notice), metrics = useKnotch(s => s.metrics), last = useRef(notice)
-  if (notice) last.current = notice
-  const n = last.current
-  if (!n) return null
-  if (n.style === 'indicator') return <Indicator notice={n} />
-  if (n.style === 'track') return <TrackAlone notice={n} />
-  const tint = NOTICE_TINT[n.kind]
-  return (
-    <div role="status" className="flex items-center gap-[11px] px-4" style={{ width: Math.max(BANNER_WIDTH, metrics.notch.width + 150), height: BANNER_HEIGHT - 6, marginTop: metrics.notch.height }}>
-      {n.image ? <img src={n.image} alt="" draggable={false} className="size-8 shrink-0 rounded-[7px] object-cover" />
-        : <span className="grid size-[30px] shrink-0 place-items-center rounded-full" style={{ background: tint + '2e', color: tint }}>{n.symbol ? <SF name={n.symbol} size={14} /> : <Symbol name={NOTICE_SYMBOL[n.kind]} size={14} />}</span>}
-      <span className="min-w-0 flex-1"><strong className="block truncate text-[13px] font-semibold">{n.title}</strong><span className="block truncate text-[11.5px] text-secondary">{n.detail}</span></span>
-      <span className="text-tertiary"><Symbol name="next" size={10} /></span>
-    </div>
-  )
-}
+const INDICATOR_TINT: Record<string, string> = { white: '#ffffff', green: '#4adb82', yellow: '#ffc93d', blue: '#5c9cff', orange: '#ff9e45', red: '#ff615c' }
+const tintOf = (n: Notice) => n.style === 'track' ? '#ffffff' : n.style ? INDICATOR_TINT[n.tint ?? ''] ?? '#ffffff' : NOTICE_TINT[n.kind]
 
-/** Cover and title in one line, the size of an agent's icon. */
-function Track({ notice }: { notice: Notice }) {
+/** The size of an agent's icon in the same line. */
+function NoticeIcon({ notice: n }: { notice: Notice }) {
+  if (n.image) return <img src={n.image} alt="" draggable={false} className="size-[18px] shrink-0 rounded-[5px] object-cover" />
+  if (n.provider) return <ProviderIcon provider={n.provider} size={18} />
+  return <span className="shrink-0" style={{ color: tintOf(n) }}>{n.symbol ? <SF name={n.symbol} size={13} /> : <Symbol name={NOTICE_SYMBOL[n.kind]} size={12} />}</span>
+}
+function Level({ notice: n }: { notice: Notice }) {
+  return <span className="h-[5px] w-16 shrink-0 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-150" style={{ width: `${Math.min(1, n.level ?? 0) * 100}%`, background: tintOf(n) }} /></span>
+}
+const spoken = (n: Notice) => [n.title, n.detail].filter(Boolean).join(', ')
+
+/** Icon and a few words, across from the agents. */
+function NoticeBeside({ notice: n }: { notice: Notice }) {
+  const text = n.style === 'indicator' ? n.detail || n.title : n.short ?? n.title
   return (
-    <span role="status" className="fade flex min-w-0 items-center gap-1.5">
-      {notice.image ? <img src={notice.image} alt="" draggable={false} className="size-[18px] shrink-0 rounded-[5px] object-cover" /> : <SF name="music.note" size={12} />}
-      <span className="min-w-0 truncate">{notice.title}</span>
+    <span role="status" aria-label={spoken(n)} className="fade flex min-w-0 items-center gap-1.5">
+      <NoticeIcon notice={n} />
+      {n.level !== undefined ? <Level notice={n} /> : <span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{text}</span>}
     </span>
   )
 }
-/** Without agents the artist takes the other side. */
-function TrackAlone({ notice }: { notice: Notice }) {
-  const metrics = useKnotch(s => s.metrics), below = useKnotch(s => s.prefs.activityBelow)
-  return <Activity_ wing={trackWing(0)} metrics={metrics} below={below} trailing={below ? null : <span className="min-w-0 truncate font-medium text-secondary">{notice.detail}</span>}><Track notice={notice} /></Activity_>
-}
-
-const INDICATOR_TINT: Record<string, string> = { white: '#ffffff', green: '#4adb82', yellow: '#ffc93d', blue: '#5c9cff', orange: '#ff9e45', red: '#ff615c' }
-/** Symbol and name on one side of the notch, level or detail on the other. */
-function Indicator({ notice }: { notice: Notice }) {
-  const metrics = useKnotch(s => s.metrics), tint = INDICATOR_TINT[notice.tint ?? ''] ?? '#ffffff'
+/** Without agents to show, the detail takes the other side; in the strip under the notch only what is short fits. */
+function NoticeAlone() {
+  const notice = useKnotch(s => s.notice), metrics = useKnotch(s => s.metrics), below = useKnotch(s => s.prefs.activityBelow), last = useRef(notice)
+  if (notice) last.current = notice
+  const n = last.current
+  if (!n) return null
+  const detail = n.level !== undefined ? <Level notice={n} />
+    : below && n.style !== 'indicator' ? null : <span className="min-w-0 truncate font-medium text-secondary">{n.detail}</span>
   return (
-    <div role="status" className="flex items-center" style={{ height: metrics.notch.height + 2 }}>
-      <div className="flex items-center gap-[7px] pr-1 pl-[11px]" style={{ width: INDICATOR_WING }}>
-        <span style={{ color: tint }}><SF name={notice.symbol ?? ''} size={13} /></span><span className="min-w-0 truncate text-[11.5px] font-semibold">{notice.title}</span>
-      </div>
-      <div style={{ width: metrics.notch.width }} />
-      <div className="flex justify-end pr-[13px] pl-1" style={{ width: INDICATOR_WING }}>
-        {notice.level !== undefined ? <span className="h-[5px] w-full overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-150" style={{ width: `${Math.min(1, notice.level) * 100}%`, background: tint }} /></span>
-          : <span className="truncate text-[11.5px] font-medium text-secondary tabular-nums">{notice.detail}</span>}
-      </div>
-    </div>
+    <Activity_ wing={noticeWing(0, n.style)} metrics={metrics} below={below} trailing={detail}>
+      <span role="status" aria-label={spoken(n)} className="flex min-w-0 items-center gap-1.5 pr-1">
+        <NoticeIcon notice={n} /><span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{(n.provider || below) && n.short ? n.short : n.title}</span>
+      </span>
+    </Activity_>
   )
 }
 

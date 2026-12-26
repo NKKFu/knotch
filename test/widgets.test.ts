@@ -1,4 +1,4 @@
-import { INDICATOR_WING, metricsFrom, shapeFor } from '@shared/geometry'
+import { INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
 import { liveWing, MUSIC_WING } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
@@ -71,6 +71,10 @@ describe('activity beside the notch', () => {
     expect(track(229)).toEqual(shapeFor('live', metrics, 229, prefs))
     const below = { ...prefs, activityBelow: true }
     expect(track(62, below)).toEqual(shapeFor('live', metrics, 62, below))
+    // Neither does any other notice.
+    expect(shapeFor('notification', metrics, 0, prefs)).toMatchObject({ width: 185 + 2 * NOTICE_WING, height: 32 })
+    expect(shapeFor('notification', metrics, 229, prefs, 0, 'indicator')).toEqual(shapeFor('live', metrics, 229, prefs))
+    expect(shapeFor('notification', metrics, 0, below)).toEqual(shapeFor('live', metrics, 62, below))
   })
   it('gives way to agents and shows music only while it plays', () => {
     const prefs = defaults('darwin'), widgets = emptyWidgets()

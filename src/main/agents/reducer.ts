@@ -29,13 +29,16 @@ export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
   }
   if (e.kind.type === 'usage') return s
   // With hooks active, logs stop deciding the state, except for what no hook tells: a background task that ended
-  // without another reply, and Antigravity waiting for an answer.
-  const untold = (s.status === 'background' && e.kind.type === 'turnFinished') || (e.provider === 'antigravity' && (e.kind.type === 'waiting' || s.status === 'waiting'))
+  // without another reply, a Codex command that outlives the reply, and Antigravity waiting for an answer.
+  const codexTask = e.provider === 'codex' && e.kind.type === 'background'
+  const untold = (s.status === 'background' && e.kind.type === 'turnFinished') || codexTask || (e.provider === 'antigravity' && (e.kind.type === 'waiting' || s.status === 'waiting'))
   if (e.origin === 'passive' && s.lastHookAt && e.kind.type !== 'sessionEnded' && !untold) {
     return s.host === old.host && s.pid === old.pid && s.cwd === old.cwd ? old : s
   }
   s.lastEventAt = e.time
   if (e.origin === 'hook') s.lastHookAt = e.time
+  // Codex's hook says the reply is over, not that the log already told of a command that goes on.
+  if (e.provider === 'codex' && e.origin === 'hook' && e.kind.type === 'turnFinished' && s.status === 'background') return s
 
   // Work after a background task is a reply of its own.
   const begin = () => { if (!isActive(s) || (s.status === 'background' && e.kind.type !== 'background')) { s.turnStartedAt = e.time; s.turnEndedAt = undefined } }

@@ -96,7 +96,9 @@ export function antigravityState(database: string): EventKind | null {
   return last?.['status'] === CANCELED || last?.['status'] === INTERRUPTED ? { type: 'interrupted' } : null
 }
 
-interface Chat { id: string; database: string; stamp?: string; seen?: EventKind | null; state?: EventKind | null; waitingSince?: number; root: string; path: string; tail: LineTail; size: number; pid?: number; open: boolean; title?: string; cwd?: string; child?: boolean }
+interface Chat { id: string; database: string; stamp?: string; seen?: EventKind | null; state?: EventKind | null; waitingSince?: number; root: string; path: string; tail: LineTail; size: number; pid?: number; open: boolean; title?: string; cwd?: string; child?: boolean
+  /** Whether the reply is over (unknown until something is read), and whether it was told as going on in the background. */
+  over?: boolean; background?: boolean }
 
 /**
  * Antigravity's app, CLI and IDE. Conversations live in `~/.gemini/<app>/brain/<id>`, and the process that owns one
@@ -111,6 +113,7 @@ export class AntigravityWatcher {
   private busy = false
   private searched = 0
   private locks = ''
+  private tasks: ReadonlySet<string> = new Set()
   constructor(private gemini: string, private sink: (e: AgentEvent) => void) {}
   async start(): Promise<void> {
     await this.recent()
@@ -119,6 +122,14 @@ export class AntigravityWatcher {
     this.timers.push(setInterval(() => this.check(), 1000), setInterval(() => void this.presence(), 10000), setInterval(() => void this.recent(), 20000))
   }
   stop(): void { this.stopped = true; this.timers.forEach(clearInterval) }
+
+  /** The conversations with something still running after the reply. */
+  setTasks(ids: ReadonlySet<string>): void { this.tasks = ids; for (const chat of this.chats.values()) this.checkTasks(chat) }
+  private checkTasks(chat: Chat): void {
+    const on = this.tasks.has(chat.id)
+    if (chat.size < 0 || chat.over === false || on === !!chat.background) return
+    this.send(chat, [{ kind: { type: 'turnFinished' }, time: Date.now() }])
+  }
 
   private chat(root: string, id: string): Chat {
     let chat = this.chats.get(id)
@@ -186,7 +197,7 @@ export class AntigravityWatcher {
             const quiet = Date.now() - (fileStat(chat.path)?.mtimeMs ?? 0)
             // Recent steps come first, or they would look older than the arrival.
             if (quiet < 1200000) this.read(chat)
-            else { chat.tail.readNew(); chat.size = fileStat(chat.path)?.size ?? -1; this.send(chat, [{ kind: { type: 'sessionStarted' }, time: Date.now() }]) }
+            else { chat.tail.readNew(); chat.size = fileStat(chat.path)?.size ?? -1; this.send(chat, [{ kind: { type: 'sessionStarted' }, time: Date.now() }]); this.checkTasks(chat) }
           }
         } else if (old?.open) this.end(id)
       }
@@ -244,7 +255,11 @@ export class AntigravityWatcher {
     if (!chat.title || !chat.cwd) this.describe(chat)
     if (chat.child) return // Subagents already show up in the main conversation.
     const base = { provider: 'antigravity' as const, sessionID: chat.id, origin: 'passive' as const, cwd: chat.cwd, pid: chat.pid }
-    for (const e of events) this.sink({ ...base, ...e })
+    for (const { kind, time } of events) {
+      if (kind.type !== 'sessionStarted') chat.over = kind.type === 'turnFinished'
+      chat.background = chat.over && this.tasks.has(chat.id)
+      this.sink({ ...base, time, kind: kind.type === 'turnFinished' && chat.background ? { type: 'background' } : kind })
+    }
     if (chat.title) this.sink({ ...base, kind: { type: 'info', title: chat.title }, time: Date.now() })
   }
   private describe(chat: Chat): void {

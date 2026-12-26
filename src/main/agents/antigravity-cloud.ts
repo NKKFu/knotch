@@ -5,8 +5,10 @@ import type { AgentEvent, EventKind } from './reducer'
 import { asObject, redact } from './summary'
 
 const SUBSCRIBE = '/exa.language_server_pb.LanguageServerService/JetboxSubscribeToSummaries'
-/** The app asks the same method for the conversations on this computer, in the cloud (2) and through Remote Control (4). */
-const CLOUD = Buffer.from('{"backend":2}')
+/** The app asks the same method for the conversations on this computer (1), in the cloud (2) and through Remote Control (4). */
+const LOCAL = 1, CLOUD = 2
+/** Marks a conversation that runs in the cloud. */
+export const ANTIGRAVITY_CLOUD = 'cloud'
 const RETRY = 10_000, MAX_RETRY = 120_000, MAX_MESSAGE = 16_000_000
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
@@ -30,6 +32,89 @@ export function cloudChat(value: unknown): CloudChat | null {
   // The bare home folder of the cloud machine names no project.
   try { const path = fileURLToPath(String(folder), { windows: false }).replace(/(.)\/$/, '$1'); if (!/^\/(home\/[^/]+|root)?$/.test(path)) chat.cwd = path } catch { /* No folder. */ }
   return chat
+}
+
+/** Follows a server's list of conversations: all of them first, then what changes. `closed` comes once, however it ends. */
+function summaries(server: AntigravityServer, backend: number, receive: (message: Record<string, unknown>, first: boolean) => void, closed: () => void): ClientRequest {
+  let first = true, buffer = Buffer.alloc(0), over = false
+  const finish = () => {
+    if (over) return
+    over = true
+    asked.destroy()
+    closed()
+  }
+  const body = Buffer.from(JSON.stringify({ backend })), head = Buffer.alloc(5)
+  head.writeUInt32BE(body.length, 1)
+  const asked = request({ host: '127.0.0.1', port: server.port, path: SUBSCRIBE, method: 'POST',
+    headers: { 'Content-Type': 'application/connect+json', 'Connect-Protocol-Version': '1', 'X-Codeium-Csrf-Token': server.key } }, reply => {
+    if (reply.statusCode !== 200) { reply.resume(); finish(); return }
+    reply.on('data', (chunk: Buffer) => {
+      if (over) return
+      buffer = Buffer.concat([buffer, chunk])
+      // Each message: a byte of flags, four of length, and JSON. Any flag means the end, or compression nobody asked for.
+      while (buffer.length >= 5) {
+        const size = buffer.readUInt32BE(1)
+        if (buffer[0] || size > MAX_MESSAGE) { finish(); return }
+        if (buffer.length < 5 + size) return
+        const text = buffer.toString('utf8', 5, 5 + size)
+        buffer = buffer.subarray(5 + size)
+        try { receive(asObject(JSON.parse(text)) ?? {}, first) } catch { finish(); return }
+        first = false
+      }
+    }).on('end', finish).on('error', finish)
+  })
+  asked.on('error', finish).on('close', finish)
+  asked.end(Buffer.concat([head, body]))
+  return asked
+}
+
+/**
+ * Conversations on this computer whose reply is over while a command or subagent goes on. Their transcripts do not
+ * tell; the local servers of the app and the CLI do, each for its own.
+ */
+export class AntigravityTasks {
+  private open = new Map<number, { asked?: ClientRequest; ids: Set<string>; delay: number; next: number }>()
+  private timer?: NodeJS.Timeout
+  private stopped = false
+  private last = ''
+  constructor(private gemini: string, private changed: (ids: ReadonlySet<string>) => void, private retry = RETRY) {}
+
+  start(): void { this.look(); this.timer = setInterval(() => this.look(), this.retry) }
+  stop(): void { this.stopped = true; clearInterval(this.timer); for (const { asked } of this.open.values()) asked?.destroy() }
+
+  private look(): void {
+    const servers = antigravityServers(this.gemini), ports = new Set(servers.map(s => s.port))
+    for (const [port, one] of this.open) if (!ports.has(port)) { this.open.delete(port); one.asked?.destroy() }
+    for (const server of servers) {
+      const one = this.open.get(server.port) ?? { ids: new Set<string>(), delay: this.retry, next: 0 }
+      if (one.asked || Date.now() < one.next) continue
+      this.open.set(server.port, one)
+      one.asked = summaries(server, LOCAL, (message, first) => {
+        if (first) one.ids.clear()
+        one.delay = this.retry
+        for (const id of Array.isArray(message['deletes']) ? message['deletes'] : []) one.ids.delete(id)
+        for (const [id, value] of Object.entries(asObject(message['updates']) ?? {})) {
+          if (cloudChat(value)?.state === 'background') one.ids.add(id)
+          else one.ids.delete(id)
+        }
+        this.tell()
+      }, () => {
+        // Another version may not answer: ask less and less often.
+        one.asked = undefined
+        one.next = Date.now() + one.delay
+        one.delay = Math.min(one.delay * 2, MAX_RETRY)
+        one.ids.clear()
+        this.tell()
+      })
+    }
+  }
+  private tell(): void {
+    if (this.stopped) return
+    const ids = [...this.open.values()].flatMap(one => [...one.ids]).sort(), key = ids.join()
+    if (key === this.last) return
+    this.last = key
+    this.changed(new Set(ids))
+  }
 }
 
 /**
@@ -57,39 +142,15 @@ export class AntigravityCloud {
       this.again(this.retry)
       return
     }
-    let first = true, buffer = Buffer.alloc(0), over = false
-    const finish = () => {
-      if (over) return
-      over = true
-      asked.destroy()
+    this.open = summaries(server, CLOUD, (message, first) => {
+      this.receive(message, server, first)
+      this.delay = this.retry
+    }, () => {
       // Another version, or no access to the cloud: ask less and less often, and any other open server too.
       this.attempts++
       this.again(this.delay)
       this.delay = Math.min(this.delay * 2, MAX_RETRY)
-    }
-    const head = Buffer.alloc(5)
-    head.writeUInt32BE(CLOUD.length, 1)
-    const asked = this.open = request({ host: '127.0.0.1', port: server.port, path: SUBSCRIBE, method: 'POST',
-      headers: { 'Content-Type': 'application/connect+json', 'Connect-Protocol-Version': '1', 'X-Codeium-Csrf-Token': server.key } }, reply => {
-      if (reply.statusCode !== 200) { reply.resume(); finish(); return }
-      reply.on('data', (chunk: Buffer) => {
-        if (over) return
-        buffer = Buffer.concat([buffer, chunk])
-        // Each message: a byte of flags, four of length, and JSON. Any flag means the end, or compression nobody asked for.
-        while (buffer.length >= 5) {
-          const size = buffer.readUInt32BE(1)
-          if (buffer[0] || size > MAX_MESSAGE) { finish(); return }
-          if (buffer.length < 5 + size) return
-          const text = buffer.toString('utf8', 5, 5 + size)
-          buffer = buffer.subarray(5 + size)
-          try { this.receive(asObject(JSON.parse(text)) ?? {}, server, first) } catch { finish(); return }
-          first = false
-          this.delay = this.retry
-        }
-      }).on('end', finish).on('error', finish)
     })
-    asked.on('error', finish).on('close', finish)
-    asked.end(Buffer.concat([head, CLOUD]))
   }
   private again(delay: number): void {
     if (this.stopped) return
@@ -106,7 +167,7 @@ export class AntigravityCloud {
       const chat = cloudChat(value), old = this.seen.get(id), rest = chat?.state === 'done' || chat?.state === 'stopped'
       if (!chat || (!old && rest)) continue
       this.seen.set(id, chat)
-      const now = Date.now(), base = { provider: 'antigravity', sessionID: id, origin: 'passive', cwd: chat.cwd, pid: server.pid } as const
+      const now = Date.now(), base = { provider: 'antigravity', sessionID: id, origin: 'passive', host: ANTIGRAVITY_CLOUD, cwd: chat.cwd, pid: server.pid } as const
       // What was already going on when Knotch arrived is old news.
       const time = first && !old ? Math.min(now, chat.changed ?? now) : now
       const emit = (kind: EventKind, at = time) => this.sink({ ...base, kind, time: at })

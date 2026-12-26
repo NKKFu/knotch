@@ -10,7 +10,7 @@ export const defaults = (platform: string): Prefs => ({
   agentNotifyDone: true, agentNotifyWaiting: true, agentNotifyError: true, agentShowCommands: true, agentMinimumDuration: 5, agentHistoryDays: 14,
   // The clipboard history is kept only if asked for.
   indicators: ['charger', 'lowBattery', 'audioDevice', 'microphone', 'camera', 'capsLock'], replaceSystemHUD: false, lowBattery: 20,
-  hoverMargin: 4, cornerRadius: 30, topRadius: 14, accentColor: '#7C9CFF', artworkTint: true, edgeGlow: true,
+  hoverMargin: 4, cornerRadius: 30, topRadius: 14, accentColor: '#7C9CFF', artworkTint: true,
   showMenuBarIcon: true, inFullscreen: 'show', activityBelow: false, musicCompact: true, musicTrackPeek: true, reminders: true, meetingNotice: true,
   hotkeyAgents: '', hotkeyPlayPause: '', hotkeyClipboard: '', hotkeyFiles: '',
   tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], timeZones: ['America/Sao_Paulo', 'America/New_York', 'Europe/London', 'Asia/Tokyo'],

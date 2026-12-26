@@ -3,6 +3,7 @@ import { shell } from 'electron'
 import { PROVIDERS, type AgentSession, type Decision, type Provider } from '@shared/types'
 import type { Hub } from '../hub'
 import { ADAPTERS } from './adapters'
+import { ANTIGRAVITY_CLOUD } from './antigravity-cloud'
 import { CLAUDE_CLOUD, ClaudeCloudSessions } from './claude-cloud'
 import { ClaudeRemoteSessions } from './claude-remote'
 import { KNOTCH_HOME } from './hooks'
@@ -22,7 +23,7 @@ export function replyText(decision: Decision, provider: Provider = 'claude'): st
 
 /** Link to the session's chat in the tool's own app. The ids come from files, so only their exact shape is accepted. */
 export function chatLink(s: Pick<AgentSession, 'provider' | 'host' | 'sessionID'>): string | null {
-  if (s.provider === 'claude' && s.host === CLAUDE_CLOUD) return /^session_[A-Za-z0-9]{1,64}$/.test(s.sessionID) ? `https://claude.ai/code/${s.sessionID}` : null
+  if (s.provider === 'claude' && s.host === CLAUDE_CLOUD) return /^session_[A-Za-z0-9]{1,64}$/.test(s.sessionID) ? `claude://claude.ai/code/${s.sessionID}` : null
   if (s.provider === 'claude') return s.host && /^local_[A-Za-z0-9-]{1,64}$/.test(s.host) ? `claude://code/continue?session=${s.host}` : null
   if (s.provider !== 'codex') return null
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s.sessionID)) return null
@@ -170,9 +171,18 @@ export class AgentService {
   async open(id: string): Promise<void> {
     const session = this.store.get(id)
     if (!session) return
+    // Antigravity has no link to a conversation, and one in the cloud belongs to the app, whichever process told of it.
+    if (session.provider === 'antigravity' && session.host === ANTIGRAVITY_CLOUD && await openApp('antigravity')) return
     const link = chatLink(session)
     // A session in a terminal or an editor goes to that window; one in the tool's app, straight to its chat.
-    if (link && (session.provider === 'claude' || session.host || await insideApp(session.provider, session.pid))) { await shell.openExternal(link).catch(() => openApp(session.provider)); return }
+    if (link && (session.provider === 'claude' || session.host || await insideApp(session.provider, session.pid))) {
+      // Without Claude's app, a cloud session still opens on the web.
+      try { await shell.openExternal(link) } catch {
+        if (session.host === CLAUDE_CLOUD) await shell.openExternal(link.replace('claude://', 'https://')).catch(() => {})
+        else await openApp(session.provider)
+      }
+      return
+    }
     if (!(session.pid && await focusProcess(session.pid, session.cwd))) await openApp(session.provider)
   }
   /** Opens the tool's app or, without one, the window of its first session. */

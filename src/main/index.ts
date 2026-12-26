@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   const agents = new AgentService(hub, store, folder, control)
   const overlay: Overlay = new Overlay(hub, open => { agents.setVisible(open); widgets.setOpen(open) })
   const ring = (title: string) => {
-    notices.post({ key: 'clock', kind: 'done', title: translate(hub.state.prefs.language, title), detail: 'Knotch', duration: 8 })
+    notices.post({ key: 'clock', kind: 'done', title: translate(hub.state.prefs.language, title), detail: '', duration: 8 })
     sound('done')
   }
   const resources = app.isPackaged ? process.resourcesPath : join(root, 'build/native')

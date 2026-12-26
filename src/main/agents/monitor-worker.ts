@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import type { Provider } from '@shared/types'
 import { AntigravityWatcher } from './antigravity'
-import { AntigravityCloud } from './antigravity-cloud'
+import { AntigravityCloud, AntigravityTasks } from './antigravity-cloud'
 import { ClaudeWatcher } from './claude'
 import { claudeDesktopRoots } from './claude-desktop'
 import { CodexWatcher } from './codex'
@@ -45,7 +45,8 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
     }
     case 'antigravity': {
       const local = new AntigravityWatcher(geminiHome(), sink), cloud = new AntigravityCloud(geminiHome(), sink)
-      watcher = { start: () => { cloud.start(); return local.start() }, stop: () => { local.stop(); cloud.stop() } }
+      const tasks = new AntigravityTasks(geminiHome(), ids => local.setTasks(ids))
+      watcher = { start: () => { cloud.start(); tasks.start(); return local.start() }, stop: () => { local.stop(); cloud.stop(); tasks.stop() } }
       break
     }
     case 'opencode': watcher = new OpenCodeWatcher(openCodeDatabase(), sink); break

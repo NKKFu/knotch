@@ -105,7 +105,7 @@ export class AgentStore {
       if (isActive(old) && old.status !== 'background' && this.prefs.agentNotifyDone && seconds >= this.prefs.agentMinimumDuration) this.notify(s, 'done', `${title} ${t("finished")}`, `${where} · ${elapsed(seconds)}${s.status === 'background' ? ' · ' + t('still running in the background') : ''}`, 4)
     } else if (s.status === 'error') {
       this.keep(s.id)
-      if (this.prefs.agentNotifyError) this.notify(s, 'error', `${title} ${t("hit an error")}`, [project(s), s.activity].filter(Boolean).join(' · '), 7)
+      if (this.prefs.agentNotifyError) this.notify(s, 'error', `${title} ${t("hit an error")}`, [project(s), s.activity && t(s.activity)].filter(Boolean).join(' · '), 7)
     } else {
       this.forget(s.id)
       if (old.status === 'waiting') this.dismiss('agent-' + s.id)
@@ -114,7 +114,8 @@ export class AgentStore {
   private notify(s: AgentSession, kind: SoundName, title: string, detail: string, duration: number, card = false): void {
     this.sound(kind)
     if (this.hub.state.phase === 'expanded') return
-    this.post({ key: 'agent-' + s.id, kind, title, detail, duration, session: card ? undefined : s.id })
+    const short = translate(this.prefs.language, kind === 'waiting' ? 'Your turn' : kind === 'error' ? 'Error' : s.status === 'background' ? 'Still running' : 'Finished')
+    this.post({ key: 'agent-' + s.id, kind, title, detail, short, provider: s.provider, duration, session: card ? undefined : s.id })
   }
   /** Finished but not seen: stays beside the notch until you open the tab, or for 10 minutes. */
   private keep(id: string): void { clearTimeout(this.unseen.get(id)); this.unseen.set(id, setTimeout(() => { this.forget(id); this.set({ unseen: [...this.unseen.keys()] }) }, 600000)) }
