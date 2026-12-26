@@ -26,14 +26,14 @@ Knotch sits at the top of one display, around the camera housing on a MacBook or
 
 ## Download
 
-| Platform | Install v0.4.2 | Portable download |
+| Platform | Install v0.4.3 | Portable download |
 | --- | --- | --- |
-| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.2/Knotch-Desktop-0.4.2-mac-arm64.dmg)** | — |
-| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.2/Knotch-Desktop-0.4.2-mac-x64.dmg)** | — |
-| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.4.2/Knotch-Desktop-0.4.2-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.4.2/Knotch-Desktop-0.4.2-win-x64.zip) |
-| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.4.2/Knotch-Desktop-0.4.2-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.4.2/Knotch-Desktop-0.4.2-linux-x64.tar.gz) |
+| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.3/Knotch-Desktop-0.4.3-mac-arm64.dmg)** | — |
+| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.3/Knotch-Desktop-0.4.3-mac-x64.dmg)** | — |
+| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.4.3/Knotch-Desktop-0.4.3-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.4.3/Knotch-Desktop-0.4.3-win-x64.zip) |
+| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.4.3/Knotch-Desktop-0.4.3-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.4.3/Knotch-Desktop-0.4.3-linux-x64.tar.gz) |
 
-[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.4.2/SHA256SUMS.txt)
+[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.4.3/SHA256SUMS.txt)
 
 - **macOS** — Open the DMG and drag Knotch Desktop to Applications. The Mac builds use ad hoc signatures without Apple notarization.
 - **Windows** — Run the installer or extract the entire ZIP. The Windows builds are unsigned.
@@ -85,6 +85,10 @@ Open **Settings → AI agents** and enable the providers you use. Local tracking
 On Windows, Knotch can detect recent local Claude Code Desktop turns from Desktop's session index and local transcript. While the Knotch panel is open, it can also show an active Remote Control session if its Claude Desktop view and Environment section are visible. For this view, Knotch reads the session ID, title, and activity controls through Windows accessibility. Other remote sessions are outside this view.
 
 On macOS, Knotch can show a Codex conversation that runs on another computer (remote control or SSH) once the ChatGPT/Codex app has opened it or sent it a message. Knotch reads the thread's host, title and folder from the app's local thread catalog, and its turn state from the app's log. It needs no extra permission, makes no network requests and does not read the conversation. A turn that is stopped or fails on the other computer may not reach the log: the row then changes to no recent signal after 20 minutes.
+
+Knotch also shows Antigravity conversations that run in the cloud while the Antigravity app is open. It asks the app's local daemon, with the port and token from that instance's metadata, for the same conversation list the app shows, and uses each conversation's state, title and folder. The app refreshes that list with its own login: Knotch does not read the login or contact the service itself. Codex Cloud conversations are tracked on macOS from the same app log, while the ChatGPT/Codex app is open and connected to them; the title is the description saved by the app. The log does not say when one waits for your approval.
+
+For Claude Code sessions in the cloud, Knotch asks the installed `claude` CLI for the account's session list, every minute, or every 20 seconds while one runs. The CLI contacts its service with its own login, which Knotch does not read; no message is sent and no model is called. Knotch uses each session's state, title and repository name. The request is internal to the CLI and can change between versions. You can turn it off in Settings. Remote Control sessions from other computers are not included.
 
 ## Local data
 

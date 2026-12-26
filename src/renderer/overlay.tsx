@@ -1,9 +1,9 @@
-import { Activity, memo, startTransition, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
+import { Activity, memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
-import { BANNER_HEIGHT, BANNER_WIDTH, INDICATOR_WING, shapeFor, STRIP } from '@shared/geometry'
+import { BANNER_HEIGHT, BANNER_WIDTH, INDICATOR_WING, shapeFor, STRIP, trackWing } from '@shared/geometry'
 import { extraHeight, liveWing, MEETING_WING, MUSIC_WING, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
-import { closing, opening } from '@shared/spring'
+import { closing, evaluate, opening, settling } from '@shared/spring'
 import { NOTICE_TINT, STATUS_TINT, TINT } from '@shared/tint'
 import './style.css'
 import { Elapsed, Panel } from './Panel'
@@ -21,9 +21,9 @@ function Overlay() {
     phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
     extra: extraHeight(agents), pending: agents.pending.length > 0
   })))
-  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice ? notice.key : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
+  const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !(notice.style === 'track' && agentWing) ? notice.key : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
   const panel = shapeFor('expanded', metrics, 0, prefs, extra)
-  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, notice?.style === 'indicator')
+  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, notice?.style)
   const edge = phase === 'notification' && notice && !notice.style && prefs.edgeGlow ? NOTICE_TINT[notice.kind] + '73' : 'transparent'
 
   useEffect(() => {
@@ -90,6 +90,7 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
 function Sides() {
   const metrics = useKnotch(s => s.metrics)
   const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip), below = useKnotch(s => s.prefs.activityBelow)
+  const track = useKnotch(s => s.phase === 'notification' && s.notice?.style === 'track' ? s.notice : null)
   const icons = useRef<HTMLDivElement>(null)
   // No need to keep a compositor layer moving for a session that has been
   // silent for a while. Keep the colored status ring and all waiting alerts.
@@ -115,9 +116,20 @@ function Sides() {
   }, [])
   // While the sides fold back, they keep showing what they had.
   if (strip.shown.length) last.current = strip
-  const { shown, hidden } = last.current, wing = wingWidth(shown.length + hidden)
+  const { shown, hidden } = last.current, own = wingWidth(shown.length + hidden), wing = track ? trackWing(own) : own
+  // The icons ride the edge as the sides widen or narrow, instead of jumping to where it will be.
+  const placed = useRef(wing)
+  useLayoutEffect(() => {
+    const offset = wing - placed.current
+    placed.current = wing
+    if (!offset || below || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const { prefs } = useKnotch.getState(), spring = offset > 0 ? opening(prefs) : closing(prefs)
+    const duration = settling(spring, offset, 0), count = Math.ceil(duration * 60)
+    const run = icons.current!.animate(Array.from({ length: count + 1 }, (_, i) => ({ transform: `translateX(${evaluate(spring, offset, 0, i / count * duration)[0]}px)` })), duration * 1000)
+    return () => run.cancel()
+  }, [wing, below])
   return (
-    <Activity_ wing={wing} metrics={metrics} below={below} trailing={<Summary {...last.current} />}>
+    <Activity_ wing={wing} metrics={metrics} below={below} trailing={track ? <Track key="track" notice={track} /> : <Summary {...last.current} />}>
       <div ref={icons} className="flex items-center gap-[5px]">
         {shown.map(s => <StatusOrb key={s.id} status={s.status} provider={s.provider} size={Math.min(22, (below ? STRIP : metrics.notch.height) - 4)} />)}
         {hidden > 0 && <span className="text-[11px] text-secondary">+{hidden}</span>}
@@ -129,7 +141,7 @@ function Sides() {
 function Activity_({ wing, metrics, below, trailing, children }: { wing: number; metrics: Metrics; below: boolean; trailing: ReactNode; children: ReactNode }) {
   if (below) return (
     <div className="flex items-center justify-between gap-1.5 px-[9px] text-[11.5px] font-semibold" style={{ width: metrics.notch.width + 20, height: STRIP - 3, marginTop: metrics.notch.height - 1 }}>
-      {children}<div className="whitespace-nowrap tabular-nums">{trailing}</div>
+      {children}<div className="min-w-0 whitespace-nowrap tabular-nums">{trailing}</div>
     </div>
   )
   return (
@@ -172,6 +184,7 @@ function Banner() {
   const n = last.current
   if (!n) return null
   if (n.style === 'indicator') return <Indicator notice={n} />
+  if (n.style === 'track') return <TrackAlone notice={n} />
   const tint = NOTICE_TINT[n.kind]
   return (
     <div role="status" className="flex items-center gap-[11px] px-4" style={{ width: Math.max(BANNER_WIDTH, metrics.notch.width + 150), height: BANNER_HEIGHT - 6, marginTop: metrics.notch.height }}>
@@ -181,6 +194,21 @@ function Banner() {
       <span className="text-tertiary"><Symbol name="next" size={10} /></span>
     </div>
   )
+}
+
+/** Cover and title in one line, the size of an agent's icon. */
+function Track({ notice }: { notice: Notice }) {
+  return (
+    <span role="status" className="fade flex min-w-0 items-center gap-1.5">
+      {notice.image ? <img src={notice.image} alt="" draggable={false} className="size-[18px] shrink-0 rounded-[5px] object-cover" /> : <SF name="music.note" size={12} />}
+      <span className="min-w-0 truncate">{notice.title}</span>
+    </span>
+  )
+}
+/** Without agents the artist takes the other side. */
+function TrackAlone({ notice }: { notice: Notice }) {
+  const metrics = useKnotch(s => s.metrics), below = useKnotch(s => s.prefs.activityBelow)
+  return <Activity_ wing={trackWing(0)} metrics={metrics} below={below} trailing={below ? null : <span className="min-w-0 truncate font-medium text-secondary">{notice.detail}</span>}><Track notice={notice} /></Activity_>
 }
 
 const INDICATOR_TINT: Record<string, string> = { white: '#ffffff', green: '#4adb82', yellow: '#ffc93d', blue: '#5c9cff', orange: '#ff9e45', red: '#ff615c' }

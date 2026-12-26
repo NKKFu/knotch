@@ -132,7 +132,7 @@ export class Widgets {
     this.peek = setTimeout(() => {
       const track = this.state.media.now
       if (!this.hub.state.prefs.musicTrackPeek || !track?.playing || this.open) return
-      this.post({ key: 'music', kind: 'done', title: track.title, detail: track.artist || track.album, image: track.artwork, symbol: 'music.note', tab: 'music', duration: 2.6 })
+      this.post({ key: 'music', kind: 'done', style: 'track', title: track.title, detail: track.artist || track.album, image: track.artwork, symbol: 'music.note', tab: 'music', duration: 2.6 })
     }, 450)
   }
 

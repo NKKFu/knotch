@@ -47,6 +47,8 @@ export interface Prefs {
   agentPassive: boolean
   /** Icons beside the notch while the panel is closed. */
   agentCompact: boolean
+  /** Claude Code sessions in the cloud, asked of its CLI. */
+  agentCloud: boolean
   agentUsage: boolean
   /** Limits as what is left (the bar empties) or as what has been used. */
   agentUsageRemaining: boolean
@@ -85,8 +87,8 @@ export interface Notice {
   title: string
   detail: string
   duration: number
-  /** An indicator sits beside the notch; a notice without a style opens below it. */
-  style?: 'indicator'
+  /** An indicator sits beside the notch, a track does so next to the agents; a notice without a style opens below it. */
+  style?: 'indicator' | 'track'
   /** A picture in place of the symbol, such as an album cover. */
   image?: string
   /** Tab to open on click. */

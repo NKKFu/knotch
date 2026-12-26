@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,23 +49,35 @@ export function parseAntigravityUsage(output: string): UsageWindow[] | null {
   } catch { return null }
 }
 
+export interface AntigravityServer { pid: number; port: number; key: string }
 /**
- * Asks the open app for its limits. It leaves the port and key of its local server in a file only this user can read.
+ * The local servers of the open app and CLI. Each leaves its port and key in a file only this user can read.
  * The key goes nowhere but back to that server, on this computer, and is not kept.
  */
-export async function antigravityAppUsage(home = geminiHome()): Promise<UsageWindow[] | null> {
-  for (const folder of ['antigravity', 'antigravity-ide', 'antigravity-cli'].map(f => join(home, f, 'daemon'))) {
-    for (const name of (await readdir(folder).catch(() => [])).filter(f => f.endsWith('.json'))) {
+export function antigravityServers(home = geminiHome()): AntigravityServer[] {
+  return ['antigravity', 'antigravity-ide', 'antigravity-cli'].map(f => join(home, f, 'daemon')).flatMap(folder => {
+    let names: string[]
+    try { names = readdirSync(folder).filter(f => f.endsWith('.json')) } catch { return [] }
+    return names.flatMap(name => {
       try {
-        const o = JSON.parse(readFileSync(join(folder, name), 'utf8')) as Payload, port = o['httpPort'], key = str(o['csrfToken'])
-        if (typeof o['pid'] !== 'number' || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535 || !key) continue
-        process.kill(o['pid'], 0) // Throws when the app is gone and only its file was left.
-        const reply = await fetch(`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`,
-          { method: 'POST', body: '{}', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json', 'X-Codeium-Csrf-Token': key } })
-        const windows = reply.ok ? parseAntigravityUsage(await reply.text()) : null
-        if (windows) return windows
-      } catch { /* Closed, or a version that answers differently. */ }
-    }
+        const o = JSON.parse(readFileSync(join(folder, name), 'utf8')) as Payload, pid = o['pid'], port = o['httpPort'], key = str(o['csrfToken'])
+        if (typeof pid !== 'number' || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535 || !key) return []
+        process.kill(pid, 0) // Throws when the app is gone and only its file was left.
+        return [{ pid, port, key }]
+      } catch { return [] }
+    })
+  })
+}
+
+/** Asks the open app for its limits. */
+export async function antigravityAppUsage(home = geminiHome()): Promise<UsageWindow[] | null> {
+  for (const { port, key } of antigravityServers(home)) {
+    try {
+      const reply = await fetch(`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`,
+        { method: 'POST', body: '{}', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json', 'X-Codeium-Csrf-Token': key } })
+      const windows = reply.ok ? parseAntigravityUsage(await reply.text()) : null
+      if (windows) return windows
+    } catch { /* Closed, or a version that answers differently. */ }
   }
   return null
 }

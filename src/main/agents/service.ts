@@ -3,10 +3,11 @@ import { shell } from 'electron'
 import { PROVIDERS, type AgentSession, type Decision, type Provider } from '@shared/types'
 import type { Hub } from '../hub'
 import { ADAPTERS } from './adapters'
+import { CLAUDE_CLOUD, ClaudeCloudSessions } from './claude-cloud'
 import { ClaudeRemoteSessions } from './claude-remote'
 import { KNOTCH_HOME } from './hooks'
 import { Monitor } from './monitor'
-import { agentPid, fetchUsage, focusProcess, insideApp, openApp, queryFolder, runningTools } from './processes'
+import { agentPid, fetchClaudeCloud, fetchUsage, focusProcess, insideApp, openApp, queryFolder, runningTools } from './processes'
 import { HookServer, type HookMessage, type Reply } from './server'
 import type { AgentStore } from './store'
 import { asObject } from './summary'
@@ -21,6 +22,7 @@ export function replyText(decision: Decision, provider: Provider = 'claude'): st
 
 /** Link to the session's chat in the tool's own app. The ids come from files, so only their exact shape is accepted. */
 export function chatLink(s: Pick<AgentSession, 'provider' | 'host' | 'sessionID'>): string | null {
+  if (s.provider === 'claude' && s.host === CLAUDE_CLOUD) return /^session_[A-Za-z0-9]{1,64}$/.test(s.sessionID) ? `https://claude.ai/code/${s.sessionID}` : null
   if (s.provider === 'claude') return s.host && /^local_[A-Za-z0-9-]{1,64}$/.test(s.host) ? `claude://code/continue?session=${s.host}` : null
   if (s.provider !== 'codex') return null
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s.sessionID)) return null
@@ -33,6 +35,7 @@ export function chatLink(s: Pick<AgentSession, 'provider' | 'host' | 'sessionID'
 export class AgentService {
   private monitor: Monitor
   private claudeRemote: ClaudeRemoteSessions
+  private claudeCloud: ClaudeCloudSessions
   private opening?: NodeJS.Timeout
   private stopped = false
   private server: HookServer
@@ -43,6 +46,7 @@ export class AgentService {
   constructor(private hub: Hub, private store: AgentStore, private folder: string, private control: (args: string[]) => string) {
     this.monitor = new Monitor(queryFolder(folder), events => this.store.applyBatch(events), message => this.store.setProblem(message))
     this.claudeRemote = new ClaudeRemoteSessions(events => this.store.applyBatch(events))
+    this.claudeCloud = new ClaudeCloudSessions(() => fetchClaudeCloud(folder), events => this.store.applyBatch(events))
     this.server = new HookServer(KNOTCH_HOME, (m, r) => this.receive(m, r))
   }
   async start(): Promise<void> {
@@ -58,15 +62,17 @@ export class AgentService {
     clearInterval(this.looking)
     this.monitor.stop()
     this.claudeRemote.clear()
+    this.claudeCloud.update(false)
     this.store.deferAll()
     this.server.stop()
   }
 
   /** Follows the settings: starts what was turned on, clears what was turned off. */
   update(): void {
-    const { agentProviders: wanted, agentPassive } = this.hub.state.prefs
+    const { agentProviders: wanted, agentPassive, agentCloud } = this.hub.state.prefs
     this.monitor.update(agentPassive ? wanted : [])
     if (!agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
+    this.claudeCloud.update(agentPassive && agentCloud && wanted.includes('claude'))
     for (const p of PROVIDERS) if (!wanted.includes(p)) this.store.removeAll(p)
     this.asked = 0
     this.lastCheck = 0

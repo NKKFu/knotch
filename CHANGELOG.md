@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3](https://github.com/NKKFu/knotch/releases/tag/v0.4.3) — 2026-12-26
+
+- Made the new track notice a single line beside the notch, and kept running agents visible while it shows.
+- Added tracking of Antigravity conversations that run in the cloud, while the Antigravity app is open.
+- Added tracking on macOS of Codex Cloud conversations, while the ChatGPT/Codex app is open.
+- Added tracking of Claude Code sessions in the cloud through the Claude Code CLI, with a setting to turn it off.
+
 ## [0.4.2](https://github.com/NKKFu/knotch/releases/tag/v0.4.2) — 2026-12-23
 
 - Added tracking on macOS of Codex conversations running on another computer, once the ChatGPT/Codex app has opened them.

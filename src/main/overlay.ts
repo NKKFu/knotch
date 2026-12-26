@@ -140,7 +140,7 @@ export class Overlay {
     const state = this.hub.state
     if (this.geometry?.state === state) return this.geometry.shape
     const { phase, metrics, agents, prefs } = state
-    const shape = shapeFor(phase, metrics, liveWing(state), prefs, extraHeight(agents), this.hub.state.notice?.style === 'indicator')
+    const shape = shapeFor(phase, metrics, liveWing(state), prefs, extraHeight(agents), this.hub.state.notice?.style)
     this.geometry = { state, shape }
     return shape
   }
