@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Volume and brightness notices now show without replacing the macOS indicator, so they need no permission. Both could be turned on in Settings but did nothing unless Knotch also took the keys.
+
 ## [0.4.6](https://github.com/NKKFu/knotch/releases/tag/v0.4.6) — 2026-12-26
 
 - New Home tab: up to four tools in one place, each with the whole of its own tab, such as agents, music and the calendar. The panel grows to fit. "Customize" adds and removes them right where they are: drag one to move it, or its bottom to give it its own height. It is the first tab, and Knotch starts on it; turn it off in Settings.

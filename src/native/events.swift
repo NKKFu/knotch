@@ -182,6 +182,22 @@ enum DisplayBrightness {
         var value: Float = 0
         return getter(display, &value) == 0 ? Double(value) : nil
     }
+    /// Reports each new value, whoever sets it. Neither this nor reading needs a permission.
+    static func observe(_ on: Bool) {
+        typealias Callback = @convention(c) (CFNotificationCenter?, UnsafeMutableRawPointer?, CFString?, UnsafeRawPointer?, CFDictionary?) -> Void
+        typealias Register = @convention(c) (CGDirectDisplayID, UnsafeMutableRawPointer?, Callback) -> Int32
+        typealias Unregister = @convention(c) (CGDirectDisplayID, UnsafeMutableRawPointer?) -> Int32
+        let target = on ? display : nil
+        guard target != observed else { return }
+        if let observed, let f = library.flatMap({ dlsym($0, "DisplayServicesUnregisterForBrightnessChangeNotifications") }) {
+            _ = unsafeBitCast(f, to: Unregister.self)(observed, token)
+        }
+        observed = nil
+        guard let target, let f = library.flatMap({ dlsym($0, "DisplayServicesRegisterForBrightnessChangeNotifications") }) else { return }
+        if unsafeBitCast(f, to: Register.self)(target, token, { _, _, _, _, _ in DispatchQueue.main.async { center.brightnessChanged() } }) == 0 { observed = target }
+    }
+    private static var observed: CGDirectDisplayID?
+    private static let token = UnsafeMutableRawPointer(bitPattern: 1)
     static func write(_ value: Double) -> Bool {
         guard let display, let setter else { return false }
         return setter(display, Float(min(1, max(0, value)))) == 0
@@ -248,6 +264,9 @@ final class IndicatorCenter: NSObject {
     private var warnedAt: Int?
     private var outputDevice: AudioObjectID?
     private var micRunning = false
+    private var heard: (volume: Double, muted: Bool)?
+    private var brightness: [(at: Date, value: Double)] = []
+    private var brightnessShownAt = Date.distantPast
     private var startedAt = Date()
 
     private func post(_ key: String, _ symbol: String, _ tint: String = "white", _ title: String, detail: String? = nil, level: Double? = nil, duration: Double? = nil) {
@@ -268,12 +287,13 @@ final class IndicatorCenter: NSObject {
                 emit(["type": "hud", "allowed": tap != nil])
             }
         } else { tap?.stop(); tap = nil }
-        let watchesOutput = on.contains("audioDevice") || (tap != nil && on.contains("volume")) || on.contains("bluetooth")
+        let watchesOutput = on.contains("audioDevice") || on.contains("volume") || on.contains("bluetooth")
         if watchesOutput, listeners["output"] == nil {
             outputDevice = AudioHardware.defaultDevice(input: false)
             listeners["output"] = [AudioListener(AudioHardware.system, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.outputChanged() }]
         } else if !watchesOutput { listeners["output"] = nil }
         watchVolume()
+        watchBrightness()
         if on.contains("microphone") {
             if listeners["input"] == nil {
                 listeners["input"] = [AudioListener(AudioHardware.system, kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.watchMicrophone() }]
@@ -316,16 +336,46 @@ final class IndicatorCenter: NSObject {
             guard indicators.contains("brightness"), let current = DisplayBrightness.read() else { return false }
             let next = min(1, max(0, ((current + (key == .brightnessUp ? step : -step)) / step).rounded() * step))
             guard DisplayBrightness.write(next) else { return false }
-            post("brightness", next < 0.34 ? "sun.min.fill" : "sun.max.fill", "yellow", "Brightness", level: next, duration: 1.4)
+            showBrightness(next)
             return true
         }
     }
     private func watchVolume() {
-        guard tap != nil, indicators.contains("volume"), let device = AudioHardware.defaultDevice(input: false) else { listeners["volume"] = nil; return }
+        guard indicators.contains("volume"), let device = AudioHardware.defaultDevice(input: false) else { listeners["volume"] = nil; return }
         listeners["volume"] = [
-            AudioListener(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput) { [weak self] in self?.showVolume() },
-            AudioListener(device, kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput) { [weak self] in self?.showVolume() },
+            AudioListener(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput) { [weak self] in self?.volumeChanged(device) },
+            AudioListener(device, kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput) { [weak self] in self?.volumeChanged(device) },
         ]
+        heard = AudioHardware.volume(device).map { ($0, AudioHardware.isMuted(device)) }
+    }
+    /// Core Audio reports each change more than once.
+    private func volumeChanged(_ device: AudioObjectID) {
+        guard let volume = AudioHardware.volume(device) else { return }
+        let muted = AudioHardware.isMuted(device)
+        if let heard, abs(heard.volume - volume) < 0.001, heard.muted == muted { return }
+        heard = (volume, muted)
+        showVolume()
+    }
+    /// With the keys taken, their handler already shows it.
+    func watchBrightness() {
+        let on = indicators.contains("brightness") && tap == nil
+        DisplayBrightness.observe(on)
+        brightness = on ? DisplayBrightness.read().map { [(Date.distantPast, $0)] } ?? [] : []
+    }
+    /// The keys and Control Center move it at once; the automatic adjustment to the light in the room is slow and is not news.
+    func brightnessChanged() {
+        guard let value = DisplayBrightness.read() else { return }
+        let now = Date()
+        // What it was a moment ago: the last value from before then.
+        if let settled = brightness.lastIndex(where: { now.timeIntervalSince($0.at) > 0.4 }) { brightness.removeFirst(settled) }
+        let before = brightness.first?.value ?? value
+        brightness.append((now, value))
+        guard abs(value - before) >= 0.03 || now.timeIntervalSince(brightnessShownAt) < 0.6 else { return }
+        brightnessShownAt = now
+        showBrightness(value)
+    }
+    private func showBrightness(_ value: Double) {
+        post("brightness", value < 0.34 ? "sun.min.fill" : "sun.max.fill", "yellow", "Brightness", level: value, duration: 1.4)
     }
     private func showVolume() {
         guard let device = AudioHardware.defaultDevice(input: false), let volume = AudioHardware.volume(device) else { return }
@@ -517,6 +567,7 @@ NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpa
     // The new space's windows are listed once its animation ends.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { checkFullscreen() }
 }
+NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in center.watchBrightness() }
 Thread.detachNewThread {
     while let line = readLine() {
         guard let data = line.data(using: .utf8), let command = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
