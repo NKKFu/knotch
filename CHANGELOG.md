@@ -4,6 +4,7 @@
 
 - Volume and brightness notices now show without replacing the macOS indicator, so they need no permission. Both could be turned on in Settings but did nothing unless Knotch also took the keys.
 - System notices, such as volume and brightness, also show while the panel is open, in the line at its bottom.
+- Changing the brightness right after the volume shows it at once, instead of waiting for the volume notice to end.
 
 ## [0.4.6](https://github.com/NKKFu/knotch/releases/tag/v0.4.6) — 2026-12-26
 
