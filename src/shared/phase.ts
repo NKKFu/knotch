@@ -1,5 +1,6 @@
-import type { AgentSession, AgentsState, Phase, Prefs } from './types'
-import { mainSource, type WidgetsState } from './widgets'
+import type { AgentSession, AgentsState, Metrics, Phase, Prefs } from './types'
+import { contentHeight, expandedSize, HOME_GAP } from './geometry'
+import { homeTabs, mainSource, type WidgetsState } from './widgets'
 
 /** The single precedence rule between states. */
 export function phaseOf(i: { expanded: boolean; hovering: boolean; hasNotice: boolean; hasLive: boolean }): Phase {
@@ -83,4 +84,15 @@ export function liveWing({ agents, prefs, widgets }: { agents: AgentsState; pref
 export function extraHeight(agents: AgentsState): number {
   if (agents.pending.length || !agents.tools.length) return 0
   return agents.sessions.length < 2 ? 0 : agents.sessions.length === 2 ? 22 : 70
+}
+/** Home holds whole tabs, one under the other: `wanted` is the height for all of them, `extra` what the panel grows, up to most of the screen. */
+export function homeHeight(metrics: Metrics, prefs: Prefs, agents?: AgentsState): { wanted: number; extra: number } {
+  const tabs = homeTabs(prefs), one = contentHeight(metrics, prefs), base = expandedSize(metrics, prefs).height
+  const wanted = Math.max(1, tabs.length) * one + Math.max(0, tabs.length - 1) * HOME_GAP + (tabs.includes('agents') ? agents ? extraHeight(agents) : 70 : 0)
+  return { wanted, extra: Math.max(0, Math.min(wanted - one, (metrics.screen ?? 800) * 0.8 - base)) }
+}
+/** What the panel grows over the size chosen for it. */
+export function panelExtra({ metrics, prefs, agents, widgets }: { metrics: Metrics; prefs: Prefs; agents: AgentsState; widgets?: WidgetsState }): number {
+  if (agents.pending.length) return 0
+  return widgets?.tab === 'home' ? homeHeight(metrics, prefs, agents).extra : extraHeight(agents)
 }

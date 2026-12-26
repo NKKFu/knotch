@@ -1,4 +1,4 @@
-import type { WidgetAction, WidgetsState } from './widgets'
+import type { TabId, WidgetAction, WidgetsState } from './widgets'
 export type Phase = 'idle' | 'live' | 'hover' | 'notification' | 'expanded'
 
 export interface Prefs {
@@ -61,6 +61,8 @@ export interface Prefs {
   agentHistoryDays: number
   /** Tabs of the panel; agents is always one. */
   tabs: string[]
+  /** What the Home tab shows, in order. */
+  home: TabId[]
   timeZones: string[]
   /** System changes shown beside the notch. */
   indicators: string[]
@@ -74,7 +76,8 @@ export interface Prefs {
   soundError: string
 }
 
-export interface Metrics { notch: { width: number; height: number }; physical: boolean }
+/** `screen`: height of the display, which limits how tall the panel gets. */
+export interface Metrics { notch: { width: number; height: number }; physical: boolean; screen?: number }
 
 export type SoundName = 'done' | 'waiting' | 'error'
 export const INDICATORS = ['volume', 'brightness', 'charger', 'lowBattery', 'audioDevice', 'bluetooth', 'microphone', 'camera', 'capsLock']

@@ -42,7 +42,7 @@ export function metricsOf(display: Display): Metrics {
   const bar = display.workArea.y - display.bounds.y
   // Fallback if macOS did not answer: only screens with a notch have a menu bar this tall.
   if (!notch && process.platform === 'darwin' && display.internal && bar >= 32) notch = { width: Math.round(display.bounds.width * 0.123), height: bar - 1 }
-  return metricsFrom(notch, bar)
+  return { ...metricsFrom(notch, bar), screen: display.bounds.height }
 }
 
 export function chooseDisplay(preference: string): Display {

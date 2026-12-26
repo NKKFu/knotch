@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New Home tab: up to four tools in one place, each with the whole of its own tab, such as agents, music and the calendar. Pick them and their order in the tab itself; the panel grows to fit. It is the first tab, and Knotch starts on it; turn it off in Settings.
+- Apps show their own icon again in Shortcuts and Files on recent versions of macOS.
 - The Music tab now lists every app with media on macOS, such as Spotify next to a browser. Pick one to see it. Spotify, Music and the app that gets the media keys play, pause, skip and seek from Knotch; another one opens with a click, since macOS does not take commands for it.
 - Starting, resuming and pausing media now show a short notice at once, not only a new track, and the play buttons answer on the click.
 - Play, pause and skip no longer get lost now and then: Knotch waits for macOS to take the command.

@@ -229,7 +229,7 @@ async function main(): Promise<void> {
     if (next.language !== old.language) settings?.setTitle(text('Knotch Settings'))
     if (next.language !== old.language || next.showMenuBarIcon !== old.showMenuBarIcon) refreshTray()
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
-    if (String(next.tabs) !== String(old.tabs)) widgets.update()
+    if (String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home)) widgets.update()
     // The system asks for the permission; the keys are taken over once it is given and Knotch restarts.
     if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
     system.update()

@@ -13,6 +13,7 @@ export const defaults = (platform: string): Prefs => ({
   hoverMargin: 4, cornerRadius: 30, topRadius: 14, accentColor: '#7C9CFF', artworkTint: true,
   showMenuBarIcon: true, inFullscreen: 'show', activityBelow: false, musicCompact: true, musicTrackPeek: true, reminders: true, meetingNotice: true,
   hotkeyAgents: '', hotkeyPlayPause: '', hotkeyClipboard: '', hotkeyFiles: '',
-  tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], timeZones: ['America/Sao_Paulo', 'America/New_York', 'Europe/London', 'Asia/Tokyo'],
+  home: ['agents', 'music', 'calendar'],
+  tabs: ['home', 'music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], timeZones: ['America/Sao_Paulo', 'America/New_York', 'Europe/London', 'Asia/Tokyo'],
   sounds: true, soundDone: 'Glass', soundWaiting: 'Ping', soundError: 'Basso'
 })

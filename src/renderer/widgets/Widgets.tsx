@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, Inbox, LayoutGrid, Link2, Lock, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
+import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
 import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
 import { Cross, LINGER, Segments, Swap, useFlow } from '../parts'
@@ -9,7 +9,7 @@ export const act = (action: WidgetAction) => send({ type: 'widget', action })
 
 /** The system's symbols, with a line icon where there are none. */
 const FALLBACK: Record<string, typeof Play> = {
-  'music.note': Music2, sparkles: Sparkles, 'gauge.with.dots.needle.50percent': Gauge, tray: Inbox, calendar: CalendarDays, timer: Timer, 'square.grid.2x2': LayoutGrid, 'doc.on.clipboard': ClipboardList, terminal: TerminalIcon, 'stop.fill': Square, circle: Circle,
+  house: House, 'slider.horizontal.3': SlidersHorizontal, 'music.note': Music2, sparkles: Sparkles, 'gauge.with.dots.needle.50percent': Gauge, tray: Inbox, calendar: CalendarDays, timer: Timer, 'square.grid.2x2': LayoutGrid, 'doc.on.clipboard': ClipboardList, terminal: TerminalIcon, 'stop.fill': Square, circle: Circle,
   'backward.fill': SkipBack, 'forward.fill': SkipForward, 'pause.fill': Pause, 'play.fill': Play, waveform: AudioLines, 'arrow.down': ArrowDown, 'arrow.up': ArrowUp, 'arrow.up.right': ArrowUpRight, xmark: X, 'xmark.circle.fill': X,
   'arrow.counterclockwise': RotateCcw, 'forward.end.fill': SkipForward, plus: Plus, 'video.fill': Video, magnifyingglass: Search, star: Star, 'star.fill': Star, trash: Trash2, link: Link2,
   'dot.radiowaves.left.and.right': Radio, eye: Eye, internaldrive: HardDrive, 'checkmark.circle': CheckCircle2, 'text.alignleft': Text, globe: Globe, 'wand.and.stars': Wand2,
@@ -21,14 +21,14 @@ export function SF({ name, size, className = '' }: { name: string; size: number;
   const Icon = FALLBACK[name] ?? Battery
   return <Icon aria-hidden size={size * 1.15} className={`shrink-0 ${className}`} />
 }
-export const TAB_SYMBOLS: Record<TabId, string> = { agents: 'sparkles', music: 'music.note', system: 'gauge.with.dots.needle.50percent', files: 'tray', calendar: 'calendar', time: 'timer', clipboard: 'doc.on.clipboard', shortcuts: 'square.grid.2x2', terminal: 'terminal' }
+export const TAB_SYMBOLS: Record<TabId, string> = { home: 'house', agents: 'sparkles', music: 'music.note', system: 'gauge.with.dots.needle.50percent', files: 'tray', calendar: 'calendar', time: 'timer', clipboard: 'doc.on.clipboard', shortcuts: 'square.grid.2x2', terminal: 'terminal' }
 
-function IconButton({ symbol, label, size = 13, onClick, tint = '', filled, disabled }: { symbol: string; label: string; size?: number; onClick: () => void; tint?: string; filled?: boolean; disabled?: boolean }) {
+export function IconButton({ symbol, label, size = 13, onClick, tint = '', filled, disabled }: { symbol: string; label: string; size?: number; onClick: () => void; tint?: string; filled?: boolean; disabled?: boolean }) {
   const t = useText()
   return <button type="button" aria-label={t(label)} title={t(label)} disabled={disabled} onClick={e => { e.stopPropagation(); onClick() }} style={{ width: size * 2.1, height: size * 2.1 }}
     className={`press grid shrink-0 place-items-center rounded-full hover:bg-white/16 disabled:opacity-30 ${filled ? 'bg-white/9' : ''} ${tint}`}><Cross id={symbol} className="pop grid place-items-center"><SF name={symbol} size={size} /></Cross></button>
 }
-function Pill({ children, onClick, symbol, look = 'bg-white/10 hover:bg-white/18' }: { children: string; onClick: () => void; symbol?: string; look?: string }) {
+export function Pill({ children, onClick, symbol, look = 'bg-white/10 hover:bg-white/18' }: { children: string; onClick: () => void; symbol?: string; look?: string }) {
   const t = useText()
   return <button type="button" onClick={onClick} className={`press flex h-[25px] shrink-0 items-center gap-[5px] rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap ${look}`}>{symbol && <SF name={symbol} size={10} />}{t(children)}</button>
 }
@@ -449,4 +449,4 @@ const Terminal = memo(function Terminal() {
   </div>
 })
 
-export const VIEWS: Record<Exclude<TabId, 'agents'>, () => ReactNode> = { music: () => <Music />, system: () => <System />, files: () => <Files />, calendar: () => <Calendar />, time: () => <Time />, clipboard: () => <Clipboard />, shortcuts: () => <Shortcuts />, terminal: () => <Terminal /> }
+export const VIEWS: Record<Exclude<TabId, 'agents' | 'home'>, () => ReactNode> = { music: () => <Music />, system: () => <System />, files: () => <Files />, calendar: () => <Calendar />, time: () => <Time />, clipboard: () => <Clipboard />, shortcuts: () => <Shortcuts />, terminal: () => <Terminal /> }

@@ -87,6 +87,11 @@ export const expandedSize = (m: Metrics, prefs: Prefs) => ({
   height: Math.max(prefs.expandedHeight, m.notch.height + 150) + FOOTER
 })
 
+/** Room for the content of a tab: the panel without the tabs above, "Keep open" below and the space between them. */
+export const contentHeight = (m: Metrics, prefs: Prefs) => expandedSize(m, prefs).height - Math.max(m.notch.height, 30) - 3 - 34 - 8
+/** Between two tabs in Home: a line and the space around it. */
+export const HOME_GAP = 17
+
 /** Turns state into the silhouette of each phase. `wing` is the width of the activity on each side. */
 export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0, style?: Notice['style']): Shape {
   const { width: w, height: h } = m.notch

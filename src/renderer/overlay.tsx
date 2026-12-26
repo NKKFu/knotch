@@ -3,7 +3,7 @@ import { Activity, memo, startTransition, useEffect, useLayoutEffect, useMemo, u
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
 import { noticeWing, shapeFor, STRIP } from '@shared/geometry'
-import { extraHeight, liveWing, MEETING_WING, MUSIC_WING, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
+import { liveWing, MEETING_WING, MUSIC_WING, panelExtra, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, evaluate, opening, settling } from '@shared/spring'
 import { NOTICE_TINT, STATUS_TINT, TINT } from '@shared/tint'
 import './style.css'
@@ -20,7 +20,7 @@ import { Surface } from './Surface'
 function Overlay() {
   const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, widgets }) => ({
     phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
-    extra: extraHeight(agents), pending: agents.pending.length > 0
+    extra: panelExtra({ metrics, prefs, agents, widgets }), pending: agents.pending.length > 0
   })))
   const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !agentWing ? said(notice) : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
   const panel = shapeFor('expanded', metrics, 0, prefs, extra)

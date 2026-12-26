@@ -4,9 +4,10 @@ import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { app, clipboard, dialog, nativeImage, shell, type WebContents } from 'electron'
-import { emptyWidgets, TABS, type Clip, type Launcher, type TabId, type WidgetAction, type WidgetsState } from '@shared/widgets'
+import { emptyWidgets, homeTabs, TABS, type Clip, type Launcher, type TabId, type WidgetAction, type WidgetsState } from '@shared/widgets'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
+import { appIcon } from '../icons'
 import { compareMedia, Media } from './media'
 import { Sampler } from './system'
 import { Clocks } from './time'
@@ -53,6 +54,7 @@ export class Widgets {
       launchers: saved<Launcher>('launchers.json').filter(l => typeof l.target === 'string' && typeof l.title === 'string')
     })
     void this.icons()
+    if (this.enabled('home')) this.set({ tab: 'home' })
     this.update()
     // Never asks for anything at launch: only reads what was already allowed.
     if (this.enabled('calendar')) this.readCalendar(true)
@@ -78,17 +80,21 @@ export class Widgets {
   }
   setOpen(open: boolean): void { this.open = open; this.refresh() }
 
+  /** On screen, in its own tab or in Home. */
+  private showing(tab: TabId): boolean {
+    return this.open && (this.state.tab === tab || this.state.tab === 'home' && homeTabs(this.hub.state.prefs).includes(tab))
+  }
   private refresh(): void {
-    const tab = this.open ? this.state.tab : null
-    if (tab === 'system' && !this.sampling) {
+    if (this.showing('system') && !this.sampling) {
       this.sampler.reset()
       const read = async () => {
         const system = await this.sampler.sample()
         if (this.sampling) { this.set({ system }); this.sampling = setTimeout(read, 2000) }
       }
       this.sampling = setTimeout(read, 0)
-    } else if (tab !== 'system') { clearTimeout(this.sampling); this.sampling = undefined }
-    if (tab === 'calendar') this.readCalendar()
+    } else if (!this.showing('system')) { clearTimeout(this.sampling); this.sampling = undefined }
+    // Only the tab itself may ask for the permission.
+    if (this.showing('calendar')) this.readCalendar(this.state.tab !== 'calendar')
   }
 
   private readCalendar(quiet = false): void {
@@ -195,6 +201,7 @@ export class Widgets {
   private saveLaunchers(launchers: Launcher[]): void { this.set({ launchers }); writeSecure(join(this.folder, 'launchers.json'), JSON.stringify(launchers.map(({ icon: _, ...l }) => l))) }
 
   private async icon(path: string): Promise<string | undefined> {
+    if (process.platform === 'darwin' && path.endsWith('.app')) { const icon = await appIcon(path); if (icon) return icon }
     try { return (await app.getFileIcon(path, { size: 'normal' })).toDataURL() } catch { return undefined }
   }
   private async thumbnail(path: string): Promise<string | undefined> {

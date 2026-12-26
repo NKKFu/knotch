@@ -303,6 +303,7 @@ const portuguese: Readonly<Record<string, string>> = {
   'Music and calendar': 'Música e calendário',
   'Show the music beside the notch': 'Mostrar a música ao lado do notch',
   'Announce tracks, play and pause': 'Avisar ao tocar, pausar ou trocar de faixa',
+  'Home': 'Início', 'Choose what shows here': 'Escolher blocos', 'Pick up to four, in the order you want them.': 'Escolha até quatro, na ordem em que devem aparecer.', 'Your home is empty': 'Seu início está vazio', 'Put more than one tool in the same place.': 'Junte mais de uma ferramenta no mesmo lugar.', 'Done editing': 'Pronto',
   'Paused': 'Pausado', 'Go to': 'Ir para o', 'Open the app': 'Abrir o app', 'Playing on this Mac': 'Mídias neste Mac',
   'Show reminders in the Calendar tab': 'Mostrar lembretes na aba Calendário',
   'Warn five minutes before a meeting': 'Avisar cinco minutos antes de uma reunião',

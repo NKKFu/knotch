@@ -1,6 +1,12 @@
-export const TABS = ['music', 'agents', 'system', 'files', 'calendar', 'time', 'clipboard', 'shortcuts', 'terminal'] as const
+export const TABS = ['home', 'music', 'agents', 'system', 'files', 'calendar', 'time', 'clipboard', 'shortcuts', 'terminal'] as const
 export type TabId = (typeof TABS)[number]
-export const TAB_TITLES: Record<TabId, string> = { agents: 'Agents', music: 'Music', system: 'System', files: 'Files', calendar: 'Calendar', time: 'Time', clipboard: 'Clipboard', shortcuts: 'Shortcuts', terminal: 'Terminal' }
+export const TAB_TITLES: Record<TabId, string> = { home: 'Home', agents: 'Agents', music: 'Music', system: 'System', files: 'Files', calendar: 'Calendar', time: 'Time', clipboard: 'Clipboard', shortcuts: 'Shortcuts', terminal: 'Terminal' }
+
+/** What the Home tab can hold, up to four at a time. */
+export const HOME_TABS: readonly TabId[] = TABS.filter(t => t !== 'home')
+export const HOME_LIMIT = 4
+/** Each one shows only while its tab is turned on. */
+export const homeTabs = ({ home, tabs }: { home: TabId[]; tabs: string[] }): TabId[] => home.filter(t => t === 'agents' || tabs.includes(t))
 
 export interface NowPlaying { title: string; artist: string; album: string; playing: boolean; duration: number; elapsed: number; at: number; rate: number; artwork?: string }
 /** What one app has to play. `control`: its buttons can work from here; without it, the app has to be opened. */

@@ -1,5 +1,5 @@
-import { INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
-import { liveWing, MUSIC_WING } from '../src/shared/phase'
+import { contentHeight, HOME_GAP, INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
+import { liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
 import { applyLine, compareMedia, flip, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
@@ -8,7 +8,7 @@ import { Clocks } from '../src/main/widgets/time'
 import { merge } from '../src/main/prefs'
 import { parseNotice } from '../src/main/system-events'
 import { defaults } from '../src/shared/defaults'
-import { emptyWidgets } from '../src/shared/widgets'
+import { emptyWidgets, homeTabs } from '../src/shared/widgets'
 
 describe('system readings', () => {
   it('parses memory, network and battery', () => {
@@ -95,6 +95,20 @@ describe('tab preferences', () => {
     const p = merge(defaults('darwin'), { tabs: ['clipboard', 'nope'], timeZones: ['Europe/Paris', 'No/Where'] })
     expect(p.tabs).toEqual(['agents', 'clipboard'])
     expect(p.timeZones).toEqual(['Europe/Paris'])
+  })
+  it('keeps up to four known tiles in Home, in order, and shows those with their tab on', () => {
+    const p = merge(defaults('darwin'), { tabs: ['music', 'files'], home: ['files', 'home', 'nope', 'files', 'agents', 'time', 'music', 'system'] })
+    expect(p.home).toEqual(['files', 'agents', 'time', 'music'])
+    expect(homeTabs(p)).toEqual(['files', 'agents', 'music'])
+  })
+  it('grows Home to fit whole tabs, up to most of the screen, and gives way to a request', () => {
+    const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, one = contentHeight(metrics, defaults('darwin'))
+    const extra = (home: string[], screen = 982, pending: unknown[] = []) => panelExtra({ metrics: { ...metrics, screen }, prefs: merge(defaults('darwin'), { home }), agents: { ...emptyAgents(), pending } as never, widgets: { ...emptyWidgets(), tab: 'home' } })
+    expect(extra([])).toBe(0)
+    expect(extra(['music'])).toBe(0)
+    expect(extra(['music', 'system'])).toBe(one + HOME_GAP)
+    expect(extra(['music', 'system', 'time', 'files'], 700)).toBeCloseTo(700 * 0.8 - 244)
+    expect(extra(['music', 'system'], 982, [{}])).toBe(0)
   })
   it('leaves the clipboard history off until asked for', () => expect(defaults('darwin').tabs).not.toContain('clipboard'))
 })
