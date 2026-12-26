@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The Music tab now lists every app with media on macOS, such as Spotify next to a browser. Pick one to see it. Spotify, Music and the app that gets the media keys play, pause, skip and seek from Knotch; another one opens with a click, since macOS does not take commands for it.
-- Starting, resuming and pausing media now show a short notice, not only a new track.
+- Starting, resuming and pausing media now show a short notice at once, not only a new track, and the play buttons answer on the click.
 - Play, pause and skip no longer get lost now and then: Knotch waits for macOS to take the command.
 
 ## [0.4.5](https://github.com/NKKFu/knotch/releases/tag/v0.4.5) — 2026-12-26

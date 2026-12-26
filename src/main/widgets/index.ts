@@ -36,6 +36,8 @@ export class Widgets {
   /** What each source was playing when it was last announced; none before the first reading. */
   private heard?: Map<string, string>
   private peek?: NodeJS.Timeout
+  /** The start on screen, while its cover may still come. */
+  private playing?: { id: string; artwork?: string; until: number }
   private reading?: NodeJS.Timeout
   private meeting?: NodeJS.Timeout
   private announced = new Set<string>()
@@ -131,18 +133,26 @@ export class Widgets {
       if (icon && media.sources.some(s => s.path === path && !s.icon)) this.set({ media: { ...media, sources: media.sources.map(s => s.path === path ? { ...s, icon } : s) } })
     }))
   }
-  /** What started or paused, once the cover had time to arrive and a change of track is over. */
+  /** What starts is announced at once, and its cover joins when it comes. A pause waits a moment, as some players report one between tracks. */
   private announce(): void {
-    if (!this.heard) { this.heard = compareMedia(new Map(), this.state.media.sources).heard; return }
+    const { sources } = this.state.media
     clearTimeout(this.peek)
-    this.peek = setTimeout(() => {
-      const { heard, news } = compareMedia(this.heard!, this.state.media.sources)
-      this.heard = heard
-      if (!news || !this.hub.state.prefs.musicTrackPeek || this.open) return
-      const { source } = news, base = { key: 'music', kind: 'done', style: 'track', title: source.title, tab: 'music' } as const
-      this.post(news.playing ? { ...base, detail: source.artist || source.album || source.app, image: source.artwork, symbol: 'music.note', duration: 2.6 }
-        : { ...base, detail: translate(this.hub.state.prefs.language, 'Paused'), symbol: 'pause.fill', duration: 1.8 })
-    }, 450)
+    if (!this.heard) { this.heard = compareMedia(new Map(), sources).heard; return }
+    const { news } = compareMedia(this.heard, sources), last = this.playing
+    if (news?.playing) this.tell()
+    else if (news) this.peek = setTimeout(() => this.tell(), 100)
+    else if (last && Date.now() < last.until && sources.some(s => s.id === last.id && s.playing && s.artwork && s.artwork !== last.artwork)) this.tell(last.id)
+  }
+  private tell(again?: string): void {
+    const { heard, news } = compareMedia(this.heard!, this.state.media.sources)
+    this.heard = heard
+    const source = again ? this.state.media.sources.find(s => s.id === again) : news?.source
+    this.playing = undefined
+    if (!source || !this.hub.state.prefs.musicTrackPeek || this.open) return
+    const base = { key: 'music', kind: 'done', style: 'track', title: source.title, tab: 'music' } as const
+    if (source.playing) this.playing = { id: source.id, artwork: source.artwork, until: Date.now() + 2000 }
+    this.post(source.playing ? { ...base, detail: source.artist || source.album || source.app, image: source.artwork, symbol: 'music.note', duration: 2.6 }
+      : { ...base, detail: translate(this.hub.state.prefs.language, 'Paused'), symbol: 'pause.fill', duration: 1.8 })
   }
 
   private run(command: string): void {

@@ -2,7 +2,7 @@ import { INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geom
 import { liveWing, MUSIC_WING } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
-import { applyLine, compareMedia, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
+import { applyLine, compareMedia, flip, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
 import { parseBattery, parseMemory, parseNetwork } from '../src/main/widgets/system'
 import { Clocks } from '../src/main/widgets/time'
 import { merge } from '../src/main/prefs'
@@ -56,6 +56,13 @@ describe('media of every app', () => {
     expect(step(item('2'))).toBeUndefined()
     // An app's alert sound.
     expect(step(item('3', { ...on, duration: 2 }))).toBeUndefined()
+  })
+  it('pauses and resumes from where the track is', () => {
+    const [on] = read([item('1', { playing: true, elapsedTime: 10, timestamp: new Date(1000).toISOString() })])
+    const off = flip(on!, false, 6000)
+    expect(off).toMatchObject({ playing: false, elapsed: 15, at: 6000 })
+    expect(flip(off, true, 9000)).toMatchObject({ playing: true, elapsed: 15, at: 9000 })
+    expect(flip(off, false, 9000)).toBe(off)
   })
   it('writes AppleScript only for the apps that have it', () => {
     expect(scriptFor('com.spotify.client', 'toggle')).toBe('if application id "com.spotify.client" is running then tell application id "com.spotify.client" to playpause')

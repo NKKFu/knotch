@@ -112,13 +112,17 @@ void knotch_stream(void) {
       last = line;
       printOut(line);
     };
-    __block BOOL queued = NO;
-    // Changes come in bursts: read once, a little later.
+    __block BOOL queued = NO, again = NO;
+    // The first change of a burst is read at once, and the rest together when it is over.
     void (^changed)(void) = ^{
       dispatch_async(work, ^{
-        if (queued) return;
+        if (queued) { again = YES; return; }
         queued = YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), work, ^{ queued = NO; publish(); });
+        publish();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), work, ^{
+          queued = NO;
+          if (again) { again = NO; publish(); }
+        });
       });
     };
     for (NSString *name in @[

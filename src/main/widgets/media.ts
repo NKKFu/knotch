@@ -46,6 +46,12 @@ export function readSources(line: string, before: MediaSource[]): MediaSource[] 
   const place = (s: MediaSource) => { const i = before.findIndex(b => b.id === s.id); return i < 0 ? before.length : i }
   return found.sort((a, b) => place(a) - place(b))
 }
+/** The same source playing or paused, from the position it has now. */
+export function flip(s: MediaSource, playing: boolean, now = Date.now()): MediaSource {
+  if (s.playing === playing) return s
+  const elapsed = s.elapsed + (s.playing ? Math.max(0, now - s.at) / 1000 * s.rate : 0)
+  return { ...s, playing, elapsed: s.duration ? Math.min(s.duration, elapsed) : elapsed, at: now }
+}
 /** What plays comes first; between equals, the app that gets the media keys. */
 export function mainOf(sources: MediaSource[]): string | undefined {
   const playing = sources.filter(s => s.playing), from = playing.length ? playing : sources
@@ -83,6 +89,10 @@ export class Media {
   private wanted = false
   private single = false
   private state: MediaState = { available: true, sources: [] }
+  /** What macOS last said, and what a button asked for until macOS agrees. */
+  private actual: MediaSource[] = []
+  private asked?: { id: string; playing: boolean }
+  private patience?: NodeJS.Timeout
   private script: string
   private adapter: string
   private framework: string
@@ -97,9 +107,14 @@ export class Media {
     this.launch()
   }
   private show(sources: MediaSource[], available = true): void {
+    this.actual = sources
+    const asked = this.asked
+    if (asked && sources.find(s => s.id === asked.id)?.playing === asked.playing) this.settle()
+    if (this.asked) sources = sources.map(s => s.id === this.asked!.id ? flip(s, this.asked!.playing) : s)
     this.state = { available, sources, main: mainOf(sources) }
     this.change(this.state)
   }
+  private settle(): void { clearTimeout(this.patience); this.asked = undefined }
   private launch(): void {
     if (!existsSync(this.adapter) || !existsSync(this.framework)) { this.show([], false); return }
     const single = this.single ||= !existsSync(this.script)
@@ -111,7 +126,7 @@ export class Media {
       buffer = lines.pop()!
       let sources: MediaSource[] | null = null
       for (const line of lines) {
-        if (!single) { sources = readSources(line, sources ?? this.state.sources) ?? sources; continue }
+        if (!single) { sources = readSources(line, sources ?? this.actual) ?? sources; continue }
         const next = applyLine(payload, line)
         if (!next) continue
         payload = next
@@ -146,8 +161,17 @@ export class Media {
     if (!source.elected) { direct(); return }
     execFile('/usr/bin/perl', [this.script, this.library, 'send', source.id, String(code), ...(typeof own === 'number' ? [String(own)] : [])], { timeout: 5000 }, error => { if (error?.code === NOT_ELECTED) direct() })
   }
-  send(command: Command, id?: string): void { this.command(id, CODES[command], command) }
+  /** A play or pause shows at once. Without an answer from macOS, what it last said comes back. */
+  send(command: Command, id = this.state.main): void {
+    const source = this.state.sources.find(s => s.id === id)
+    this.command(id, CODES[command], command)
+    if (command !== 'toggle' || !source?.control) return
+    this.settle()
+    this.asked = { id: source.id, playing: !source.playing }
+    this.patience = setTimeout(() => { this.asked = undefined; this.show(this.actual) }, 1500)
+    this.show(this.actual)
+  }
   seek(seconds: number, id?: string): void { if (Number.isFinite(seconds) && seconds >= 0) this.command(id, SEEK, seconds) }
   open(id: string): void { const path = this.state.sources.find(s => s.id === id)?.path; if (path) void shell.openPath(path) }
-  stop(): void { this.wanted = false; clearTimeout(this.retry); this.child?.kill(); this.child = undefined }
+  stop(): void { this.wanted = false; this.settle(); clearTimeout(this.retry); this.child?.kill(); this.child = undefined }
 }
