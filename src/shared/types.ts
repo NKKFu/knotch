@@ -85,8 +85,8 @@ export interface Notice {
   title: string
   detail: string
   duration: number
-  /** An indicator sits beside the notch; a notice without a style opens below it. */
-  style?: 'indicator'
+  /** An indicator sits beside the notch, a track does so next to the agents; a notice without a style opens below it. */
+  style?: 'indicator' | 'track'
   /** A picture in place of the symbol, such as an album cover. */
   image?: string
   /** Tab to open on click. */

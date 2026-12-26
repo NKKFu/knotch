@@ -1,4 +1,4 @@
-import type { Metrics, Phase, Prefs } from './types'
+import type { Metrics, Notice, Phase, Prefs } from './types'
 
 /** Silhouette parameters, in points. `top` is the radius of the inverted curves that join the edge of the screen. */
 export interface Shape { width: number; height: number; top: number; bottom: number }
@@ -10,6 +10,8 @@ export const BANNER_HEIGHT = 52
 export const BANNER_WIDTH = 372
 /** Room on each side of the notch for an indicator. */
 export const INDICATOR_WING = 112
+/** A new track takes the same room, or what the agents beside it already use. */
+export const trackWing = (wing: number) => Math.max(INDICATOR_WING, wing)
 /** Height of the strip under the notch, when activity sits there. */
 export const STRIP = 26
 /** Room around the panel for its shadow. */
@@ -86,7 +88,7 @@ export const expandedSize = (m: Metrics, prefs: Prefs) => ({
 })
 
 /** Turns state into the silhouette of each phase. `wing` is the width of the activity on each side. */
-export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0, indicator = false): Shape {
+export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, extraHeight = 0, style?: Notice['style']): Shape {
   const { width: w, height: h } = m.notch
   switch (phase) {
     case 'idle':
@@ -97,7 +99,9 @@ export function shapeFor(phase: Phase, m: Metrics, wing: number, prefs: Prefs, e
       return { width: w + 2 * wing + 16, height: h + 5, top: 7, bottom: 13 }
     case 'live': if (prefs.activityBelow) return { width: w + 20, height: h + STRIP, top: 6, bottom: 13 }
       return { width: w + 2 * wing, height: h, top: 6, bottom: 12 }
-    case 'notification': return indicator ? { width: w + 2 * INDICATOR_WING, height: h + 2, top: 6, bottom: 13 } : { width: Math.max(BANNER_WIDTH, w + 150), height: h + BANNER_HEIGHT, top: 10, bottom: 24 }
+    case 'notification':
+      if (style === 'track') return shapeFor('live', m, trackWing(wing), prefs)
+      return style === 'indicator' ? { width: w + 2 * INDICATOR_WING, height: h + 2, top: 6, bottom: 13 } : { width: Math.max(BANNER_WIDTH, w + 150), height: h + BANNER_HEIGHT, top: 10, bottom: 24 }
     case 'expanded': {
       const size = expandedSize(m, prefs)
       return { width: size.width, height: size.height + extraHeight, top: prefs.topRadius, bottom: prefs.cornerRadius }

@@ -1,3 +1,4 @@
+import { INDICATOR_WING, metricsFrom, shapeFor } from '@shared/geometry'
 import { liveWing, MUSIC_WING } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
@@ -63,6 +64,14 @@ describe('system notices', () => {
 })
 
 describe('activity beside the notch', () => {
+  it('announces a track without growing below the notch or cutting the agents', () => {
+    const prefs = defaults('darwin'), metrics = metricsFrom({ width: 185, height: 32 }, 32)
+    const track = (wing: number, p = prefs) => shapeFor('notification', metrics, wing, p, 0, 'track')
+    expect(track(0)).toMatchObject({ width: 185 + 2 * INDICATOR_WING, height: 32 })
+    expect(track(229)).toEqual(shapeFor('live', metrics, 229, prefs))
+    const below = { ...prefs, activityBelow: true }
+    expect(track(62, below)).toEqual(shapeFor('live', metrics, 62, below))
+  })
   it('gives way to agents and shows music only while it plays', () => {
     const prefs = defaults('darwin'), widgets = emptyWidgets()
     expect(liveWing({ agents: emptyAgents(), prefs, widgets })).toBe(0)

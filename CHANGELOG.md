@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Made the new track notice a single line beside the notch, and kept running agents visible while it shows.
+
 ## [0.4.2](https://github.com/NKKFu/knotch/releases/tag/v0.4.2) — 2026-12-23
 
 - Added tracking on macOS of Codex conversations running on another computer, once the ChatGPT/Codex app has opened them.
