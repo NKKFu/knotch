@@ -11,6 +11,7 @@ import { parseCodexUsage } from './codex'
 
 const text = (file: string, args: string[], timeout = 3000) =>
   new Promise<string>(resolve => execFile(file, args, { timeout, windowsHide: true, maxBuffer: 8_000_000 }, (e, out) => resolve(e ? '' : out)))
+const works = (file: string, args: string[], timeout = 3000) => new Promise<boolean>(resolve => execFile(file, args, { timeout, windowsHide: true }, e => resolve(!e)))
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish'])
 
 /** The agent's own process: the first ancestor that is not a shell. */
@@ -101,7 +102,7 @@ $id=(Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId}`
   for (let i = 0; i < 16 && pid > 1; i++) {
     const match = /^\s*(\d+)\s+(.+)$/.exec((await text('ps', ['-o', 'ppid=,comm=', '-p', String(pid)])).trim())
     if (!match) return false
-    if ((await text('xdotool', ['search', '--onlyvisible', '--pid', String(pid), 'windowactivate'])) || (await windowOf(pid))) return true
+    if (await raiseWindow(pid)) return true
     pid = Number(match[1])
   }
   return false
@@ -113,7 +114,7 @@ const BUNDLES: Record<Provider, string[]> = {
 export async function openApp(provider: Provider): Promise<boolean> {
   if (process.platform !== 'darwin') return false
   for (const bundle of BUNDLES[provider])
-    if (await new Promise<boolean>(resolve => execFile('/usr/bin/open', ['-b', bundle], { timeout: 5000 }, error => resolve(!error)))) return true
+    if (await works('/usr/bin/open', ['-b', bundle], 5000)) return true
   return false
 }
 
@@ -133,10 +134,13 @@ export async function runningTools(): Promise<Set<Provider>> {
   return new Set(out.split('\n').flatMap(line => providerOf(process.platform === 'win32' ? (/^"([^"]+)"/.exec(line)?.[1] ?? '') : line.trim()) ?? []))
 }
 
-async function windowOf(pid: number): Promise<boolean> {
+/** With either of the two programs, where one is installed. */
+async function raiseWindow(pid: number): Promise<boolean> {
+  // After a search with nothing but options, xdotool would take the next command as a name to look for.
+  const [visible] = (await text('xdotool', ['search', '--onlyvisible', '--pid', String(pid)])).trim().split('\n')
+  if (visible && await works('xdotool', ['windowactivate', visible])) return true
   const id = (await text('wmctrl', ['-lp'])).split('\n').map(l => l.split(/\s+/)).find(f => f[2] === String(pid))?.[0]
-  if (id) await text('wmctrl', ['-ia', id])
-  return !!id
+  return !!id && works('wmctrl', ['-ia', id])
 }
 
 export function toolFolders(): string[] {

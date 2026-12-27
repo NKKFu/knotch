@@ -34,7 +34,7 @@ export class SystemEvents {
     this.child?.stdin?.write(config + '\n')
   }
   private launch(): void {
-    const child = this.child = spawn(this.helper, [], { stdio: ['pipe', 'pipe', 'ignore'] })
+    const child = this.child = spawn(this.helper, [], { stdio: ['pipe', 'pipe', 'ignore'] }), started = Date.now()
     let buffer = ''
     child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
       buffer += chunk
@@ -47,6 +47,8 @@ export class SystemEvents {
     child.on('close', () => {
       if (this.child !== child) return
       this.child = undefined
+      // It gives up on a helper that keeps failing, not on one that stops once in a while.
+      if (Date.now() - started > 600000) this.failures = 0
       if (++this.failures <= 5) setTimeout(() => this.update(), this.failures * 2000)
     })
   }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defaults } from '@shared/defaults'
+import { acceleratorOf, HOTKEYS } from '@shared/hotkey'
 import { Bot, Check, ChevronDown, Download, Minus, Palette, SlidersHorizontal } from 'lucide-react'
 import { PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
 import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
@@ -115,7 +116,7 @@ function General() {
         {platform === 'darwin' && <Choice k="inFullscreen" label="Over full-screen apps" options={[['show', 'Keep Knotch'], ['hide', 'Hide Knotch']]} />}
         <Toggle k="activityBelow" label="Show activity under the notch" note="Keeps the menu bar free." />
       </Group>
-      <Group title="Opening" keys={['trigger', 'hoverDelay', 'collapseDelay', 'hotkey', 'hotkeyWaiting']}>
+      <Group title="Opening" keys={['trigger', 'hoverMargin', 'hoverDelay', 'collapseDelay', ...HOTKEYS]}>
         <Choice k="trigger" label="Open with" options={[['hover', 'Hover'], ['click', 'Click'], ['swipe', 'Swipe down only']]} />
         <Range k="hoverMargin" label="Cursor margin" min={0} max={24} step={2} show={v => `${v} pt`} />
         <Range k="hoverDelay" label="Delay before opening" min={0} max={1} step={0.02} show={v => `${Math.round(v * 1000)} ms`} />
@@ -156,19 +157,17 @@ function RestoreAll() {
   )
 }
 
-const NAMED: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space', Enter: 'Return', Tab: 'Tab' }
-function Hotkey({ k, label }: { k: 'hotkey' | 'hotkeyWaiting' | 'hotkeyAgents' | 'hotkeyPlayPause' | 'hotkeyClipboard' | 'hotkeyFiles'; label: string }) {
+function Hotkey({ k, label }: { k: (typeof HOTKEYS)[number]; label: string }) {
   const t = useText()
   const hotkey = useKnotch(s => s.prefs[k]), mac = useKnotch(s => s.platform === 'darwin'), [recording, setRecording] = useState(false), [problem, setProblem] = useState<string | null>(null)
   const record = (e: KeyboardEvent) => {
     if (!recording) return
     if (e.key === 'Escape') { setRecording(false); return }
-    const key = /^(Key|Digit)(.)$/.exec(e.code)?.[2] ?? (/^F\d+$/.test(e.code) ? e.code : NAMED[e.code])
-    const modifiers = [e.metaKey && (mac ? 'Command' : 'Super'), e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean)
-    if (!key || (!modifiers.some(m => m !== 'Shift') && !key.startsWith('F'))) return
+    const keys = acceleratorOf(e, mac)
+    if (!keys) return
     e.preventDefault()
     setRecording(false)
-    void save({ [k]: [...modifiers, key].join('+') }).then(setProblem)
+    void save({ [k]: keys }).then(setProblem)
   }
   return (
     <Item label={label} note={problem ?? (recording ? 'Press the keys, or Esc to cancel.' : undefined)}>
@@ -186,7 +185,7 @@ function Agents() {
   useEffect(() => { reload(); void window.knotch.sounds().then(setNames) }, [])
   return (
     <>
-      {problem && <p role="alert" className="mb-3 text-yellow">{problem}</p>}
+      {problem && <p role="alert" className="mb-3 text-yellow">{t(problem)}</p>}
       <p className="mb-4 text-secondary">{t('Knotch only changes a tool’s configuration when you confirm. Approval requests always require a decision.')}</p>
       {tools.map(t => <ToolSettings key={t.provider} info={t} reload={reload} />)}
       <Group title="Tracking" keys={['agentPassive', 'agentCloud', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining']}>
@@ -256,7 +255,7 @@ function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) 
           <p className="mt-1.5 text-[11.5px] text-secondary">{t(info.about)}</p>
         </>
       )}
-      {problem && <p role="alert" className="mt-2 text-red">{problem}</p>}
+      {problem && <p role="alert" className="mt-2 text-red">{t(problem)}</p>}
       {state === 'installed' && <p className="mt-1.5 text-[11.5px] text-secondary">{t(info.note)}</p>}
       {review && (
         <div className="fade card mt-3">

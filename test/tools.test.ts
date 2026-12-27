@@ -16,7 +16,7 @@ import { AntigravityCloud, AntigravityTasks, cloudChat } from '../src/main/agent
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
 import { CodexRemoteWatcher, parseCloudThread, parseSignal } from '../src/main/agents/codex-remote'
-import { claudeSignedOut, providerOf } from '../src/main/agents/processes'
+import { claudeSignedOut, focusProcess, providerOf } from '../src/main/agents/processes'
 import type { AgentEvent } from '../src/main/agents/reducer'
 import { HookServer, socketPath, type HookMessage } from '../src/main/agents/server'
 import { codexCommand, CodexWatcher } from '../src/main/agents/codex'
@@ -559,6 +559,20 @@ describe('OpenCode', () => {
   })
 })
 
+it.runIf(process.platform === 'linux')('brings a window forward on Linux, with either program', async () => {
+  const bin = temp(), log = join(bin, 'log'), path = process.env['PATH']
+  // As the real one: a search with no name takes the next word as the name, prints the window and does nothing with it.
+  const xdotool = (activates: number) => writeFileSync(join(bin, 'xdotool'), `#!/bin/sh\n[ "$1" = search ] && { echo 4194316; exit 0; }\necho "xdotool $*" >> '${log}'\nexit ${activates}`, { mode: 0o755 })
+  writeFileSync(join(bin, 'wmctrl'), `#!/bin/sh\n[ "$1" = -lp ] && { echo "0x0040000c  0 ${process.pid}  host title"; exit 0; }\necho "wmctrl $*" >> '${log}'`, { mode: 0o755 })
+  process.env['PATH'] = bin + ':' + path
+  try {
+    xdotool(0)
+    expect(await focusProcess(process.pid)).toBe(true)
+    xdotool(1)
+    expect(await focusProcess(process.pid)).toBe(true)
+  } finally { process.env['PATH'] = path }
+  expect(readFileSync(log, 'utf8')).toBe('xdotool windowactivate 4194316\nxdotool windowactivate 4194316\nwmctrl -ia 0x0040000c\n')
+})
 it('recognizes open tools by their program', () => {
   expect(['/Applications/Antigravity.app/Contents/MacOS/Antigravity', 'C:\\x\\opencode.exe', 'claude', '/Applications/Claude.app/Contents/MacOS/Claude', 'node'].map(providerOf)).toEqual(['antigravity', 'opencode', 'claude', null, null])
 })

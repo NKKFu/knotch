@@ -226,6 +226,7 @@ export class Overlay {
   // MARK: Cursor
 
   private tick(): void {
+    if (this.window.isDestroyed()) return // Quitting.
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
     const near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')

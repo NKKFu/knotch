@@ -330,9 +330,44 @@ const portuguese: Readonly<Record<string, string>> = {
   'Music takes its color from the cover': 'A música usa a cor da capa',
   'Starts at': 'Começa às',
   'Reminder failed': 'Lembrete falhou',
-  'The task stopped with an error': 'A tarefa parou com um erro'
+  'The task stopped with an error': 'A tarefa parou com um erro',
+  'Needs your permission': 'Precisa da sua permissão',
+  'Needs your input': 'Precisa da sua resposta',
+  'Asked you a question': 'Fez uma pergunta para você',
+  'Has a question for you': 'Tem uma pergunta para você',
+  'Plan ready for review': 'Plano pronto para revisão',
+  'No recent signal': 'Sem sinal recente',
+  'Usage limit reached': 'Limite de uso atingido',
+  'Authentication failed': 'Falha na autenticação',
+  'Billing problem on the account': 'Problema de cobrança na conta',
+  'Server overloaded or unavailable': 'Servidor sobrecarregado ou indisponível',
+  'The reply went over the maximum size': 'A resposta passou do tamanho máximo',
+  'Model not found': 'Modelo não encontrado',
+  'Usage unavailable': 'Uso indisponível',
+  'No usage today': 'Sem uso hoje',
+  'Weekly': 'Semanal',
+  'now': 'agora',
+  'Copy a link first, then add it.': 'Copie um link antes de adicioná-lo.',
+  'No Apple Shortcuts found.': 'Nenhum Atalho da Apple encontrado.',
+  'Choose a shortcut': 'Escolha um atalho',
+  'Could not save the local task history.': 'Não foi possível salvar o histórico local.',
+  'Could not read the local agent logs. Hooks are still available.': 'Não foi possível ler os registros locais dos agentes. Os hooks continuam disponíveis.'
 }
 
+/** Texts with a name or a number inside. */
+const portuguesePatterns: readonly (readonly [RegExp, string])[] = [
+  [/^Permission for an action$/, 'Permissão para uma ação'],
+  [/^Permission for (.+)$/, 'Permissão para $1'],
+  [/^(\S+) tokens today$/, '$1 tokens hoje'],
+  [/^(\d+) hour(s?)$/, '$1 hora$2'],
+  [/^(\d+) day(s?)$/, '$1 dia$2'],
+  [/^Could not start the (\w+) log reader\.$/, 'Não foi possível iniciar a leitura dos registros de $1.'],
+  [/^Hooks cannot reach Knotch: (.*)$/, 'Os hooks não conseguem acessar o Knotch: $1']
+]
+
 export function translate(language: Prefs['language'], label: string): string {
-  return language === 'pt-BR' && Object.hasOwn(portuguese, label) ? portuguese[label]! : label
+  if (language !== 'pt-BR') return label
+  if (Object.hasOwn(portuguese, label)) return portuguese[label]!
+  const pattern = portuguesePatterns.find(([text]) => text.test(label))
+  return pattern ? label.replace(...pattern) : label
 }

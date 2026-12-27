@@ -203,7 +203,7 @@ const System = memo(function System() {
 // MARK: Files
 
 const Files = memo(function Files() {
-  const files = useKnotch(s => s.widgets!.files), t = useText()
+  const files = useKnotch(s => s.widgets!.files), mac = useKnotch(s => s.platform === 'darwin'), t = useText()
   const [picked, setPicked] = useState<string[]>([]), [dropping, setDropping] = useState(false)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -225,8 +225,8 @@ const Files = memo(function Files() {
   ) : <>
     <div className="flex shrink-0 items-center gap-1.5">
       <span className="flex-1 text-[12px] font-semibold text-secondary">{chosen.length ? `${chosen.length} ${t('selected')}` : `${files.length} ${t(files.length === 1 ? 'file' : 'files')}`}</span>
-      <Pill symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
-      <Pill symbol="eye" onClick={() => act({ kind: 'files.quicklook', paths: targets })}>Quick Look</Pill>
+      {mac && <><Pill symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
+      <Pill symbol="eye" onClick={() => act({ kind: 'files.quicklook', paths: targets })}>Quick Look</Pill></>}
       <Pill symbol="link" onClick={() => act({ kind: 'files.copy', paths: targets })}>Copy paths</Pill>
       <Pill symbol="xmark" onClick={() => act(chosen.length ? { kind: 'files.discard', paths: chosen } : { kind: 'files.clear' })}>{chosen.length ? 'Remove' : 'Clear'}</Pill>
     </div>
@@ -249,9 +249,10 @@ function Cell({ file, on, toggle }: { file: ShelfFile; on: boolean; toggle: () =
 
 // MARK: Calendar
 
+const eventKey = (e: { start: number; end: number; title: string }) => `${e.start} ${e.end} ${e.title}`
 const Calendar = memo(function Calendar() {
   const calendar = useKnotch(s => s.widgets!.calendar), language = useKnotch(s => s.prefs.language), t = useText(), now = useNow(30000)
-  const list = useFlow<HTMLDivElement>([...calendar.events.map(e => `${e.start}${e.title}`), ...calendar.reminders.map(r => r.id)], 0.96)
+  const list = useFlow<HTMLDivElement>([...calendar.events.map(e => eventKey(e)), ...calendar.reminders.map(r => r.id)], 0.96)
   if (calendar.status === 'loading') return <Hint symbol="calendar" title="Connect your calendar" note="Knotch reads events straight from the Calendar app, on this Mac." />
   if (calendar.status === 'denied') return <Hint symbol="calendar" title="No access to the calendar" note="Allow it in System Settings, under Privacy & Security." />
   if (calendar.status === 'unavailable') return <Hint symbol="calendar" title="Calendar unavailable" />
@@ -266,7 +267,7 @@ const Calendar = memo(function Calendar() {
     {!calendar.events.length && !calendar.reminders.length ? <div className="flex h-full flex-1"><Hint symbol="checkmark.circle" title="Nothing scheduled" note="You are free until tomorrow." /></div>
       : <div ref={list} className="scroll relative flex h-full min-w-0 flex-1 flex-col gap-1">
         {calendar.events.map((e, i) => (
-          <div key={`${e.start}${e.title}`} data-flow={`${e.start}${e.title}`} data-wide="" className="flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-fill px-2">
+          <div key={eventKey(e)} data-flow={eventKey(e)} data-wide="" className="flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-fill px-2">
             <span className="h-7 w-[3px] rounded-full" style={{ background: e.color }} />
             <span className="min-w-0 flex-1"><strong className="block truncate text-[12.5px] font-semibold">{e.title}</strong><span className="block truncate text-[11px] text-secondary tabular-nums">
               {new Date(e.start).toDateString() === today || e.start < now ? '' : `${part({ weekday: 'short', day: 'numeric' }).format(e.start)}, `}{e.allDay ? t('all day') : `${time.format(e.start)} – ${time.format(e.end)}`}</span></span>

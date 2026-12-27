@@ -4,6 +4,7 @@ import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
+import { HOTKEYS } from '@shared/hotkey'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
@@ -40,8 +41,6 @@ const helper = app.isPackaged ? join(process.resourcesPath, 'hook.cjs') : join(r
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else void app.whenReady().then(main)
-
-const HOTKEYS = ['hotkey', 'hotkeyWaiting', 'hotkeyAgents', 'hotkeyPlayPause', 'hotkeyClipboard', 'hotkeyFiles'] as const
 
 async function main(): Promise<void> {
   if (process.platform === 'darwin') app.dock?.hide()
@@ -230,7 +229,7 @@ async function main(): Promise<void> {
     if (next.language !== old.language) settings?.setTitle(text('Knotch Settings'))
     if (next.language !== old.language || next.showMenuBarIcon !== old.showMenuBarIcon) refreshTray()
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
-    if (String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home)) widgets.update()
+    if (String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home) || next.reminders !== old.reminders || next.meetingNotice !== old.meetingNotice) widgets.update()
     // The system asks for the permission; the keys are taken over once it is given and Knotch restarts.
     if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
     system.update()

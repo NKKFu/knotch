@@ -156,13 +156,13 @@ function Activity_({ wing, metrics, below, trailing, children }: { wing: number;
 }
 /** Without agents to show: the meeting about to start, or the music playing. */
 function Ambient() {
-  const metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => mainSource(s.widgets?.media))
+  const t = useText(), metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => mainSource(s.widgets?.media))
   const cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor, now = useNow(1000)
   const soon = !!meeting && prefs.tabs.includes('calendar')
   const content = () => {
     if (soon) {
       const left = Math.ceil((meeting.start - now) / 1000)
-      return <Activity_ wing={MEETING_WING} metrics={metrics} below={prefs.activityBelow} trailing={<span className="text-blue">{left > 0 ? clock(left) : 'now'}</span>}><span className="text-blue"><SF name="video.fill" size={12} /></span></Activity_>
+      return <Activity_ wing={MEETING_WING} metrics={metrics} below={prefs.activityBelow} trailing={<span className="text-blue">{left > 0 ? clock(left) : t('now')}</span>}><span className="text-blue"><SF name="video.fill" size={12} /></span></Activity_>
     }
     return <Activity_ wing={MUSIC_WING} metrics={metrics} below={prefs.activityBelow} trailing={<span style={{ color: accent, transition: 'color .4s' }}><SF name="waveform" size={13} /></span>}>
       <Cross id={track?.artwork ? track.title : ''}>{track?.artwork ? <img src={track.artwork} alt="" draggable={false} className="size-[21px] rounded-md object-cover" /> : <SF name="music.note" size={13} />}</Cross>
