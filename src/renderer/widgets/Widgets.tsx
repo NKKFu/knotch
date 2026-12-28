@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Menu, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
 import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
@@ -362,6 +362,17 @@ const Time = memo(function Time() {
   </div>
 })
 
+/**
+ * A text field. The panel does not take the keyboard when clicked, so the field asks for it, and gives it back when left.
+ * Without the keyboard, the page is told about the click but not about the focus.
+ */
+function Field(props: ComponentProps<'input'>) {
+  const used = useRef(false)
+  const use = (on: boolean) => { if (on || used.current) send({ type: 'typing', on }); used.current = on }
+  useEffect(() => () => use(false), [])
+  return <input {...props} onClick={() => use(true)} onFocus={() => use(true)} onBlur={() => use(false)} />
+}
+
 // MARK: Clipboard
 
 const Clipboard = memo(function Clipboard() {
@@ -374,7 +385,7 @@ const Clipboard = memo(function Clipboard() {
     <div className="flex shrink-0 items-center gap-1.5">
       <label className="flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-full bg-fill px-2.5">
         <SF name="magnifyingglass" size={11} className="text-tertiary" />
-        <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search history')} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
+        <Field value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search history')} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
       </label>
       <IconButton symbol={only ? 'star.fill' : 'star'} label="Favorites only" size={12} tint={only ? 'text-yellow' : 'text-secondary'} onClick={() => setOnly(!only)} />
       <IconButton symbol="trash" label="Clear history (keeps favorites)" size={12} tint="text-secondary" onClick={() => act({ kind: 'clips.clear' })} />
@@ -437,7 +448,7 @@ const Terminal = memo(function Terminal() {
     </div>
     <form className="flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-fill px-3" onSubmit={e => { e.preventDefault(); if (!command.trim() || terminal.running) return; act({ kind: 'terminal.run', command }); setCommand(''); setAt(0) }}>
       <span className="font-mono text-[13px] font-bold text-accent">%</span>
-      <input value={command} onChange={e => setCommand(e.target.value)} placeholder={t('Command')} spellCheck={false} className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] outline-none"
+      <Field value={command} onChange={e => setCommand(e.target.value)} placeholder={t('Command')} spellCheck={false} className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] outline-none"
         onKeyDown={e => {
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
           e.preventDefault()

@@ -106,7 +106,7 @@ npm ci
 npm run dev
 ```
 
-The first launch or build may download Electron. The macOS integration uses the prebuilt Koffi library. The app retains the existing Knotch Desktop application ID, preferences, history and hook location. If you used an earlier, separate Knotch app, disconnect its hooks and quit it before connecting this app. The two apps have separate settings.
+The first launch or build may download Electron. The macOS integration, and typing in the panel on Windows and Linux, use the prebuilt Koffi library. npm installs it for the current system only, so package each system on itself or install its `@koromix/koffi-*` package first. The app retains the existing Knotch Desktop application ID, preferences, history and hook location. If you used an earlier, separate Knotch app, disconnect its hooks and quit it before connecting this app. The two apps have separate settings.
 
 ## Build and verify
 

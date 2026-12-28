@@ -160,6 +160,7 @@ async function main(): Promise<void> {
       case 'collapse': overlay.collapse(); break
       case 'pin': overlay.pin(c.on); break
       case 'editHome': overlay.editHome(c.on === true); break
+      case 'typing': overlay.type(c.on === true); break
       case 'resize':
         if (c.edge !== null && !['left', 'right', 'bottom'].includes(c.edge)) break
         overlay.resize(c.edge, c.block)

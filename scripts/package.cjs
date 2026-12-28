@@ -10,9 +10,12 @@ const dist = process.env.KNOTCH_DIST || 'release'
 const args = ['--publish', 'never', '-c.directories.output=' + dist]
 const run = (...options) => execFileSync(process.execPath, [require.resolve('electron-builder/cli.js'), ...args, ...options], { stdio: 'inherit' })
 
+// npm installs only the one of this computer. Without it, a text field in the panel gets no typing on Windows and Linux.
+const koffi = 'node_modules/@koromix/koffi-' + ({ mac: 'darwin', win: 'win32' }[os] ?? os) + '-' + arch
+if (['mac', 'win', 'linux'].includes(os) && ['arm64', 'x64'].includes(arch) && !existsSync(koffi))
+  throw Error('Install the Koffi binary for the requested system first: ' + koffi)
+
 if (os === 'mac' && ['arm64', 'x64'].includes(arch)) {
-  if (!existsSync('node_modules/@koromix/koffi-darwin-' + arch))
-    throw Error('Install the Koffi binary for the requested Mac architecture first')
   if (process.env.CSC_LINK) {
     for (const key of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'])
       if (!process.env[key]) throw Error('Notarization requires ' + key)
