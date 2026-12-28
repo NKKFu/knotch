@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { defaults } from '@shared/defaults'
 import { INDICATORS, PROVIDERS, type Prefs } from '@shared/types'
-import { HOME_LIMIT, homeLimit, HOME_TABS, TABS, type TabId } from '@shared/widgets'
+import { HOME_LIMIT, homeLimit, HOME_TABS, TABS, tabsFor, type TabId } from '@shared/widgets'
 import { readJSON, writeSecure } from './files'
 
 const RANGES: Partial<Record<keyof Prefs, [number, number]>> = {
@@ -57,7 +57,8 @@ export class PrefsFile {
     if (format < 3 && Array.isArray(saved?.['agentProviders'])) saved['agentProviders'] = [...saved['agentProviders'] as unknown[], ...PROVIDERS.slice(2)]
     // The Home tab came later and starts turned on.
     if (format < 5 && Array.isArray(saved?.['tabs'])) saved['tabs'] = ['home', ...saved['tabs'] as unknown[]]
-    return merge(defaults(platform), saved)
+    const prefs = merge(defaults(platform), saved), works = tabsFor(platform) as string[]
+    return { ...prefs, tabs: prefs.tabs.filter(t => works.includes(t)), home: prefs.home.filter(t => works.includes(t)) }
   }
   schedule(prefs: Prefs): void {
     this.pending = prefs

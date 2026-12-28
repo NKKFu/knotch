@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { contentHeight, HOME_GAP, INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
 import { homeTray, liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
@@ -5,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { applyLine, compareMedia, flip, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
 import { parseBattery, parseMemory, parseNetwork } from '../src/main/widgets/system'
 import { Clocks } from '../src/main/widgets/time'
-import { merge } from '../src/main/prefs'
+import { merge, PrefsFile } from '../src/main/prefs'
 import { parseNotice } from '../src/main/system-events'
 import { defaults } from '../src/shared/defaults'
 import { emptyWidgets, homeRest, homeTabs } from '../src/shared/widgets'
@@ -122,6 +125,15 @@ describe('tab preferences', () => {
     expect(editing).toBe(extra(p) + homeTray(p))
     // Lower than a tab of its own, the panel gets shorter.
     expect(extra(merge(base, { home: ['calendar'], homeHeights: { calendar: 100 } }))).toBe(100 - one)
+  })
+  it('offers music and the calendar only where they work, also with settings saved before', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'knotch-')), mac = defaults('darwin')
+    expect([mac.tabs, mac.home]).toEqual([['home', 'music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], ['agents', 'music', 'calendar']])
+    expect([defaults('linux').tabs, defaults('win32').home]).toEqual([['home', 'agents', 'system', 'files', 'time', 'shortcuts'], ['agents']])
+    writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ format: 5, tabs: mac.tabs, home: ['calendar', 'files', 'music'] }))
+    const { tabs, home } = new PrefsFile(folder).load('win32')
+    expect([tabs, home]).toEqual([defaults('win32').tabs, ['files']])
+    expect(new PrefsFile(folder).load('darwin')).toMatchObject({ tabs: mac.tabs, home: ['calendar', 'files', 'music'] })
   })
   it('leaves the clipboard history off until asked for', () => expect(defaults('darwin').tabs).not.toContain('clipboard'))
 })

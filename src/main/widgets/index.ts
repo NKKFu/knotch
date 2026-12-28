@@ -127,23 +127,23 @@ export class Widgets {
       } catch { empty(error ? 'unavailable' : 'denied') }
     })
   }
-  /** One alarm for the next meeting: five minutes before, and it leaves two minutes after the start. */
+  /** One alarm for whatever comes next: a meeting is announced five minutes before, and leaves two minutes after its start. */
   private plan(): void {
     clearTimeout(this.meeting)
-    const now = Date.now(), lead = 5 * 60000
-    const next = this.hub.state.prefs.meetingNotice && this.enabled('calendar') ? this.state.calendar.events.find(e => !e.allDay && e.start + 120000 > now) : undefined
-    const due = next && next.start - lead <= now
-    const upcoming = next && due ? { title: next.title, start: next.start, link: next.link } : undefined
+    const { meetingNotice, language } = this.hub.state.prefs, now = Date.now(), lead = 5 * 60000, stay = 2 * 60000
+    const meetings = meetingNotice && this.enabled('calendar') ? this.state.calendar.events.filter(e => !e.allDay && e.start + stay > now) : []
+    const due = meetings.filter(e => e.start - lead <= now), next = due[0]
+    const upcoming = next && { title: next.title, start: next.start, link: next.link }
     if (JSON.stringify(upcoming) !== JSON.stringify(this.state.calendar.upcoming)) this.set({ calendar: { ...this.state.calendar, upcoming } })
-    if (!next) return
-    const key = `${next.start}${next.title}`
-    if (due && next.start > now && !this.announced.has(key)) {
+    for (const e of due) {
+      const key = `meeting ${e.start} ${e.title}`
+      if (e.start <= now || this.announced.has(key)) continue
       this.announced.add(key)
-      const language = this.hub.state.prefs.language, time = new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(next.start)
-      this.post({ key: 'meeting', kind: 'waiting', title: next.title, short: `${time} · ${next.title}`, symbol: next.link ? 'video.fill' : 'calendar', tab: 'calendar', link: next.link, duration: 8,
+      const time = new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(e.start)
+      this.post({ key, kind: 'waiting', title: e.title, short: `${time} · ${e.title}`, symbol: e.link ? 'video.fill' : 'calendar', tab: 'calendar', link: e.link, duration: 8,
         detail: `${translate(language, 'Starts at')} ${time}` })
     }
-    this.meeting = setTimeout(() => this.plan(), Math.max(1000, (due ? next.start + 120000 : next.start - lead) - now))
+    if (meetings.length) this.meeting = setTimeout(() => this.plan(), Math.max(1000, Math.min(...meetings.map(e => (e.start - lead <= now ? e.start + stay : e.start - lead))) - now))
   }
 
   /** Icons of the apps with media, read once for each. */

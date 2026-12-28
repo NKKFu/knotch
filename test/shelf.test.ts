@@ -105,6 +105,18 @@ describe('the calendar', () => {
     set({ tabs: ['calendar'], meetingNotice: true })
     await until(() => !!state().calendar.upcoming)
   })
+  it('announces every meeting five minutes before, also those that overlap', () => {
+    vi.useFakeTimers()
+    const { hub, all, notices, state } = open({ tabs: ['calendar'], meetingNotice: true }), start = Date.now(), minutes = 60000
+    const events = [['A', 6], ['B', 6], ['C', 7]].map(([title, at]) => ({ title: String(title), start: start + Number(at) * minutes, end: start + 60 * minutes, allDay: false, color: '' }))
+    hub.set({ widgets: { ...state(), calendar: { status: 'ready', events, reminders: [] } } })
+    ;(all as unknown as { plan(): void }).plan()
+    const after = (ms: number) => { vi.advanceTimersByTime(ms); return notices.map(n => n.title).join('') }
+    expect([after(0.9 * minutes), after(0.2 * minutes), after(0.8 * minutes), after(0.2 * minutes)]).toEqual(['', 'AB', 'AB', 'ABC'])
+    // Two at once wait in line instead of taking each other's place.
+    expect(new Set(notices.map(n => n.key)).size).toBe(3)
+    expect([state().calendar.upcoming?.title, after(6 * minutes), state().calendar.upcoming?.title, after(minutes), state().calendar.upcoming]).toEqual(['A', 'ABC', 'C', 'ABC', undefined])
+  })
   it('shows an event of two calendars once, with its link', () => {
     const event = { title: 'A', start: 1, end: 2, allDay: false, color: 'red' }, link = 'https://meet.google.com/x'
     expect(onceEach([event, { ...event, title: 'B' }, { ...event, color: 'blue', link }, { ...event, end: 3 }])).toEqual([{ ...event, link }, { ...event, title: 'B', link: undefined }, { ...event, end: 3, link: undefined }])

@@ -4,7 +4,7 @@ import { defaults } from '@shared/defaults'
 import { acceleratorOf, HOTKEYS } from '@shared/hotkey'
 import { Bot, Check, ChevronDown, Download, Minus, Palette, SlidersHorizontal } from 'lucide-react'
 import { PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
-import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
+import { TAB_TITLES, tabsFor, type TabId } from '@shared/widgets'
 import './style.css'
 import { Pill, ProviderIcon, Switch } from './parts'
 import { connect, send, useKnotch, useText } from './state'
@@ -56,9 +56,9 @@ function Toggle({ k, label, note }: { k: Keys<boolean>; label: string; note?: st
   return <Item label={label} note={note}><Switch label={t(label)} on={on} onChange={v => void save({ [k]: v })} /></Item>
 }
 function Tabs() {
-  const tabs = useKnotch(s => s.prefs.tabs)
+  const tabs = useKnotch(s => s.prefs.tabs), platform = useKnotch(s => s.platform)
   return <Group title="Tabs" keys={['tabs']}>
-    {TABS.filter(id => id !== 'agents').map(id => <TabItem key={id} id={id} on={tabs.includes(id)} />)}
+    {tabsFor(platform).filter(id => id !== 'agents').map(id => <TabItem key={id} id={id} on={tabs.includes(id)} />)}
   </Group>
 }
 function TabItem({ id, on }: { id: TabId; on: boolean }) {
@@ -124,16 +124,16 @@ function General() {
         <Hotkey k="hotkey" label="Open or close Knotch" />
         <Hotkey k="hotkeyWaiting" label="Go to the agent waiting for an answer" />
         <Hotkey k="hotkeyAgents" label="Open Agents" />
-        <Hotkey k="hotkeyPlayPause" label="Play or pause" />
+        {platform === 'darwin' && <Hotkey k="hotkeyPlayPause" label="Play or pause" />}
         <Hotkey k="hotkeyClipboard" label="Open Clipboard" />
         <Hotkey k="hotkeyFiles" label="Open Files" />
       </Group>
-      <Group title="Music and calendar" keys={['musicCompact', 'musicTrackPeek', 'reminders', 'meetingNotice']}>
+      {platform === 'darwin' && <Group title="Music and calendar" keys={['musicCompact', 'musicTrackPeek', 'reminders', 'meetingNotice']}>
         <Toggle k="musicCompact" label="Show the music beside the notch" />
         <Toggle k="musicTrackPeek" label="Announce tracks, play and pause" />
         <Toggle k="reminders" label="Show reminders in the Calendar tab" />
         <Toggle k="meetingNotice" label="Warn five minutes before a meeting" />
-      </Group>
+      </Group>}
       {platform === 'darwin' && <Permissions />}
       <Group><Diagnostics /><RestoreAll /></Group>
     </>
