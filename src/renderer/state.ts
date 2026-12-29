@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import type { Command, KnotchAPI, Snapshot, StatePatch } from '@shared/types'
 import { translate } from '@shared/locale'
-import { applyPatch } from '@shared/updates'
+import { applyPatch, applyWidgets } from '@shared/updates'
 
 declare global { interface Window { knotch: KnotchAPI } }
 
@@ -13,7 +13,7 @@ export const send = (command: Command) => window.knotch.send(command)
 export async function connect(): Promise<void> {
   const early: StatePatch[] = []
   const apply = ({ widgets, ...patch }: StatePatch) => useKnotch.setState(state => ({
-    ...applyPatch(state.agents, patch), ...(widgets && { widgets: { ...state.widgets!, ...widgets } })
+    ...applyPatch(state.agents, patch), ...(widgets && { widgets: applyWidgets(state.widgets!, widgets) })
   }))
   let ready = false
   window.knotch.onPatch(patch => { if (ready) apply(patch); else early.push(patch) })
@@ -34,7 +34,8 @@ function clock(every: number) {
   let now = Date.now(), timer: ReturnType<typeof setInterval>
   const subscribers = new Set<() => void>()
   return {
-    read: () => now,
+    // With nobody listening the time stands still, so the first look after a pause brings it up to date.
+    read: () => { if (!subscribers.size && Date.now() - now >= every) now = Date.now(); return now },
     subscribe: (update: () => void) => {
       if (!subscribers.size) {
         now = Date.now()
@@ -46,9 +47,10 @@ function clock(every: number) {
   }
 }
 const clocks = new Map<number, ReturnType<typeof clock>>()
-/** One timer per refresh rate, running only while a visible component needs it. */
-export function useNow(every = 1000): number {
+const still = () => () => {}
+/** One timer per refresh rate, running only while a visible component needs it. `on`: whether anything is counting. */
+export function useNow(every = 1000, on = true): number {
   let shared = clocks.get(every)
   if (!shared) clocks.set(every, shared = clock(every))
-  return useSyncExternalStore(shared.subscribe, shared.read)
+  return useSyncExternalStore(on ? shared.subscribe : still, shared.read)
 }

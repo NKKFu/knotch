@@ -1,5 +1,6 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { KnotchAPI } from '@shared/types'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { KnotchAPI, StatePatch } from '@shared/types'
+import { afterRest } from '@shared/rest'
 
 const listen = <T,>(channel: string) => (listener: (value: T) => void) => {
   const wrapped = (_: unknown, value: T) => listener(value)
@@ -20,3 +21,7 @@ const api: KnotchAPI = {
   sounds: () => ipcRenderer.invoke('sounds')
 }
 contextBridge.exposeInMainWorld('knotch', api)
+
+// Every opening leaves over 10 MB that Chromium would keep for hours in a window this quiet.
+const moved = afterRest(() => webFrame.clearCache())
+ipcRenderer.on('patch', (_, patch: StatePatch) => { if (patch.phase) moved(patch.phase === 'expanded') })

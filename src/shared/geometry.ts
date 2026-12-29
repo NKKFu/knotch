@@ -60,14 +60,19 @@ export const flarePath = (size: number) => `M0 0C${size * 0.5523} 0 ${size} ${si
 
 export type Pieces = Record<'body' | 'base' | 'leftCorner' | 'rightCorner' | 'leftFlare' | 'rightFlare' | 'shadow' | 'clipLeft' | 'holdLeft' | 'clipRight' | 'holdRight', string>
 
-/** CSS transform of each piece, measured from the center of the screen's top edge. `open` is the open panel, whose shadow is drawn at its own size: stretched, it would grow with the panel. */
-export function piecesOf(s: Shape, open: { width: number; height: number } = { width: 402, height: 201 }): Pieces {
+/** The lengths every piece is linear in: half the width, the height, the flare, the corner and its overlap. */
+export function lengthsOf(s: Shape): [half: number, h: number, t: number, reach: number, lap: number] {
   const h = Math.max(0, s.height), half = Math.max(0, s.width / 2), t = Math.max(0, Math.min(s.top, h / 2))
   const reach = Math.min(Math.max(0, s.bottom) * REACH, h - t, half)
+  // Neighbors overlap a little, where the curves are still straight, so no seam shows between them.
+  return [half, h, t, reach, Math.min(2, reach / 8)]
+}
+
+/** CSS transform of each piece, measured from the center of the screen's top edge. `open` is the open panel, whose shadow is drawn at its own size: stretched, it would grow with the panel. */
+export function piecesOf(s: Shape, open: { width: number; height: number } = { width: 402, height: 201 }): Pieces {
+  const [half, h, t, reach, lap] = lengthsOf(s)
   const n = (v: number) => Math.round(v * 1000) / 1000
   const put = (x: number, y: number, sx: number, sy: number) => `translate(${n(x)}px, ${n(y)}px) scale(${n(sx * 10) / 10}, ${n(sy * 10) / 10})`
-  // Neighbors overlap a little, where the curves are still straight, so no seam shows between them.
-  const lap = Math.min(2, reach / 8)
   return {
     body: put(-half, 0, half / 50, (h - reach + lap) / 100),
     base: put(-half + reach - lap, 0, Math.max(0, half - reach + lap) / 50, h / 100),

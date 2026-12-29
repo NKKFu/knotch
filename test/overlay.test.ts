@@ -142,10 +142,25 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     motion(0, 2)
     expect(hub.state.phase).toBe('idle')
   })
-  it('reduces polling only after forwarded moves and restores timing on approach', () => {
+  it('rests at half the rate without native moves, and still catches a dash to the notch', () => {
+    const cursor = vi.spyOn(overlay, 'cursor')
+    move(0, 950, 10000)
+    cursor.mockClear()
+    vi.advanceTimersByTime(1000)
+    expect(cursor.mock.calls.length).toBeGreaterThanOrEqual(15)
+    expect(cursor.mock.calls.length).toBeLessThanOrEqual(17)
+    move(0, 500, 65)
+    cursor.mockClear()
+    for (let i = 0; i < 10; i++) move(0, 500 - 10 * i, 10)
+    expect(cursor.mock.calls.length).toBeGreaterThanOrEqual(5)
+    move(0, 950, 10000)
+    move(0, 4, 65)
+    expect(hub.state.phase).toBe('expanded')
+  })
+  it('reduces polling fully only after forwarded moves and restores timing on approach', () => {
     const cursor = vi.spyOn(overlay, 'cursor')
     vi.advanceTimersByTime(5000)
-    expect(cursor.mock.calls.length).toBeGreaterThan(140)
+    expect(cursor.mock.calls.length).toBeGreaterThan(100)
     motion(0, 200)
     motion(0, 650)
     vi.advanceTimersByTime(5000)
@@ -158,6 +173,18 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     vi.advanceTimersByTime(60)
     expect(hub.state.phase).toBe('expanded')
     expect(env.ignoring).toBe(false)
+  })
+  it('looks half as often while the cursor moves far away, once native moves arrive, and at the usual rate near the window', () => {
+    const cursor = vi.spyOn(overlay, 'cursor')
+    const looks = (y: number) => { cursor.mockClear(); for (let i = 0; i < 100; i++) move(i % 7, y, 10); return cursor.mock.calls.length }
+    expect(looks(950)).toBeGreaterThan(55)
+    motion(0, 200)
+    motion(0, 650)
+    expect(looks(950)).toBeLessThan(35)
+    expect(looks(200)).toBeGreaterThan(55)
+    move(0, 950, 100)
+    move(0, 4, 33) // From far away to the notch without a single native move.
+    expect(hub.state.phase).toBe('expanded')
   })
   it('still detects an entry when native forwarding stops during a long rest', () => {
     motion(0, 650)

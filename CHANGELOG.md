@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Uses about a third less memory. The panel gives back what it used five seconds after it closes, opening and closing leave less behind, and agent logs are read a line at a time.
+- Fewer wakeups at rest: the log readers share one beat, the cursor is looked at half as often while it moves far from Knotch, and clocks stop while nothing is counting. On Linux, a cursor that rests far away is also looked at half as often.
+- The rings of agents that started at different moments now move at the same ones, so several cost less.
+- Covers and app icons in Music travel to the panel once, not on every play, pause or skip.
+- Without a Claude Code cloud session in the last day, the `claude` CLI is asked for the list every five minutes instead of every minute, and at once when the panel opens.
+- On Windows and Linux, Knotch no longer downloads a spelling dictionary from Google at launch.
+
 ## [0.4.7](https://github.com/NKKFu/knotch/releases/tag/v0.4.7) — 2026-12-26
 
 - Volume and brightness notices now show without replacing the macOS indicator, so they need no permission. Both could be turned on in Settings but did nothing unless Knotch also took the keys.

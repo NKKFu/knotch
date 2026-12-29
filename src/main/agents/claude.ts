@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import type { UsageWindow } from '@shared/types'
+import { every } from './beat'
 import { ClaudeDesktopSessions } from './claude-desktop'
 import type { AgentEvent, EventKind } from './reducer'
 import { alive } from './store'
@@ -115,7 +116,7 @@ export class ClaudeWatcher {
   private sizes = new Map<string, number>()
   private tasks = new Map<string, { running: Set<string>; since: number; lastEnd: number }>()
   private watchers: FSWatcher[] = []
-  private timer?: NodeJS.Timeout
+  private timer?: () => void
   private debounce?: NodeJS.Timeout
   private desktop: ClaudeDesktopSessions
   constructor(private home: string, private ignore: (cwd: string) => boolean, private sink: (e: AgentEvent) => void, desktopRoots: string[] = []) {
@@ -128,7 +129,7 @@ export class ClaudeWatcher {
     const soon = () => { this.debounce ??= setTimeout(() => { this.debounce = undefined; this.scan() }, 40) }
     try { this.watchers.push(watch(join(this.home, 'sessions'), soon).on('error', () => {})) } catch { /* Not there yet: the timer finds it. */ }
     let round = 0
-    this.timer = setInterval(() => {
+    this.timer = every(1000, () => {
       if (++round % 10 === 0) {
         this.scan()
         this.scanDesktop()
@@ -140,9 +141,9 @@ export class ClaudeWatcher {
         else if (r.status !== 'waiting' && this.inBackground(r) !== (r.status === 'background')) changed = true
       }
       if (changed) this.scan()
-    }, 1000)
+    })
   }
-  stop(): void { clearInterval(this.timer); clearTimeout(this.debounce); for (const w of this.watchers) w.close() }
+  stop(): void { this.timer?.(); clearTimeout(this.debounce); for (const w of this.watchers) w.close() }
 
   private scanDesktop(): void {
     this.desktop.scan(Date.now(), new Set([...this.known.values()].map(record => record.session)))
@@ -206,25 +207,28 @@ export class ClaudeWatcher {
     // The first reading goes further back, to find tasks that are still running, but only its end is news.
     const first = !tail
     if (!tail) this.tails.set(session, tail = new LineTail(path, undefined, 3_000_000))
-    const lines = tail.readNew()
-    for (const line of lines) {
+    const recent: string[] = []
+    for (const line of tail.lines()) {
+      if (!first) this.readStep(session, status, line)
+      else if (recent.push(line) > 200) recent.shift()
       const task = backgroundTask(line)
       if (!task) continue
       const t = this.tasks.get(session) ?? { running: new Set<string>(), since: 0, lastEnd: 0 }
       if (task.running) { t.running.add(task.id); t.since = task.time } else if (t.running.delete(task.id) && !t.running.size) t.lastEnd = task.time
       this.tasks.set(session, t)
     }
+    for (const line of recent) this.readStep(session, status, line)
+  }
+  private readStep(session: string, status: Record_['status'], line: string): void {
     if (status !== 'busy') return
-    for (const line of first ? lines.slice(-200) : lines) {
-      const end = replyEnd(line)
-      if (end) this.ended.set(session, { at: end, told: this.ended.get(session)?.told ?? false })
-      else if (end === 0) {
-        // A result arrived and a new reply began.
-        if (this.ended.get(session)?.told) this.sink({ provider: 'claude', sessionID: session, kind: { type: 'thinking' }, time: Date.now(), origin: 'passive' })
-        this.ended.delete(session)
-      }
-      for (const e of transcriptEvents(line, session)) this.sink(e)
+    const end = replyEnd(line)
+    if (end) this.ended.set(session, { at: end, told: this.ended.get(session)?.told ?? false })
+    else if (end === 0) {
+      // A result arrived and a new reply began.
+      if (this.ended.get(session)?.told) this.sink({ provider: 'claude', sessionID: session, kind: { type: 'thinking' }, time: Date.now(), origin: 'passive' })
+      this.ended.delete(session)
     }
+    for (const e of transcriptEvents(line, session)) this.sink(e)
   }
   private locate(session: string): string | undefined {
     if ((this.retryAfter.get(session) ?? 0) > Date.now()) return

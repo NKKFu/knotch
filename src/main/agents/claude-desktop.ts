@@ -116,7 +116,7 @@ export class ClaudeDesktopSessions {
       if (state.stamp === stamp) continue
       state.stamp = stamp
       let latest: ReturnType<typeof transcriptState> = null
-      for (const line of state.tail.readNew()) {
+      for (const line of state.tail.lines()) {
         const activity = transcriptState(line, record.session)
         if (activity && activity.time >= (latest?.time ?? state.time)) latest = activity
       }

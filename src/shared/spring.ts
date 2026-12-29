@@ -25,6 +25,22 @@ export function settling(s: Spring, offset: number, velocity: number, epsilon = 
   return Math.min(2.5, ((s.damping >= 0.9999 ? 1.45 : 1) * Math.log(amplitude / epsilon)) / (s.damping * w))
 }
 
+/** The fewest moments, from 0 to 1, that straight lines can join without leaving the curve by more than `tolerance`. Dense where it bends, sparse where it settles. */
+export function knots(at: (progress: number) => number[], steps: number, tolerance: number): number[] {
+  const all = Array.from({ length: steps + 1 }, (_, i) => at(i / steps)), out = [0]
+  const straight = (a: number, b: number) => {
+    const from = all[a]!, to = all[b]!
+    for (let i = a + 1; i < b; i++) for (let k = 0; k < from.length; k++)
+      if (Math.abs(from[k]! + (to[k]! - from[k]!) * (i - a) / (b - a) - all[i]![k]!) > tolerance) return false
+    return true
+  }
+  for (let a = 0, b = 1; a < steps; b = a + 1) {
+    while (b < steps && straight(a, b + 1)) b++
+    out.push((a = b) / steps)
+  }
+  return out
+}
+
 /** Spring response in seconds, scaled by the user's motion preference. */
 export function opening(prefs: Pick<Prefs, 'motion' | 'animationSpeed'>): Spring {
   const s = Math.max(0.25, prefs.animationSpeed)

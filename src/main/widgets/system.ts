@@ -36,11 +36,12 @@ export class Sampler {
   /** After a pause, an average over the whole gap would not describe now. */
   reset(): void { this.cpu = undefined; this.network = undefined }
   async sample(): Promise<SystemSample> {
-    const mac = process.platform === 'darwin'
+    const mac = process.platform === 'darwin', battery = mac ? run('/usr/bin/pmset', ['-g', 'batt']) : Promise.resolve('')
     const [vm, io, net, pmset, adapter, temperature, disk] = await Promise.all([
       mac ? run('/usr/bin/vm_stat', []) : '', mac ? run('/usr/sbin/ioreg', ['-r', '-d', '1', '-c', 'IOAccelerator']) : '',
-      mac ? run('/usr/sbin/netstat', ['-ibn']) : '', mac ? run('/usr/bin/pmset', ['-g', 'batt']) : '',
-      mac ? run('/usr/bin/pmset', ['-g', 'adapter']) : '', mac && this.helper ? run(this.helper, ['temperature']) : '',
+      mac ? run('/usr/sbin/netstat', ['-ibn']) : '', battery,
+      // The adapter only counts while plugged in.
+      battery.then(out => parseBattery(out)?.plugged ? run('/usr/bin/pmset', ['-g', 'adapter']) : ''), mac && this.helper ? run(this.helper, ['temperature']) : '',
       statfs(mac ? '/' : os.homedir()).catch(() => undefined)
     ])
     const sample: SystemSample = { memoryTotal: os.totalmem(), memoryUsed: parseMemory(vm) ?? os.totalmem() - os.freemem(), battery: parseBattery(pmset) }

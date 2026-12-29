@@ -37,9 +37,13 @@ function outline(size: number, line: number): string {
  * a window: the graphics card does everything, for a third of the cost of redrawing the outline.
  */
 const cometImages = new Map<string, string>()
+/** Rings that started at different moments still step at the same ones: a single redraw moves them all. */
+const align = (node: HTMLElement, beat: number) => {
+  for (const run of node.getAnimations()) void run.ready.then(() => { run.startTime = Math.round(Number(run.startTime) / beat) * beat }, () => {})
+}
 function Comet({ size, line, color, dash, seconds }: { size: number; line: number; color: string; dash: number; seconds: number }) {
-  // Smaller rings travel fewer pixels per lap and need fewer sprite frames.
-  const frames = Math.round(seconds * size)
+  // Smaller rings travel fewer pixels per lap and need fewer sprite frames. Each one lasts whole refreshes of the screen.
+  const beat = Math.max(1, Math.round(60 / size)) * 1000 / 60, frames = Math.round(seconds * 1000 / beat)
   const image = useMemo(() => {
     const key = [size, line, color, dash, frames].join('/')
     const cached = cometImages.get(key)
@@ -52,8 +56,8 @@ function Comet({ size, line, color, dash, seconds }: { size: number; line: numbe
     cometImages.set(key, url)
     return url
   }, [size, line, color, dash, frames])
-  return <span className="absolute inset-0 overflow-hidden"><span className="comet block h-full" style={{
-    width: frames * size, backgroundImage: image, animationDuration: seconds + 's', animationTimingFunction: `steps(${frames})`
+  return <span className="absolute inset-0 overflow-hidden"><span className="comet block h-full" onAnimationStart={e => align(e.currentTarget, beat)} style={{
+    width: frames * size, backgroundImage: image, animationDuration: frames * beat + 'ms', animationTimingFunction: `steps(${frames})`
   }} /></span>
 }
 

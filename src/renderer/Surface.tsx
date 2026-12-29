@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { cornerPath, FLARE, flarePath, fromVector, piecesOf, toVector, type Pieces, type Shape } from '@shared/geometry'
-import { evaluate, settling, type Spring } from '@shared/spring'
+import { cornerPath, FLARE, flarePath, fromVector, lengthsOf, piecesOf, toVector, type Pieces, type Shape } from '@shared/geometry'
+import { evaluate, knots, settling, type Spring } from '@shared/spring'
 
 interface Morph { from: number[]; velocity: number[]; to: number[]; spring: Spring; duration: number; open: Shape }
 
@@ -10,7 +10,8 @@ function sample(m: Morph, t: number): { values: number[]; speeds: number[] } {
   return { values: pairs.map(([offset], i) => m.to[i]! + offset), speeds: pairs.map(([, v]) => v) }
 }
 
-const FRAME = 1 / 120, SHADOW_FADE = 250
+// Frames are chosen for the curve, not the display: closer to it than one per 120 Hz refresh, with a third of them.
+const STEP = 1 / 480, TOLERANCE = 0.2, SHADOW_FADE = 250
 type Part = [keyof Pieces, HTMLElement]
 const durationOf = (spring: Spring, from: number[], to: number[], speeds: number[]) =>
   Math.max(...to.map((v, i) => settling(spring, from[i]! - v, speeds[i]!)))
@@ -23,11 +24,11 @@ function keyframes(m: Morph) {
   const key = m.velocity.every(v => !v) ? transitionKey(m.from, m.to, m.spring, m.open) : ''
   const cached = key && transitions.get(key)
   if (cached) return cached
-  const count = Math.ceil(m.duration / FRAME)
+  const at = (progress: number) => fromVector(sample(m, progress * m.duration).values)
   const tracks = {} as Record<keyof Pieces, Keyframe[]>
-  for (let i = 0; i <= count; i++) {
-    const frame = piecesOf(fromVector(sample(m, i / count * m.duration).values), m.open)
-    for (const name of Object.keys(frame) as (keyof Pieces)[]) (tracks[name] ??= []).push({ transform: frame[name] })
+  for (const offset of knots(p => lengthsOf(at(p)), Math.ceil(m.duration / STEP), TOLERANCE)) {
+    const frame = piecesOf(at(offset), m.open)
+    for (const name of Object.keys(frame) as (keyof Pieces)[]) (tracks[name] ??= []).push({ offset, transform: frame[name] })
   }
   if (key) {
     if (transitions.size >= 12) transitions.delete(transitions.keys().next().value!)

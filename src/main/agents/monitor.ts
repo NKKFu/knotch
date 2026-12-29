@@ -25,7 +25,8 @@ export class Monitor {
   private send(command: MonitorCommand): void {
     try {
       if (!this.worker) {
-        const worker = this.worker = new Worker(join(__dirname, 'monitor-worker.js'))
+        // What it reads dies young: a small nursery keeps the garbage of a first reading from staying in the process.
+        const worker = this.worker = new Worker(join(__dirname, 'monitor-worker.js'), { resourceLimits: { maxYoungGenerationSizeMb: 2 } })
         worker.on('message', (message: MonitorMessage) => {
           if (this.worker !== worker) return
           if (message.type === 'events') {

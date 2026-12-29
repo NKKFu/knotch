@@ -3,6 +3,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { UsageWindow } from '@shared/types'
+import { every } from './beat'
 import type { Payload } from './claude'
 import { fileStat, rows, stampOf } from './database'
 import { geminiHome } from './hooks'
@@ -110,7 +111,7 @@ export class AntigravityWatcher {
   private roots: string[] = []
   private discovering = false
   private chats = new Map<string, Chat>()
-  private timers: NodeJS.Timeout[] = []
+  private timers: (() => void)[] = []
   private stopped = false
   private busy = false
   private searched = 0
@@ -121,9 +122,9 @@ export class AntigravityWatcher {
     await this.recent()
     await this.presence()
     if (this.stopped) return
-    this.timers.push(setInterval(() => this.check(), 1000), setInterval(() => void this.presence(), 10000), setInterval(() => void this.recent(), 20000))
+    this.timers.push(every(1000, () => this.check()), every(10000, () => void this.presence()), every(20000, () => void this.recent()))
   }
-  stop(): void { this.stopped = true; this.timers.forEach(clearInterval) }
+  stop(): void { this.stopped = true; for (const stop of this.timers) stop() }
 
   setWork(work: AntigravityWork): void { this.work = work; for (const chat of this.chats.values()) this.checkWork(chat) }
   /** After a reply, the transcript is silent until the next step: only the server tells that a task ended or a new reply began. */

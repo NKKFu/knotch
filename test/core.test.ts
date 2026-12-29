@@ -7,9 +7,10 @@ import { defaults } from '../src/shared/defaults'
 import { merge, PrefsFile } from '../src/main/prefs'
 import { emptyAgents } from '../src/main/agents/store'
 import { clock, elapsed, untilReset, usagePercent } from '../src/shared/format'
-import { enteredFromSide, isInside, metricsFrom, piecesOf, shapeFor, shapePath } from '../src/shared/geometry'
+import { enteredFromSide, fromVector, isInside, lengthsOf, metricsFrom, piecesOf, shapeFor, shapePath, toVector } from '../src/shared/geometry'
 import { agentStrip, phaseOf, stripSelector, wingOf } from '../src/shared/phase'
-import { closing, evaluate, settling } from '../src/shared/spring'
+import { afterRest, REST } from '../src/shared/rest'
+import { closing, evaluate, knots, opening, settling } from '../src/shared/spring'
 import type { AgentSession } from '../src/shared/types'
 
 const notch = metricsFrom({ width: 185, height: 32 }, 33), pill = metricsFrom(null, 0), prefs = defaults('darwin')
@@ -137,5 +138,42 @@ describe('the pieces of the silhouette', () => {
       expect(body.y + body.sy * 100).toBeGreaterThan(left.y)
     }
   })
+  it('follow the spring between few frames, at least as closely as one frame per refresh', () => {
+    for (const [from, to, spring] of [[shapeFor('idle', notch, 0, prefs), shapeFor('expanded', notch, 0, prefs, 120), opening(prefs)],
+      [shapeFor('expanded', notch, 0, prefs, 120), shapeFor('live', notch, 72, prefs), closing(prefs)], [shapeFor('idle', pill, 0, prefs), shapeFor('expanded', pill, 0, prefs), opening({ ...prefs, motion: 'lively' })]] as const) {
+      const start = toVector(from), end = toVector(to), duration = Math.max(...end.map((v, i) => settling(spring, start[i]! - v, 0)))
+      const at = (p: number) => lengthsOf(fromVector(p >= 1 ? end : end.map((v, i) => v + evaluate(spring, start[i]! - v, 0, p * duration)[0])))
+      /** The furthest that straight lines between these moments get from the real movement. */
+      const strays = (moments: number[]) => Math.max(...moments.slice(1).flatMap((b, i) => {
+        const a = moments[i]!, first = at(a), last = at(b)
+        return [0.2, 0.4, 0.6, 0.8].flatMap(f => at(a + (b - a) * f).map((v, k) => Math.abs(first[k]! + (last[k]! - first[k]!) * f - v)))
+      }))
+      const refreshes = Math.ceil(duration * 120), few = knots(at, Math.ceil(duration * 480), 0.2)
+      expect([few[0], few.at(-1)]).toEqual([0, 1])
+      expect(few.length).toBeLessThan(refreshes / 2)
+      expect(strays(few)).toBeLessThan(0.25)
+      expect(strays(few)).toBeLessThan(strays(Array.from({ length: refreshes + 1 }, (_, i) => i / refreshes)))
+    }
+  })
   it('vanish with the shape', () => expect(JSON.stringify(piecesOf({ width: 176, height: 0, top: 0, bottom: 0 }))).not.toMatch(/NaN|Infinity/))
+})
+
+describe('cleaning up at rest', () => {
+  it('waits for the panel to stay closed, once per rest', () => {
+    vi.useFakeTimers()
+    try {
+      const tidy = vi.fn(), moved = afterRest(tidy)
+      vi.advanceTimersByTime(REST - 1)
+      moved(true)
+      vi.advanceTimersByTime(REST * 10)
+      expect(tidy).not.toHaveBeenCalled()
+      moved(false)
+      vi.advanceTimersByTime(REST - 1)
+      moved(false)
+      vi.advanceTimersByTime(REST - 1)
+      expect(tidy).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(REST * 10)
+      expect(tidy).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
 })

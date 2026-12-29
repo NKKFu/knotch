@@ -44,6 +44,8 @@ export class AgentService {
   private lastCheck = 0
   private checking?: Promise<void>
   private looking?: NodeJS.Timeout
+  /** When the process of a session was last looked for. An agent calls many tools a second, and each search runs `ps` several times. */
+  private searched = new Map<string, number>()
   constructor(private hub: Hub, private store: AgentStore, private folder: string, private control: (args: string[]) => string) {
     this.monitor = new Monitor(queryFolder(folder), events => this.store.applyBatch(events), message => this.store.setProblem(message))
     this.claudeRemote = new ClaudeRemoteSessions(events => this.store.applyBatch(events))
@@ -103,10 +105,17 @@ export class AgentService {
     const base = { provider, sessionID: session, time, origin: 'hook' as const, cwd: adapter!.cwd(payload), externalID }
     const request = m.reply && prefs.agentApprovals ? adapter!.asks?.(payload) : null
     this.store.applyBatch(adapter!.events(payload).map(kind => ({ ...base, kind })), !!request)
-    if (typeof m.ppid === 'number' && !this.store.get(`${provider}:${session}`)?.pid)
-      void agentPid(m.ppid).then(pid => { if (pid) this.store.apply({ ...base, pid, kind: { type: 'info' } }) })
+    const key = `${provider}:${session}`
+    if (typeof m.ppid === 'number' && !this.store.get(key)?.pid && Date.now() - (this.searched.get(key) ?? 0) > 5000) {
+      this.searched.set(key, Date.now())
+      void agentPid(m.ppid).then(pid => {
+        if (!pid) return
+        this.searched.delete(key)
+        this.store.apply({ ...base, pid, kind: { type: 'info' } })
+      })
+    }
 
-    if (!request || this.store.get(`${provider}:${session}`)?.status !== 'waiting') { reply.send(''); return }
+    if (!request || this.store.get(key)?.status !== 'waiting') { reply.send(''); return }
     const id = randomUUID(), now = Date.now()
     reply.onHangup(() => this.store.withdraw(id))
     this.store.enqueue({ id, provider, sessionID: session, externalID, ...request, receivedAt: now, deadline: now + prefs.agentApprovalTimeout * 1000 },
@@ -128,6 +137,7 @@ export class AgentService {
       if (this.stopped || this.hub.state.phase !== 'expanded') return
       const { agentPassive, agentProviders } = this.hub.state.prefs
       if (process.platform === 'win32' && agentPassive && agentProviders.includes('claude')) void this.claudeRemote.refresh()
+      this.claudeCloud.refresh()
       await this.look()
       if (this.hub.state.phase === 'expanded' && Date.now() - this.asked > 180000) void this.refreshUsage(true)
     }

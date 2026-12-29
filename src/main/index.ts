@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
@@ -26,6 +26,8 @@ app.setName('Knotch Desktop')
 if (process.env['KNOTCH_DATA']) app.setPath('userData', process.env['KNOTCH_DATA']) // Separate data, for development.
 // Wayland lets no app place its own windows or read the cursor; XWayland does.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11')
+// The windows keep about 6 MB alive. V8 by default lets garbage grow far beyond that before it cleans up.
+app.commandLine.appendSwitch('js-flags', '--initial-old-space-size=8,--max-semi-space-size=1')
 
 const SOUNDS = '/System/Library/Sounds'
 /** Elsewhere, short tones stand in for the three default sounds. */
@@ -45,6 +47,10 @@ const HOTKEYS = ['hotkey', 'hotkeyWaiting', 'hotkeyAgents', 'hotkeyPlayPause', '
 
 async function main(): Promise<void> {
   if (process.platform === 'darwin') app.dock?.hide()
+  // Nothing here is prose. Outside macOS, the checker would also download a dictionary from Google at launch:
+  // turned off alone it still does, without languages it does not.
+  session.defaultSession.setSpellCheckerLanguages([])
+  session.defaultSession.setSpellCheckerEnabled(false)
   const folder = app.getPath('userData'), file = new PrefsFile(folder), prefs = file.load(process.platform)
   const hub = new Hub({
     platform: process.platform, version: app.getVersion(), metrics: metricsFrom(null, 24), phase: 'idle', pinned: false, peeking: false,

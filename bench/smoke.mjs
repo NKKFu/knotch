@@ -69,9 +69,15 @@ try {
   await request({ provider: 'codex', payload: { session_id: 's', hook_event_name: 'SessionEnd' } })
   assert.equal(await answer, '')
   await until(/0 sessions .*0 waiting/)
+  // Five seconds of rest set off the cleanups (src/shared/rest.ts): the app and its log reader must come out of them alive.
+  await delay(6000)
+  writeFileSync(join(folder, 'rollout-later.jsonl'), line('session_meta', { id: 'later', cwd: '/example' }) + line('event_msg', { type: 'task_started' }))
+  await until(/live .*1 sessions/)
   console.log({ readyMs, detectionMs, result: 'OK' })
 } finally {
   if (child.exitCode === null) child.kill('SIGTERM')
+  const frozen = setTimeout(() => child.kill('SIGKILL'), 5000)
   await exited
+  clearTimeout(frozen)
   rmSync(home, { recursive: true, force: true })
 }

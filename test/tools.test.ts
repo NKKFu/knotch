@@ -173,6 +173,30 @@ it('follows Claude cloud sessions, and keeps them when the CLI does not answer',
   expect(reads).toBe(before)
 })
 
+it('asks less for cloud sessions while there are none, and at once when the panel opens', async () => {
+  vi.useFakeTimers({ now: Date.parse('2026-01-03') })
+  stop = () => { cloud.update(false); vi.useRealTimers() }
+  let rows: CloudSession[] | null = [{ id: 'old', state: 'done', live: false, time: Date.parse('2026-01-01') }], reads = 0
+  const cloud = new ClaudeCloudSessions(async () => { reads++; return rows }, () => {})
+  const readsAfter = async (minutes: number, act?: () => void) => { reads = 0; act?.(); await vi.advanceTimersByTimeAsync(minutes * 60000); return reads }
+  const open = () => { cloud.refresh(); cloud.refresh() }
+  expect(await readsAfter(0, () => cloud.update(true))).toBe(1)
+  expect(await readsAfter(2 + 4 + 5 + 5)).toBe(4)
+  expect(await readsAfter(0, open)).toBe(0) // The last answer is recent enough.
+  await readsAfter(1)
+  rows = [{ id: 'new', state: 'running', live: true, time: Date.now() }]
+  expect(await readsAfter(0, open)).toBe(1)
+  expect(await readsAfter(1)).toBe(3)
+  // It ended today: another one may follow.
+  rows = [{ id: 'new', state: 'done', live: true, time: Date.now() }]
+  await readsAfter(1)
+  expect(await readsAfter(3)).toBe(3)
+  // Without an answer, opening the panel does not start the CLI again and again.
+  rows = null
+  await readsAfter(5)
+  expect(await readsAfter(0, open)).toBe(0)
+})
+
 it('tracks the open Claude Remote Control view without reviving a closed panel', async () => {
   const row = { session: 'session_1234567890', title: 'Example Remote Control session', pid: 123 }
   expect(parseClaudeRemoteSnapshot(JSON.stringify([row, { ...row, session: 'local-example' }, { ...row, pid: -1 }]))).toEqual([row])

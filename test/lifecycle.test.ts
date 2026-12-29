@@ -9,11 +9,14 @@ import * as owners from '../src/main/agents/owners'
 import { hookEvents, transcriptEvents } from '../src/main/agents/claude'
 import { cleaned, merged, setPlugin } from '../src/main/agents/hooks'
 import { AgentStore } from '../src/main/agents/store'
+import * as processes from '../src/main/agents/processes'
+import type { HookMessage, Reply } from '../src/main/agents/server'
 import { AgentService } from '../src/main/agents/service'
 import { Hub, settingsPatch } from '../src/main/hub'
 import { merge, PrefsFile } from '../src/main/prefs'
 import type { StatePatch } from '../src/shared/types'
-import { applyPatch } from '../src/shared/updates'
+import { applyPatch, applyWidgets } from '../src/shared/updates'
+import { emptyWidgets, type MediaSource } from '../src/shared/widgets'
 import { fakeHub } from './helpers'
 
 let folder: string
@@ -122,6 +125,57 @@ it('replays coalesced row updates against the last delivered list and handles re
     expect(view.agents.sessions).toEqual([])
     expect(view).toStrictEqual(hub.state)
   } finally { store.stop() }
+})
+
+it('sends covers and icons once, and gives them back to every later state of the same app', async () => {
+  const hub = new Hub({ ...fakeHub().state, widgets: emptyWidgets() }), sizes: number[] = []
+  let view = structuredClone(hub.state)
+  hub.onPatch(({ widgets, ...patch }) => {
+    const sent = structuredClone(widgets)
+    sizes.push(JSON.stringify(sent).length)
+    view = { ...view, ...applyPatch(view.agents, patch), ...(sent && { widgets: applyWidgets(view.widgets!, sent) }) }
+  })
+  const source = (id: string, more: Partial<MediaSource> = {}): MediaSource => ({ id, app: id, bundle: id, elected: true, control: true, skips: true, title: 'T', artist: '', album: '', playing: true, duration: 60, elapsed: 0, at: 1, rate: 1, ...more })
+  const show = async (...sources: MediaSource[]) => {
+    hub.set({ widgets: { ...hub.state.widgets!, media: { available: true, sources, main: sources[0]?.id } } })
+    await tick()
+    expect(view.widgets).toEqual(hub.state.widgets)
+    return sizes.at(-1)!
+  }
+  const cover = 'data:image/jpeg;base64,' + 'a'.repeat(200_000), other = cover.replace('aaa', 'bbb'), icon = 'data:image/png;base64,' + 'i'.repeat(20_000)
+  expect(await show(source('a', { artwork: cover }))).toBeGreaterThan(200_000)
+  expect(await show(source('a', { artwork: cover, icon }))).toBeLessThan(21_000)
+  expect(await show(source('a', { artwork: cover, icon, playing: false }))).toBeLessThan(500)
+  expect(await show(source('b', { artwork: cover }), source('a', { artwork: cover, icon }))).toBeGreaterThan(200_000)
+  expect(await show(source('a', { artwork: other, icon }), source('b'))).toBeGreaterThan(200_000)
+  await show()
+  expect(await show(source('a', { artwork: other }))).toBeGreaterThan(200_000)
+  // Two changes in one delivery: compared to what the window has, not to the one in between.
+  hub.set({ widgets: { ...hub.state.widgets!, media: { available: true, sources: [] } } })
+  expect(await show(source('a', { artwork: other, playing: false }))).toBeLessThan(500)
+})
+
+it('looks for the process of a session once, however many tools the agent calls meanwhile', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const hub = fakeHub(), store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
+  const agents = new AgentService(hub, store, folder, () => '') as unknown as { receive(m: HookMessage, reply: Reply): void; stop(): void }
+  const search = vi.spyOn(processes, 'agentPid').mockResolvedValue(undefined)
+  const call = async () => {
+    agents.receive({ provider: 'claude', ppid: 50, payload: { hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'Bash' } } as unknown as HookMessage, { send() {}, onHangup() {} } as unknown as Reply)
+    await tick()
+  }
+  try {
+    for (let i = 0; i < 20; i++) await call()
+    expect(search).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 5001)
+    search.mockResolvedValue(77)
+    await call()
+    expect(search).toHaveBeenCalledTimes(2)
+    expect(store.get('claude:s')?.pid).toBe(77)
+    vi.setSystemTime(Date.now() + 60000)
+    await call()
+    expect(search).toHaveBeenCalledTimes(2)
+  } finally { search.mockRestore(); agents.stop(); store.stop() }
 })
 
 it('skips repeated metadata and usage readings while updating freshness and accepting a new owner', async () => {
@@ -247,7 +301,7 @@ it('finds logs when the sessions directory is created after startup, including i
 }, 10000)
 
 it.runIf(process.platform !== 'win32')('looks up new log owners together without delaying activity or posting after stop', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   const sessions = join(folder, 'later'), seen: string[] = []
   let reply!: (owners: Map<string, number>) => void
   const lookup = vi.spyOn(owners, 'ownersOf').mockImplementation(() => new Promise(resolve => { reply = resolve }))
