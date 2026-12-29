@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { parentPort } from 'node:worker_threads'
+import { afterRest } from '@shared/rest'
 import type { Provider } from '@shared/types'
 import { AntigravityWatcher } from './antigravity'
 import { AntigravityCloud, AntigravityTasks } from './antigravity-cloud'
@@ -11,6 +12,7 @@ import { claudeHome, codexHome, geminiHome, openCodeDatabase } from './hooks'
 import type { MonitorCommand, MonitorMessage } from './monitor'
 import { OpenCodeWatcher, openCodeToday } from './opencode'
 import type { AgentEvent } from './reducer'
+import { tidy } from './tidy'
 
 const port = parentPort!
 const post = (message: MonitorMessage) => port.postMessage(message)
@@ -18,6 +20,8 @@ type Watcher = { start(): void | Promise<void>; stop(): void }
 const watchers = new Map<Provider, Watcher>()
 const pending: AgentEvent[] = []
 let scheduled = false
+// The first reading goes through megabytes of old logs.
+const moved = afterRest(tidy)
 
 // A single read can contain thousands of old events. Send one batch per turn
 // instead of making the UI process sort and publish for each log line.
@@ -28,6 +32,7 @@ function enqueue(event: AgentEvent): void {
   setImmediate(() => {
     scheduled = false
     post({ type: 'events', events: pending.splice(0) })
+    moved()
   })
 }
 

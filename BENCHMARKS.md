@@ -53,11 +53,20 @@ Measured on Linux 6.18 x64 (4 cores of an Intel Xeon at 2.10 GHz, Xvfb, software
 
 | Process | f2b880c | Updated |
 | --- | ---: | ---: |
-| Main, with the log reader | 55.8 | 44.3 |
-| Renderer | 65.4 | 34.6 |
-| Everything, helpers included | 160.8 | 113.6 |
+| Main, with the log reader | 55.7 | 39.1 |
+| Renderer | 65.1 | 21.1 |
+| Everything, helpers included | 156.0 | 100.0 |
 
-Most of the renderer's memory was garbage: a forced collection took its DOM heap from about 40 MB to 5 MB. Two V8 limits make it collect sooner. Opening and closing now use about a third of the keyframes, chosen where the spring bends, and stay within 0.2 points of the exact curve; one frame per 120 Hz refresh strayed by up to 1 point. Main thread time for an opening and closing did not get worse: 97 and 103 ms, against 106 and 107 ms on the reference. CPU use in the 30 seconds after activity did not change measurably.
+The graphics process takes either 22 or 27 MiB in any build, which moves the last row by as much. An empty Electron window takes about 73 in total.
+
+Most of the renderer's memory was garbage: a forced collection took its DOM heap from about 40 MB to 5 MB. Two V8 limits make it collect sooner, and five seconds after the panel closes the window empties its caches. The log reader collects once after a long reading, which takes about 15 ms in its own thread. Opening right after such a cleanup still gives the first frame at 12 ms, as on the reference (7 samples each); the content is ready at 10 ms instead of 6. Opening and closing now use about a third of the keyframes, chosen where the spring bends, and stay within 0.2 points of the exact curve; one frame per 120 Hz refresh strayed by up to 1 point. Main thread time for an opening and closing did not get worse: 97 and 103 ms, against 106 and 107 ms on the reference.
+
+| CPU of all processes, panel closed, in % of a core | f2b880c | Updated |
+| --- | ---: | ---: |
+| Three working agents whose rings started at different moments (2 runs of 8 s) | 5.3 | 4.5 |
+| At rest, with the cursor far away (1 run of 10 s) | 1.3 | 0.7 |
+
+At rest nearly all of it is looking at the cursor, which only Linux has to do this often.
 
 The savings on macOS and Windows were not measured. Run `npm run bench:memory` on Linux with a display. For another build, pass its folder: `node bench/memory.cjs ../reference`.
 

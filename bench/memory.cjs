@@ -30,6 +30,7 @@ for (const key of Object.keys(env)) if (/^(ELECTRON_R|KNOTCH_CAPTURE|CLAUDECODE)
 const ctl = name => new Promise((done, fail) => {
   let reply = ''
   const socket = connect(join(home, '.knotch-desktop/hook.sock'))
+  socket.setTimeout(2000, () => socket.destroy(new Error('The app stopped answering')))
   socket.on('connect', () => socket.write(line({ v: 1, ctl: [name] }))).on('data', s => { reply += s }).on('error', fail).on('end', () => done(reply))
 })
 /** Memory only this process holds and wrote to, in MiB, for the app and everything it started. */
@@ -56,6 +57,7 @@ async function measure() {
     await wait(3000)
     for (let i = 0; i < 3; i++) { await ctl('expand'); await wait(500); await ctl('collapse'); await wait(300) }
     await wait(8000)
+    await ctl('status') // A frozen app would look light.
     console.log(JSON.stringify(sample(child.pid)))
   } finally { child.kill(); await wait(800); child.kill('SIGKILL'); rmSync(home, { recursive: true, force: true }) }
 }

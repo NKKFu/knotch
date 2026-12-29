@@ -9,7 +9,7 @@ import type { Hub } from './hub'
 import { keepInPlace } from './mac'
 import { chooseDisplay, metricsOf, readNotches } from './displays'
 
-const FAR = 32, NEAR = 8, RESTING = 96
+const FAR = 32, NEAR = 8, RESTING = 96, STILL = 64
 const PREPARE_COOLDOWN = 10000
 
 /**
@@ -229,15 +229,15 @@ export class Overlay {
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
     const near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')
-    // Back off only after this window has actually received pass-through moves.
-    // Near the target and on systems without forwarding, retain the regular fallback.
+    // Back off fully only after this window has actually received pass-through moves. Without them,
+    // a cursor that rests this far away is still seen moving well before it could arrive.
     // The room that Home may need below the panel is as far as anywhere else.
     const far = point.y - this.bounds.y > expandedSize(this.hub.state.metrics, this.hub.state.prefs).height + 70 + SHADOW || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
-    const away = this.forwarded && !near && !timing && far && !this.hub.state.peeking
-    if (away && !moved) this.quietTicks++
+    const distant = !near && !timing && far && !this.hub.state.peeking, away = this.forwarded && distant
+    if (distant && !moved) this.quietTicks++
     else this.quietTicks = 0
     // Away from the window, the native moves tell of an approach before the next look would.
-    const interval = timing || (near && moved) ? NEAR : (moved && !away) || near ? 16 : this.quietTicks >= 64 ? RESTING : FAR
+    const interval = timing || (near && moved) ? NEAR : (moved && !away) || near ? 16 : this.quietTicks < 64 ? FAR : this.forwarded ? RESTING : STILL
     this.timer = setTimeout(() => this.tick(), interval)
   }
 

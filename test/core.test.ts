@@ -9,6 +9,7 @@ import { emptyAgents } from '../src/main/agents/store'
 import { clock, elapsed, untilReset, usagePercent } from '../src/shared/format'
 import { enteredFromSide, fromVector, isInside, lengthsOf, metricsFrom, piecesOf, shapeFor, shapePath, toVector } from '../src/shared/geometry'
 import { agentStrip, phaseOf, stripSelector, wingOf } from '../src/shared/phase'
+import { afterRest, REST } from '../src/shared/rest'
 import { closing, evaluate, knots, opening, settling } from '../src/shared/spring'
 import type { AgentSession } from '../src/shared/types'
 
@@ -155,4 +156,24 @@ describe('the pieces of the silhouette', () => {
     }
   })
   it('vanish with the shape', () => expect(JSON.stringify(piecesOf({ width: 176, height: 0, top: 0, bottom: 0 }))).not.toMatch(/NaN|Infinity/))
+})
+
+describe('cleaning up at rest', () => {
+  it('waits for the panel to stay closed, once per rest', () => {
+    vi.useFakeTimers()
+    try {
+      const tidy = vi.fn(), moved = afterRest(tidy)
+      vi.advanceTimersByTime(REST - 1)
+      moved(true)
+      vi.advanceTimersByTime(REST * 10)
+      expect(tidy).not.toHaveBeenCalled()
+      moved(false)
+      vi.advanceTimersByTime(REST - 1)
+      moved(false)
+      vi.advanceTimersByTime(REST - 1)
+      expect(tidy).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(REST * 10)
+      expect(tidy).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
 })
