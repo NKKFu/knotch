@@ -159,6 +159,18 @@ describe.runIf(process.platform === 'darwin').each(['185x32', ''])('the cursor (
     expect(hub.state.phase).toBe('expanded')
     expect(env.ignoring).toBe(false)
   })
+  it('looks half as often while the cursor moves far away, once native moves arrive, and at the usual rate near the window', () => {
+    const cursor = vi.spyOn(overlay, 'cursor')
+    const looks = (y: number) => { cursor.mockClear(); for (let i = 0; i < 100; i++) move(i % 7, y, 10); return cursor.mock.calls.length }
+    expect(looks(950)).toBeGreaterThan(55)
+    motion(0, 200)
+    motion(0, 650)
+    expect(looks(950)).toBeLessThan(35)
+    expect(looks(200)).toBeGreaterThan(55)
+    move(0, 950, 100)
+    move(0, 4, 33) // From far away to the notch without a single native move.
+    expect(hub.state.phase).toBe('expanded')
+  })
   it('still detects an entry when native forwarding stops during a long rest', () => {
     motion(0, 650)
     vi.advanceTimersByTime(600000)

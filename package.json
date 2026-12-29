@@ -23,6 +23,7 @@
     "test:desktop": "npm run build && node bench/desktop.cjs",
     "bench:open": "npm run build && node bench/open.cjs",
     "bench:idle": "npm run build && node bench/idle.cjs",
+    "bench:memory": "npm run build && node bench/memory.cjs",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {

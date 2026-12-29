@@ -3,7 +3,7 @@ import { asObject, redact } from './summary'
 
 /** Marks a session that only opens on claude.ai. */
 export const CLAUDE_CLOUD = 'cloud'
-const ACTIVE = 20_000, QUIET = 60_000, MAX_RETRY = 600_000
+const ACTIVE = 20_000, QUIET = 60_000, IDLE = 300_000, MAX_RETRY = 600_000, DAY = 86_400_000
 
 export interface CloudSession { id: string; state: 'running' | 'waiting' | 'done' | 'failed' | 'archived' | 'unknown'; live: boolean; time?: number; title?: string; repository?: string }
 
@@ -44,12 +44,16 @@ export class ClaudeCloudSessions {
   private timer?: NodeJS.Timeout
   private generation = 0
   private running = false
+  /** Asks at once instead of at the next turn; only while waiting for one, after an answer. */
+  private early?: () => void
+  private answered = 0
   constructor(private read: () => Promise<CloudSession[] | null>, private sink: (events: AgentEvent[]) => void) {}
 
   update(on: boolean): void {
     if (on === this.running) return
     this.running = on
     this.generation++
+    this.early = undefined
     clearTimeout(this.timer)
     if (on) { void this.poll(this.generation, true, QUIET); return }
     const events = [...this.seen.keys()].map(id => this.event(id, { type: 'sessionEnded' }))
@@ -62,9 +66,16 @@ export class ClaudeCloudSessions {
     if (generation !== this.generation) return
     // No answer says nothing about the sessions: keep them, and ask less and less often.
     if (rows) this.receive(rows, first)
-    const next = !rows ? Math.min(delay * 2, MAX_RETRY) : [...this.seen.values()].some(s => s.state === 'running' || s.state === 'waiting') ? ACTIVE : QUIET
-    this.timer = setTimeout(() => void this.poll(generation, first && !rows, next), next)
+    const now = Date.now(), next = !rows ? Math.min(delay * 2, MAX_RETRY)
+      : [...this.seen.values()].some(s => s.state === 'running' || s.state === 'waiting') ? ACTIVE
+      // Each question starts the whole CLI: an account without cloud sessions today is asked less, and whenever the panel opens.
+      : rows.some(r => now - (r.time ?? now) < DAY) ? QUIET : Math.min(Math.max(delay, QUIET) * 2, IDLE)
+    const ask = () => { this.early = undefined; clearTimeout(this.timer); void this.poll(generation, first && !rows, next) }
+    this.timer = setTimeout(ask, next)
+    if (rows) { this.answered = now; this.early = ask }
   }
+  /** The panel opened: what it shows should not be older than a minute. */
+  refresh(): void { if (Date.now() - this.answered >= QUIET) this.early?.() }
 
   private receive(rows: CloudSession[], first: boolean): void {
     const events: AgentEvent[] = [], present = new Set(rows.filter(r => r.state !== 'archived').map(r => r.id)), now = Date.now()

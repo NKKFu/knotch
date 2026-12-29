@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { every } from './beat'
 import { fileStat, rows, stampOf } from './database'
 import type { AgentEvent, EventKind } from './reducer'
 import { asObject, redact } from './summary'
@@ -70,22 +71,22 @@ export class CodexRemoteWatcher {
   private finished = new Map<string, { turn: string; until: number }>()
   private cloud = new Set<string>()
   private stamp = ''
-  private timer?: NodeJS.Timeout
+  private timer?: () => void
   constructor(private logs: string, private database: string, private sink: (event: AgentEvent) => void, private state?: string) {}
 
   start(): void {
     this.poll()
-    this.timer = setInterval(() => this.poll(), 1500)
+    this.timer = every(1500, () => this.poll())
   }
 
-  stop(): void { clearInterval(this.timer) }
+  stop(): void { this.timer?.() }
 
   poll(now = Date.now()): void {
     const fresh: Signal[] = []
     for (const path of this.recentLogs(now)) {
       let tail = this.tails.get(path)
       if (!tail) this.tails.set(path, tail = new LineTail(path, undefined, 2_000_000))
-      for (const line of tail.readNew()) {
+      for (const line of tail.lines()) {
         const signal = parseSignal(line)
         if (signal) fresh.push(signal)
         const thread = parseCloudThread(line)

@@ -87,8 +87,8 @@ function Sources({ sources, chosen, choose }: { sources: MediaSource[]; chosen: 
   )
 }
 const Music = memo(function Music() {
-  const media = useKnotch(s => s.widgets!.media), now = useNow(500), t = useText(), [chosen, choose] = useState<string>()
-  const track = media.sources.find(s => s.id === chosen) ?? mainSource(media)
+  const media = useKnotch(s => s.widgets!.media), t = useText(), [chosen, choose] = useState<string>()
+  const track = media.sources.find(s => s.id === chosen) ?? mainSource(media), now = useNow(500, track?.playing ?? false)
   const [dragging, setDragging] = useState<number | null>(null), [wide, setWide] = useState(0)
   const prefs = useKnotch(s => s.prefs), cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor
   if (!media.available) return <Hint symbol="exclamationmark.triangle" title="Media unavailable" note="macOS refused access to what is playing. Restart Knotch to try again." />
@@ -294,7 +294,7 @@ const left = (c: Count, now: number) => (c.since ? Math.max(0, c.left - (now - c
 const count = (ms: number) => clock(Math.ceil(ms / 1000))
 
 function TimerView() {
-  const timer = useKnotch(s => s.widgets!.time.timer), now = useNow(200), t = useText(), [custom, setCustom] = useState(15)
+  const timer = useKnotch(s => s.widgets!.time.timer), now = useNow(200, !!timer.since), t = useText(), [custom, setCustom] = useState(15)
   return <Cross id={timer.total ? 'running' : 'choosing'} className="flex items-center justify-center">{timer.total ? <div className="flex items-center gap-6">
     <span className={BIG}>{count(left(timer, now))}</span>
     <div className="flex items-center gap-2">
@@ -312,7 +312,7 @@ function TimerView() {
   </div>}</Cross>
 }
 function StopwatchView() {
-  const watch = useKnotch(s => s.widgets!.time.stopwatch), now = useNow(200)
+  const watch = useKnotch(s => s.widgets!.time.stopwatch), now = useNow(200, !!watch.since)
   const elapsed = watch.elapsed + (watch.since ? now - watch.since : 0)
   return <div className="flex items-center gap-6">
     <span className={BIG}>{clock(Math.floor(Math.max(0, elapsed) / 1000))}</span>
@@ -323,7 +323,7 @@ function StopwatchView() {
   </div>
 }
 function PomodoroView() {
-  const p = useKnotch(s => s.widgets!.time.pomodoro), now = useNow(200), t = useText()
+  const p = useKnotch(s => s.widgets!.time.pomodoro), now = useNow(200, !!p.since), t = useText()
   const started = !!p.since || p.rest || p.rounds > 0 || p.left !== p.total, filled = p.rounds > 0 && p.rounds % 4 === 0 ? 4 : p.rounds % 4
   return <div className="flex items-center gap-[26px]">
     <div>

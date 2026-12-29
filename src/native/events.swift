@@ -311,6 +311,7 @@ final class IndicatorCenter: NSObject {
                 capsTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
                     self?.capsChanged(CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift))
                 }
+                capsTimer?.tolerance = 0.1 // Lets macOS join it to other wakeups.
             }
         } else { capsTimer?.invalidate(); capsTimer = nil }
         // Registering the observer makes macOS ask for permission, so only when turned on.

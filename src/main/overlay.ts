@@ -233,9 +233,11 @@ export class Overlay {
     // Near the target and on systems without forwarding, retain the regular fallback.
     // The room that Home may need below the panel is as far as anywhere else.
     const far = point.y - this.bounds.y > expandedSize(this.hub.state.metrics, this.hub.state.prefs).height + 70 + SHADOW || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
-    if (this.forwarded && !moved && !near && !timing && far && !this.hub.state.peeking) this.quietTicks++
+    const away = this.forwarded && !near && !timing && far && !this.hub.state.peeking
+    if (away && !moved) this.quietTicks++
     else this.quietTicks = 0
-    const interval = timing || (near && moved) ? NEAR : moved || near ? 16 : this.quietTicks >= 64 ? RESTING : FAR
+    // Away from the window, the native moves tell of an approach before the next look would.
+    const interval = timing || (near && moved) ? NEAR : (moved && !away) || near ? 16 : this.quietTicks >= 64 ? RESTING : FAR
     this.timer = setTimeout(() => this.tick(), interval)
   }
 

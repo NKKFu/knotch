@@ -1,5 +1,6 @@
 import type { AgentsState, Snapshot, StatePatch } from '@shared/types'
-import { sessionChanges } from '@shared/updates'
+import type { MediaState } from '@shared/widgets'
+import { lighten, sessionChanges } from '@shared/updates'
 
 type Listener = (patch: StatePatch) => void
 
@@ -20,7 +21,8 @@ export class Hub {
   private pending: StatePatch | null = null
   private listeners = new Set<Listener>()
   private delivered: AgentsState['sessions']
-  constructor(public state: Snapshot) { this.delivered = state.agents.sessions }
+  private media?: MediaState
+  constructor(public state: Snapshot) { this.delivered = state.agents.sessions; this.media = state.widgets?.media }
 
   set(patch: Partial<Snapshot>): void {
     const previous = this.state.agents, shown = this.state.widgets
@@ -57,6 +59,11 @@ export class Hub {
         delete ready.agents.sessions
         if (!Object.keys(ready.agents).length) delete ready.agents
       }
+    }
+    if (ready.widgets?.media) {
+      const media = ready.widgets.media
+      ready.widgets.media = lighten(media, this.media)
+      this.media = media
     }
     for (const listener of this.listeners) listener(ready)
   }

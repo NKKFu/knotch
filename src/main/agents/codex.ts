@@ -4,6 +4,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { windowLabel } from '@shared/format'
 import type { UsageWindow } from '@shared/types'
+import { every } from './beat'
 import type { Payload } from './claude'
 import type { AgentEvent, EventKind } from './reducer'
 import { asObject, redact, toolDetail, toolName } from './summary'
@@ -96,7 +97,7 @@ const RECENT = 24
 export class CodexWatcher {
   private logs = new Map<string, Log>()
   private offsets = new Map<string, number>()
-  private timers: NodeJS.Timeout[] = []
+  private timers: (() => void)[] = []
   private watcher?: FSWatcher
   private dirty = new Set<string>()
   private flush?: NodeJS.Timeout
@@ -111,20 +112,20 @@ export class CodexWatcher {
     this.listen()
     await this.discover(true)
     if (this.stopped) return
-    this.timers.push(setInterval(() => {
+    this.timers.push(every(750, () => {
       for (const log of this.logs.values()) this.check(log.path)
-    }, 750), setInterval(() => {
+    }), every(3000, () => {
       if (!this.watcher) {
         this.listen()
         if (this.watcher) { void this.discover(false); return }
       }
       if (Date.now() - this.lastScan > (this.watcher ? 300000 : 15000)) void this.discover(false)
-    }, 3000))
+    }))
   }
 
   stop(): void {
     this.stopped = true
-    this.timers.forEach(clearInterval)
+    for (const stop of this.timers) stop()
     clearTimeout(this.flush)
     clearImmediate(this.ownerQuery)
     this.pendingOwners.clear()
@@ -248,7 +249,7 @@ export class CodexWatcher {
     const current = log.size >= 0 || !!log.pid
     log.size = size
     log.time = info.mtimeMs
-    for (const line of log.tail.readNew()) {
+    for (const line of log.tail.lines()) {
       const command = codexCommand(line)
       if (command?.running) log.commands.add(command.id)
       else if (command && log.commands.delete(command.id) && !log.commands.size && log.background) {

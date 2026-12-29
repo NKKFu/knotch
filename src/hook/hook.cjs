@@ -2,10 +2,11 @@
 // Reads the hook's JSON from stdin, sends a summary to Knotch over a local channel and, with --reply, prints the decision.
 // Golden rule: any failure exits with code 0 and no decision, so the agent never gets stuck.
 'use strict'
-const { createHash } = require('node:crypto')
 const net = require('node:net')
 const os = require('node:os')
 const path = require('node:path')
+// This runs before every tool an agent calls: load only what each system needs.
+const sha256 = text => require('node:crypto').createHash('sha256').update(text).digest('hex')
 
 const started = Date.now()
 const [provider, ...flags] = process.argv.slice(2)
@@ -16,11 +17,11 @@ const quit = (text = nothing, code = 0) => (text ? process.stdout.write(text, ()
 process.on('uncaughtException', () => quit())
 
 let socket = process.platform === 'win32'
-  ? `\\\\.\\pipe\\knotch-desktop-${createHash('sha256').update(os.homedir().toLowerCase()).digest('hex').slice(0, 16)}`
+  ? `\\\\.\\pipe\\knotch-desktop-${sha256(os.homedir().toLowerCase()).slice(0, 16)}`
   : path.join(os.homedir(), '.knotch-desktop', 'hook.sock')
 
 if (process.platform !== 'win32' && Buffer.byteLength(socket) > 103) {
-  const id = createHash('sha256').update(path.dirname(socket)).digest('hex').slice(0, 24)
+  const id = sha256(path.dirname(socket)).slice(0, 24)
   const dir = path.join('/tmp', 'knotch-channel-' + id)
   const stat = require('node:fs').lstatSync(dir, { throwIfNoEntry: false })
   if (!stat?.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) quit()

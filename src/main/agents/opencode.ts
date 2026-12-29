@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs'
+import { every } from './beat'
 import type { Payload } from './claude'
 import { rows, stampOf } from './database'
 import { ownersOf } from './owners'
@@ -43,7 +44,7 @@ export class OpenCodeWatcher {
   private known = new Map<string, { session: Session; tool?: string }>()
   private pid?: number
   private stamp = ''
-  private timers: NodeJS.Timeout[] = []
+  private timers: (() => void)[] = []
   private scanning = false
   private again = false
   private stopped = false
@@ -51,9 +52,9 @@ export class OpenCodeWatcher {
 
   async start(): Promise<void> {
     this.check()
-    this.timers.push(setInterval(() => this.check(), 1000), setInterval(() => { if (this.known.size && this.pid && !alive(this.pid)) void this.scan() }, 10000))
+    this.timers.push(every(1000, () => this.check()), every(10000, () => { if (this.known.size && this.pid && !alive(this.pid)) void this.scan() }))
   }
-  stop(): void { this.stopped = true; this.timers.forEach(clearInterval) }
+  stop(): void { this.stopped = true; for (const stop of this.timers) stop() }
 
   private check(): void {
     const stamp = stampOf(this.database, this.database + '-wal')

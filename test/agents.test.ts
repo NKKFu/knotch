@@ -8,6 +8,7 @@ import type { AgentEvent, EventKind } from '../src/main/agents/reducer'
 import { chatLink } from '../src/main/agents/service'
 import { AgentStore } from '../src/main/agents/store'
 import { redact, toolDetail, toolFull, toolName } from '../src/main/agents/summary'
+import { every } from '../src/main/agents/beat'
 import { LineTail } from '../src/main/agents/tail'
 import type { Notice } from '../src/shared/types'
 import { fakeHub } from './helpers'
@@ -143,6 +144,28 @@ it('the tail returns only new, whole lines and skips huge ones', () => {
   expect(tail.readNew()).toEqual(['two é', 'three'])
   writeFileSync(path, 'new\n')
   expect(tail.readNew()).toEqual(['new'])
+})
+
+it('the tail hands lines over one at a time, whole across its reads', () => {
+  const path = join(temp(), 'log'), lines = Array.from({ length: 4000 }, (_, i) => `${i} ${'é'.repeat(i % 170)}`)
+  writeFileSync(path, lines.join('\n') + '\npart')
+  const tail = new LineTail(path, 0), reading = tail.lines()
+  expect(reading.next().value).toBe(lines[0])
+  appendFileSync(path, 'ial\n') // Written meanwhile: left for the next reading.
+  expect([...reading]).toEqual(lines.slice(1))
+  expect([...tail.lines()]).toEqual(['partial'])
+  expect([...new LineTail(join(path, 'missing')).lines()]).toEqual([])
+})
+
+it('readers with different periods share their wakeups, and stop', () => {
+  vi.useFakeTimers({ now: 123_456_789 })
+  const wakeups: number[] = [], stops = [1000, 1500, 3000].map((ms, i) => { vi.advanceTimersByTime(i * 70); return every(ms, () => wakeups.push(Date.now() % 3000)) })
+  vi.advanceTimersByTime(30_000)
+  expect(wakeups).toHaveLength(30 + 20 + 10)
+  expect([...new Set(wakeups)].sort((a, b) => a - b)).toEqual([0, 1000, 1500, 2000])
+  for (const stop of stops) stop()
+  expect(vi.getTimerCount()).toBe(0)
+  vi.useRealTimers()
 })
 
 describe('opening a chat', () => {
