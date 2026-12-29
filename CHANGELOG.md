@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.4.8](https://github.com/NKKFu/knotch/releases/tag/v0.4.8) — 2026-12-29
 
 - Uses about a third less memory. The panel gives back what it used five seconds after it closes, opening and closing leave less behind, and agent logs are read a line at a time.
 - Fewer wakeups at rest: the log readers share one beat, the cursor is looked at half as often while it moves far from Knotch, and clocks stop while nothing is counting. On Linux, a cursor that rests far away is also looked at half as often.
