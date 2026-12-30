@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A yellow time on a card shows how long a plan limit will last at the current pace, if it runs out before the reset.
+- Knotch tells you once when a limit reaches 90% and once when it is used up. Codex reports this while it works. While Claude Code works, Knotch asks its CLI every 15 minutes. The other tools do so when Knotch reads their limits.
+- When a limit check fails, the card marks the last reading as old and shows its time.
+- Codex cards include limits of specific models, credits and saved resets.
+- Claude Code cloud checks slow down after half an hour without activity instead of a day, and failed limit checks wait longer each time. Cursor and OpenCode Go checks respect the pause the provider asks for.
+
 ## [0.4.13](https://github.com/NKKFu/knotch/releases/tag/v0.4.13) — 2026-12-30
 
 - On Windows, Knotch keeps responding to clicks after the display turns off or the session is locked. Previously, it could ignore every click until restarted.

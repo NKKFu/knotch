@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { baseName, clock, elapsed, shortWindow, untilReset, usagePercent } from '@shared/format'
+import { baseName, clock, elapsed, runsOutAt, shortWindow, timeUntil, untilReset, usagePercent } from '@shared/format'
 import { expandedSize } from '@shared/geometry'
 import { isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
@@ -166,31 +166,34 @@ const Tools = memo(function Tools() {
 })
 const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provider; account?: AccountReading }) {
   const t = useText()
-  const { windows, note, remaining, running } = useKnotch(useShallow(({ prefs, agents }) => ({
+  const { windows, note, remaining, running, stale } = useKnotch(useShallow(({ prefs, agents }) => ({
     windows: account ? account.windows : prefs.agentUsage ? agents.usage[provider] ?? NO_LIMITS : NO_LIMITS,
     note: account ? NO_NOTES : prefs.agentUsage ? agents.notes[provider] ?? NO_NOTES : NO_NOTES,
     remaining: prefs.agentUsageRemaining,
+    stale: account ? account.failed && (account.checkedAt ?? true) : agents.staleUsage[provider],
     running: agents.running.includes(provider) || agents.sessions.some(s => s.provider === provider)
   })))
   const name = account?.label ?? PROVIDER_TITLES[provider]
+  const readAt = account?.checkedAt ?? (typeof stale === 'number' ? stale : undefined)
   const notes = account ? [account.failed ? 'Limits unavailable' : 'Reading limits'] : note
   const now = useNow(30000), valid = windows.filter(w => !w.resetsAt || w.resetsAt > now)
   // One line per window; when there are model families, the most used one counts.
   const lines = [...new Set(valid.map(w => w.label))].slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
-  const help = valid.map(w => `${[w.group, t(w.label)].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}`).join('\n')
+  const ends = (w: UsageWindow) => timeUntil(runsOutAt(w, readAt ?? now), now)
+  const help = valid.map(w => `${[w.group, t(w.label)].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}${ends(w) && `, ${t('at this pace, runs out in')} ${ends(w)}`}`).join('\n')
   return (
-    <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, account?.failed && t('Limits unavailable'), account?.checkedAt && formatReset(account.checkedAt), help || notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-[104px] flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
+    <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, stale && t('Limits unavailable'), readAt && `${t('Last reading')}: ${formatReset(readAt)}`, help, (!help || (!account && !stale)) && notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-[104px] flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
-        <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{account?.failed && '⚠ '}{name}</span>
+        <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{stale && '⚠ '}{name}</span>
         <span className="relative grid size-2.5 shrink-0 place-items-center">{running && <span className="yield size-[5px] rounded-full bg-green" />}<span className="reveal absolute"><Symbol name="open" size={8} /></span></span>
       </div>
       {lines.map(w => {
-        const percent = usagePercent(w, remaining)
+        const percent = usagePercent(w, remaining), end = ends(w)
         return (
           <div key={w.label} className="flex items-center gap-[5px] leading-[13px]">
             <span className="shrink-0">{w.label === 'Weekly' ? '7 d' : w.label === 'Monthly' ? t('Month') : t(shortWindow(w.label))}</span>
-            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 ? TINT.yellow : TINT.green }} /></span>
-            <span className="w-[42px] text-right @max-[132px]:hidden">{untilReset(w, now)}</span><span className="w-7 text-right text-white">{percent}%</span>
+            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 || end ? TINT.yellow : TINT.green }} /></span>
+            <span className={`w-[42px] text-right @max-[132px]:hidden ${end ? 'text-yellow' : ''}`}>{end || untilReset(w, now)}</span><span className="w-7 text-right text-white">{percent}%</span>
           </div>
         )
       })}

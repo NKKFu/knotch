@@ -5,7 +5,7 @@ import { safeStorage } from 'electron'
 import { ACCOUNT_PROVIDERS, type Account, type AccountProvider, type AccountReading, type Provider, type UsageWindow } from '@shared/types'
 import { readJSON, writeSecure } from '../files'
 import { claudeHome, codexHome } from './hooks'
-import { fetchUsage } from './processes'
+import { fetchUsage, windowsOf } from './processes'
 import { asObject } from './summary'
 import { USAGE_TTL } from './store'
 
@@ -36,6 +36,17 @@ export function subscriptionWindows(provider: 'cursor' | 'opencode', body: unkno
   })
 }
 
+const MAX_WAIT = 6 * 3600_000
+/** The provider asked for a pause. A request before it ends would only start it over. */
+export class RateLimited extends Error { constructor(readonly wait: number) { super('Limits unavailable') } }
+/** Seconds or a date, as the header allows; without it, the usual pause between checks. */
+export function retryAfter(header: string | null, now = Date.now()): number {
+  const value = header?.trim() ?? '', wait = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now
+  return Math.min(MAX_WAIT, Math.max(0, Number.isFinite(wait) ? wait : USAGE_TTL))
+}
+/** Each failure in a row doubles the pause, up to half an hour. */
+export const retryDelay = (failures: number) => Math.min(6, 2 ** Math.max(0, failures - 1)) * USAGE_TTL
+
 // Only fixed provider origins receive keys. Never follow redirects or forward error bodies.
 export async function subscriptionUsage(provider: 'cursor' | 'opencode', key: string): Promise<UsageWindow[]> {
   const signal = AbortSignal.timeout(10000)
@@ -45,6 +56,7 @@ export async function subscriptionUsage(provider: 'cursor' | 'opencode', key: st
       headers: { Authorization: 'Bearer ' + token, ...(post ? { 'Content-Type': 'application/json', 'connect-protocol-version': '1', 'x-cursor-client-type': 'cli' } : {}) },
       body: post ? '{}' : undefined
     })
+    if (response.status === 429) throw new RateLimited(retryAfter(response.headers.get('retry-after')))
     if (!response.ok) throw new Error('Limits unavailable')
     return response.json() as Promise<unknown>
   }
@@ -66,6 +78,8 @@ export class Accounts {
   private cache = new Map<string, AccountReading>()
   private revisions = new Map<string, number>()
   private attempted = new Map<string, number>()
+  private failures = new Map<string, number>()
+  private blocked = new Map<string, number>()
   constructor(private folder: string) {
     this.file = join(folder, 'subscriptions.json')
     const rows = readJSON<Connection[]>(this.file, [])
@@ -80,9 +94,10 @@ export class Accounts {
   }
   remove(id: string) {
     this.save(this.rows.filter(r => r.id !== id))
-    this.cache.delete(id)
-    this.attempted.delete(id)
-    this.revisions.delete(id)
+    this.reset(id)
+  }
+  private reset(id: string): void {
+    for (const map of [this.cache, this.attempted, this.revisions, this.failures, this.blocked]) map.delete(id)
   }
   async add(provider: AccountProvider, name: string, value: string, protect?: (key: string) => void): Promise<string | undefined> {
     const label = name.trim()
@@ -118,39 +133,40 @@ export class Accounts {
     let changed = false
     for (const { id, provider, profile } of this.rows) {
       if (!profile || !this.revisions.has(id) || this.revisions.get(id) === loginRevision(provider, profile)) continue
-      this.cache.delete(id)
-      this.attempted.delete(id)
-      this.revisions.delete(id)
+      this.reset(id)
       changed = true
     }
     return changed
   }
   due(id: string, now: number) {
+    if (now < (this.blocked.get(id) ?? 0)) return false
     const reading = this.cache.get(id)
-    return now - (this.attempted.get(id) ?? -Infinity) >= USAGE_TTL ||
+    return now - (this.attempted.get(id) ?? -Infinity) >= retryDelay(this.failures.get(id) ?? 0) ||
       !!reading?.windows.some(w => w.resetsAt && w.resetsAt > (this.attempted.get(id) ?? 0) && w.resetsAt <= now)
   }
   async refresh(account: Account, current: () => boolean) {
     const row = this.rows.find(r => r.id === account.id)
-    if (!row || !current()) return
     const now = Date.now()
+    if (!row || !current() || now < (this.blocked.get(row.id) ?? 0)) return
     const revision = loginRevision(row.provider, row.profile)
-    let windows: UsageWindow[] = []
+    let windows: UsageWindow[] = [], wait = 0
     try {
       if (row.provider === 'cursor' || row.provider === 'opencode') {
         const key = await this.key(row)
         if (current() && this.rows.includes(row)) windows = await subscriptionUsage(row.provider, key)
       } else if (row.profile && realpathSync(row.profile) === row.profile && row.profile !== defaultHome(row.provider)) {
-        const result = await fetchUsage(row.provider, this.folder, row.profile)
-        if (Array.isArray(result)) windows = result
+        windows = windowsOf(await fetchUsage(row.provider, this.folder, row.profile)) ?? []
       }
-    } catch { /* Keep provider errors and credentials out of IPC. */ }
+    } catch (error) { if (error instanceof RateLimited) wait = error.wait /* Keep provider errors and credentials out of IPC. */ }
     if (!current() || !this.rows.includes(row)) return
     if (row.profile) {
       this.revisions.set(row.id, revision)
       if (revision !== loginRevision(row.provider, row.profile)) windows = []
     }
     this.attempted.set(row.id, now)
+    if (wait) this.blocked.set(row.id, Date.now() + wait)
+    if (windows.length) this.failures.delete(row.id)
+    else this.failures.set(row.id, (this.failures.get(row.id) ?? 0) + 1)
     const previous = this.cache.get(row.id)
     this.cache.set(row.id, windows.length ? { ...account, windows, checkedAt: now }
       : { ...account, windows: row.encrypted ? previous?.windows ?? [] : [], checkedAt: row.encrypted ? previous?.checkedAt : undefined, failed: true })

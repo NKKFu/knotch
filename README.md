@@ -132,7 +132,9 @@ In **Settings → AI agents**, enable the provider and **Plan limits**, then use
 
 For Cursor, enter a user API key. For OpenCode Go, enter a Go API key. Knotch uses Electron secure storage and refuses to save keys without a supported encryption backend. Connecting removes matching entries from Knotch clipboard history. Cursor keys are exchanged for a token at `api2.cursor.sh`, and Go limits are read from `opencode.ai`. Removing a connection deletes its local record and cached readings without revoking the provider key.
 
-Automatic checks run while the limits are visible. Knotch reuses readings for five minutes unless a quota resets or a login file changes. The refresh button checks immediately. Scroll across the cards for more accounts and hover for additional windows and reset times.
+Automatic checks run while the limits are visible, and for Claude Code also while it works if limit notices are on. Knotch reuses readings for five minutes unless a quota resets or a login file changes. After repeated failures it waits up to half an hour, and it respects the pause a provider asks for. If a check fails, the card keeps the last reading with a ⚠ and its time. The refresh button checks immediately. Scroll across the cards for more accounts and hover for additional windows, reset times, Codex credits and saved resets.
+
+When the average pace would use up a limit before it resets, the bar turns yellow and a yellow time shows how long the limit will last, in place of the time until the reset. The forecast starts after the first fifteenth of the window. Knotch also tells you at 90% and when a limit is reached. Codex reports this in its session logs while it works. While a Claude Code session works, Knotch asks the `claude` CLI every 15 minutes, even with the panel closed. For the other tools and additional accounts, the notice comes when Knotch reads their limits. Turn it off in **Settings → AI agents → Notices**.
 
 </details>
 
@@ -145,7 +147,7 @@ Automatic checks run while the limits are visible. Knotch reuses readings for fi
 - **Antigravity Cloud.** While the app is open, Knotch uses the port and token in its local metadata to ask its daemon for conversation states, titles and folders. Antigravity handles authentication and refreshes the list.
 - **Claude Code on the web.** The installed `claude` CLI contacts its service using its own login. Knotch reads session states, titles and repository names. It sends no message and calls no model. This excludes Remote Control sessions from other computers. You can turn discovery off in Settings.
 
-Knotch checks Claude cloud sessions every minute, or every 20 seconds while one runs. After a day without activity, checks slow to once every five minutes and run again when the panel opens. The CLI’s internal interface may change.
+Knotch checks Claude cloud sessions every minute, or every 20 seconds while one runs. After half an hour without activity, checks slow to once every five minutes and run again when the panel opens. The CLI’s internal interface may change.
 
 </details>
 

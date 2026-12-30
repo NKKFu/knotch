@@ -62,6 +62,8 @@ export interface Prefs {
   agentNotifyDone: boolean
   agentNotifyWaiting: boolean
   agentNotifyError: boolean
+  /** When a plan limit is almost used up, and when it is. */
+  agentNotifyLimits: boolean
   agentShowCommands: boolean
   agentMinimumDuration: number
   agentHistoryDays: number
@@ -151,6 +153,8 @@ export interface AgentsState {
   history: HistoryEntry[]
   accounts?: AccountReading[]
   usage: Partial<Record<Provider, UsageWindow[]>>
+  /** Limits whose last check failed, with the time of the reading still on screen. */
+  staleUsage: Partial<Record<Provider, number>>
   /** Short text for tools without a limit of their own, one line per item. */
   notes: Partial<Record<Provider, string[]>>
   /** Installed or open tools; each one gets a card. */

@@ -44,7 +44,7 @@ export function rolloutEvents(line: string, meta: Meta, pid?: number, now = Date
       const out: AgentEvent[] = [], limits = asObject(p['rate_limits']), info = asObject(p['info'])
       if (limits && (limits['limit_id'] ?? 'codex') === 'codex') {
         const windows = windowsFrom(limits, 'used_percent', 'window_minutes', 'resets_at').filter(w => !w.resetsAt || w.resetsAt > now)
-        if (windows.length) out.push(make({ type: 'usage', windows }))
+        if (windows.length) out.push(make({ type: 'usage', windows, main: true }))
       }
       const size = info?.['model_context_window'], total = asObject(info?.['last_token_usage'])?.['total_tokens']
       if (typeof size === 'number' && size > 0 && typeof total === 'number') out.push(make({ type: 'context', percent: Math.min(100, (total / size) * 100) }))
@@ -100,11 +100,32 @@ export function parseCodexUsage(output: string): UsageWindow[] | null {
     try {
       const o = JSON.parse(line) as Payload, limits = asObject(asObject(o['result'])?.['rateLimits'])
       if (o['id'] !== 2 || !limits) continue
-      const windows = windowsFrom(limits, 'usedPercent', 'windowDurationMins', 'resetsAt')
+      const read = (l: Payload) => windowsFrom(l, 'usedPercent', 'windowDurationMins', 'resetsAt')
+      // The first one again, and those of models with a limit of their own.
+      const others = Object.entries(asObject(asObject(o['result'])?.['rateLimitsByLimitId']) ?? {}).flatMap(([id, value]) => {
+        const limit = asObject(value), name = limit?.['limitName']
+        return !limit || id === (limits['limitId'] ?? 'codex') ? [] : read(limit).map(w => ({ ...w, group: typeof name === 'string' && name ? name : id }))
+      })
+      const windows = [...read(limits), ...others]
       return windows.length ? windows : null
     } catch { /* Not the line we want. */ }
   }
   return null
+}
+
+/** Credits and saved resets in the same reply, one line for each. */
+export function parseCodexExtras(output: string): string[] {
+  for (const line of output.split('\n')) {
+    try {
+      const o = JSON.parse(line) as Payload, result = asObject(o['result'])
+      if (o['id'] !== 2 || !result) continue
+      const credits = asObject(asObject(result['rateLimits'])?.['credits']), balance = Number(credits?.['balance'] ?? 0)
+      const resets = Number(asObject(result['rateLimitResetCredits'])?.['availableCount'] ?? 0)
+      return [...(credits?.['hasCredits'] === true && !credits['unlimited'] && balance > 0 ? [`${Math.floor(balance)} credits left`] : []),
+        ...(resets > 0 ? [resets === 1 ? '1 saved reset' : `${resets} saved resets`] : [])]
+    } catch { /* Not the line we want. */ }
+  }
+  return []
 }
 
 interface Log { path: string; meta?: Meta; tail?: LineTail; pid?: number; size: number; time: number; commands: Set<string>; completed: Set<string>; turn?: string; closed?: boolean; background?: boolean }

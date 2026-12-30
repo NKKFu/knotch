@@ -6,7 +6,7 @@ export type EventKind =
   | { type: 'toolStarted'; name: string; summary?: string }
   | { type: 'waiting'; reason?: string }
   | { type: 'failed'; message: string }
-  | { type: 'usage'; windows: UsageWindow[]; partial?: boolean; provisional?: boolean; startedAt?: number }
+  | { type: 'usage'; windows: UsageWindow[]; partial?: boolean; /** Only the windows without a group; the others are kept. */ main?: boolean; provisional?: boolean; startedAt?: number }
   | { type: 'context'; percent: number }
   | { type: 'info'; title?: string; model?: string }
 

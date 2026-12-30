@@ -1,17 +1,20 @@
 import { translate } from '@shared/locale'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { baseName, elapsed } from '@shared/format'
+import { baseName, elapsed, untilReset, usagePercent } from '@shared/format'
 import { isActive } from '@shared/phase'
 import { PROVIDERS, PROVIDER_TITLES, type AgentsState, type AgentSession, type Decision, type HistoryEntry, type Notice, type PermissionRequest, type Provider, type SoundName, type UsageWindow } from '@shared/types'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
+import { LimitAlerts } from './limits'
 import { ordered, reduce, type AgentEvent } from './reducer'
 
 export const USAGE_TTL = 5 * 60_000
-export const emptyAgents = (): AgentsState => ({ sessions: [], pending: [], history: [], usage: {}, notes: {}, tools: [], running: [], problem: null, unseen: [], fetchingUsage: false })
+export const emptyAgents = (): AgentsState => ({ sessions: [], pending: [], history: [], usage: {}, staleUsage: {}, notes: {}, tools: [], running: [], problem: null, unseen: [], fetchingUsage: false })
 const REMOVED_LIMIT = 100
 const project = (s: AgentSession) => (s.cwd ? baseName(s.cwd) : PROVIDER_TITLES[s.provider])
+
+const windowKey = (w: UsageWindow) => JSON.stringify([w.label, w.group])
 
 export function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
@@ -28,11 +31,13 @@ export class AgentStore {
   private completeTime: Partial<Record<Provider, number>> = {}
   private usageTime: Partial<Record<Provider, Map<string, number>>> = {}
   private file: string
+  private limits: LimitAlerts
   private saving?: NodeJS.Timeout
   private cleanup: NodeJS.Timeout
   constructor(private hub: Hub, folder: string, private post: (n: Omit<Notice, 'id'>) => void, private dismiss: (key: string) => void,
     private sound: (name: SoundName) => void) {
     this.file = join(folder, 'agent-history.json')
+    this.limits = new LimitAlerts(folder)
     const saved = readJSON<HistoryEntry[]>(this.file, [])
     if (Array.isArray(saved) && saved.length) {
       this.set({ history: saved })
@@ -66,13 +71,15 @@ export class AgentStore {
     if (!this.prefs.agentProviders.includes(e.provider)) return false
     if (e.kind.type === 'usage') {
       if (!this.prefs.agentUsage) return false
-      const { partial, provisional, windows } = e.kind
+      const { partial, provisional, windows, main } = e.kind
       if (provisional) {
         if (e.time < (this.completeTime[e.provider] ?? 0) || e.time < Date.now() - USAGE_TTL) return false
         if (e.time < (this.provisionalTime[e.provider] ?? 0)) return false
         this.provisionalTime[e.provider] = e.time
         this.set({ usage: { ...this.state.usage, [e.provider]: windows } })
-      } else this.setUsage(e.provider, windows, e.time, partial)
+        this.fresh(e.provider)
+        this.warn(e.provider, PROVIDER_TITLES[e.provider], e.provider, windows)
+      } else this.setUsage(e.provider, windows, e.time, partial, main)
       return false
     }
     const id = `${e.provider}:${e.sessionID}`, known = this.sessions.get(id)
@@ -205,6 +212,7 @@ export class AgentStore {
     for (const s of this.sessions.values()) if (s.provider === provider) this.discard(s)
     for (const s of this.removed.values()) if (s.provider === provider) this.removed.delete(s.id)
     if (count !== this.sessions.size) this.publish()
+    this.fresh(provider)
     delete this.usageTime[provider]
     delete this.completeTime[provider]
     delete this.provisionalTime[provider]
@@ -223,28 +231,56 @@ export class AgentStore {
   setFetching(on: boolean): void { this.set({ fetchingUsage: on }) }
   hasRecentUsage(provider: Provider, now = Date.now()): boolean {
     const at = this.completeTime[provider], windows = this.state.usage[provider]
-    return !!at && now - at < USAGE_TTL && !!windows?.length && windows.every(w => !w.resetsAt || w.resetsAt > now)
+    const times = this.usageTime[provider]
+    // The log of a session renews the main windows and says nothing about the ones of each model.
+    return !!at && now - at < USAGE_TTL && !!windows?.length && windows.every(w => (!w.resetsAt || w.resetsAt > now) &&
+      (!w.group || now - (times?.get(windowKey(w)) ?? at) < USAGE_TTL))
   }
+  /** The last check failed: what is on screen stays, with its age. */
+  markStale(provider: Provider, now = Date.now()): void {
+    const at = Math.max(this.completeTime[provider] ?? 0, this.provisionalTime[provider] ?? 0, ...this.usageTime[provider]?.values() ?? [])
+    if (!at || now - at < USAGE_TTL || !this.state.usage[provider]?.length || this.state.staleUsage[provider] === at) return
+    this.set({ staleUsage: { ...this.state.staleUsage, [provider]: at } })
+  }
+  private fresh(provider: Provider): void {
+    if (this.state.staleUsage[provider]) this.set({ staleUsage: { ...this.state.staleUsage, [provider]: undefined } })
+  }
+  /** `id`: the provider, or the extra account the reading is from. */
+  warn(id: string, name: string, provider: Provider, windows: UsageWindow[]): void {
+    // Checked with the notice turned off too, so turning it on does not bring old news.
+    for (const { key, window, out } of this.limits.check(id, windows)) {
+      if (!this.prefs.agentNotifyLimits) continue
+      const t = (text: string) => translate(this.prefs.language, text), now = Date.now()
+      if (out) this.sound('error')
+      if (this.hub.state.phase === 'expanded') continue
+      const used = out ? t('Limit reached') : `${usagePercent(window, false)}% ${t('used')}`, reset = untilReset(window, now)
+      this.post({ key: 'limit-' + key, kind: out ? 'error' : 'waiting', title: `${name} · ${used}`, short: used, provider, duration: 7,
+        detail: [window.group, t(window.label), reset && `${t('resets in')} ${reset}`].filter(Boolean).join(' · ') })
+    }
+  }
+  forgetLimits(id: string): void { this.limits.forget(id) }
   clearUsage(provider: Provider): void {
+    this.fresh(provider)
     delete this.usageTime[provider]
     delete this.completeTime[provider]
     delete this.provisionalTime[provider]
     if (this.state.usage[provider]) this.set({ usage: { ...this.state.usage, [provider]: undefined } })
   }
   /** An old log line never replaces a newer reading. */
-  setUsage(provider: Provider, windows: UsageWindow[], time: number, partial = false): void {
+  setUsage(provider: Provider, windows: UsageWindow[], time: number, partial = false, main = false): void {
     if (time < (this.completeTime[provider] ?? 0)) return
     delete this.provisionalTime[provider]
     const old = this.state.usage[provider]
     // A live five-hour update can arrive while the CLI is reading the weekly quota.
     const times = this.usageTime[provider] ??= new Map<string, number>()
-    const key = (w: UsageWindow) => JSON.stringify([w.label, w.group])
+    this.fresh(provider)
+    const key = windowKey
     const newer = (w: UsageWindow) => (times.get(key(w)) ?? 0) > time
     const accepted = windows.filter(w => !newer(w))
-    const kept = old?.filter(w => newer(w) || (partial && !accepted.some(n => key(n) === key(w)))) ?? []
+    const kept = old?.filter(w => newer(w) || ((partial || (main && w.group)) && !accepted.some(n => key(n) === key(w)))) ?? []
     if (!partial) {
       this.completeTime[provider] = time
-      for (const [id, at] of times) if (at <= time) times.delete(id)
+      if (!main) for (const [id, at] of times) if (at <= time) times.delete(id)
     }
     for (const w of accepted) times.set(key(w), time)
     windows = [...accepted, ...kept]
@@ -253,6 +289,7 @@ export class AgentStore {
       return w.label === next.label && w.group === next.group && w.usedPercent === next.usedPercent && w.resetsAt === next.resetsAt
     })) return
     this.set({ usage: { ...this.state.usage, [provider]: windows } })
+    this.warn(provider, PROVIDER_TITLES[provider], provider, accepted)
   }
 
   // MARK: Approvals. Only ever by an explicit click.
