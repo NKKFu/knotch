@@ -9,7 +9,7 @@ case "${1:-}" in
     # OSMates stores the local account password in the Mac keychain.
     node -e "console.log(require('node:crypto').randomBytes(19).toString('hex')+'Az9!')" |
       osmates vm create knotch-win11 --image windows --iso "$2" --edition pro --user knotchtest \
-        --cpus 6 --memory 10G --clipboard off --password-stdin --start --no-window
+        --cpus 4 --memory 6G --clipboard off --password-stdin --start --no-window
     osmates vm set knotch-win11 --no-drag-and-drop --no-app-launchers
     bash "$(dirname "$0")/windows-runtime.sh"
     bash "$(dirname "$0")/windows-node.sh"
@@ -18,7 +18,7 @@ case "${1:-}" in
 esac
 
 vm=knotch-$image
-osmates vm create "$vm" --image "$image" --cpus 4 --memory 6G --clipboard off --start --no-window
+osmates vm create "$vm" --image "$image" --cpus 2 --memory 3G --clipboard off --start --no-window
 osmates vm exec "$vm" --stdin -- bash -es <<'GUEST'
 export DEBIAN_FRONTEND=noninteractive
 # Debian cloud images can lack console-setup on the first boot.
