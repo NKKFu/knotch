@@ -28,6 +28,7 @@ if (!process.versions.electron) {
     const idle = Number(process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? 60)
     assert.ok(idle >= 1 && idle <= 600)
     env.KNOTCH_PAUSE = String(idle)
+    env.KNOTCH_BENCH_DRAG = process.argv.includes('--drag') ? '1' : '0'
     env.KNOTCH_HOVER_TEST = hover ? '1' : '0'
     env.KNOTCH_GLIDE_TEST = glide ? '1' : '0'
     env.KNOTCH_VERIFY_PANEL = process.argv.includes('--verify') ? '1' : '0'
@@ -165,6 +166,17 @@ if (!process.versions.electron) {
           mouse('mouseMove', start + (to > start ? 10 : -10))
           await until("!!document.querySelector('[data-moving]')")
           assert.equal(await gripCursor(), 'grabbing')
+          // Time main-process pointer handling only. Linux polls instead of forwarding events.
+          if (to === 300 && process.platform !== 'linux' && process.env.KNOTCH_BENCH_DRAG === '1') {
+            const samples = []
+            for (let round = 0; round < 8; round++) {
+              const start = performance.now()
+              for (let j = 0; j < 1000; j++) move(250 + j % 160)
+              samples.push(+(performance.now() - start).toFixed(2))
+            }
+            move(to)
+            console.log(JSON.stringify({ dragSamplesPerBatch: 1000, batchMs: samples }))
+          }
           if (to === 14) {
             await until("Number(getComputedStyle(document.querySelector('.dock-guide')).opacity) > .5")
             assert.ok(await evaluate(`(() => {

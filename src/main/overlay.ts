@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
+import { BrowserWindow, screen, type Display, type MouseInputEvent, type Rectangle } from 'electron'
 import { merge } from './prefs'
 import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, surfaceLayout } from '@shared/geometry'
 import { homeTabs, type TabId } from '@shared/widgets'
@@ -11,7 +11,7 @@ import { keepInPlace, panelCursor } from './mac'
 import { chooseDisplay, metricsOf, readNotches } from './displays'
 
 const FAR = 32, NEAR = 8, RESTING = 96, STILL = 64
-const PREPARE_COOLDOWN = 10000
+const PREPARE_COOLDOWN = 10000, REOPEN_COOLDOWN = 650
 
 /**
  * The surface over the notch. The window has a fixed size and lets every click through,
@@ -22,6 +22,7 @@ export class Overlay {
   private bounds: Rectangle = { x: 0, y: 0, width: 0, height: 0 }
   private dragPosition?: Prefs['position']
   private grab?: { x: number; y: number; startX: number; startY: number; moved: boolean }
+  private dragScreen?: { display: Display; home: Display; height: number }
   private dropped = false
   private expanded = false
   private hovering = false
@@ -43,7 +44,7 @@ export class Overlay {
   private quietTicks = 0
   private lastPoint?: { x: number; y: number }
   private lastSample?: Snapshot
-  private lastWarmup = Date.now()
+  private prepareAfter = Date.now() + REOPEN_COOLDOWN
   private readonly forwardsMoves = process.platform === 'darwin' || process.platform === 'win32'
   private geometry?: { state: Snapshot; layout: ReturnType<typeof surfaceLayout> }
   private initialNotches = readNotches()
@@ -89,9 +90,13 @@ export class Overlay {
     if (this.forwardsMoves) this.window.webContents.on('before-mouse-event', motion)
 
     let pending: NodeJS.Timeout | undefined, stopped = false
-    const moved = () => { clearTimeout(pending); pending = setTimeout(() => void readNotches().then(() => {
-      if (!stopped) { this.place(); void keepInPlace(this.window) }
-    }), 250) }
+    const moved = () => {
+      this.dragScreen = undefined
+      clearTimeout(pending)
+      pending = setTimeout(() => void readNotches().then(() => {
+        if (!stopped) { this.place(); void keepInPlace(this.window) }
+      }), 250)
+    }
     screen.on('display-added', moved)
     screen.on('display-removed', moved)
     screen.on('display-metrics-changed', moved)
@@ -129,6 +134,7 @@ export class Overlay {
 
   /** Keep enough room in the window for every tab, even at a display edge. */
   private place(dockDisplay?: number): void {
+    this.dragScreen = undefined
     const { prefs } = this.hub.state
     // Keep the saved position when a monitor is temporarily disconnected.
     const position = this.dragPosition ?? prefs.position
@@ -235,25 +241,32 @@ export class Overlay {
         this.collapse()
       }
     }
-    const display = screen.getDisplayNearestPoint(p), b = display.bounds
+    // The capture window already spans the display. Only reconfigure it on
+    // entry, screen changes or a new placement, never per pixel of travel.
+    const cached = this.dragScreen, area = cached?.display.bounds
+    const within = area && p.x >= area.x && p.x < area.x + area.width && p.y >= area.y && p.y < area.y + area.height
+    const display = within ? cached.display : screen.getDisplayNearestPoint(p), b = display.bounds
     const x = Math.round(p.x - grab.x), y = Math.round(p.y - grab.y)
-    const home = chooseDisplay(this.hub.state.prefs.display)
+    const home = cached?.home ?? chooseDisplay(this.hub.state.prefs.display)
     const dx = x - home.bounds.x - home.bounds.width / 2, dy = Math.max(0, y - home.bounds.y)
     // Require the grip center to enter the menu bar, regardless of where
     // the strip was grabbed. Keep release tolerance horizontal only.
-    const height = metricsOf(home).notch.height
+    const height = cached?.height ?? metricsOf(home).notch.height
     const bar = this.mac ? home.workArea.y - home.bounds.y : 0
     const aboveEdge = dy + height / 2 < (bar || height)
     const margin = this.hub.state.docking ? 10 : 0
     const docking = home.id === display.id && Math.abs(dx) <= 84 + margin && aboveEdge
       ? { x: dx, y: dy } : null
     if (docking?.x !== this.hub.state.docking?.x || docking?.y !== this.hub.state.docking?.y) this.hub.set({ docking })
-    this.dragPosition = {
-      display: display.id,
-      x: Math.max(0, Math.min(1, (x - b.x) / b.width)),
-      y: Math.max(0, Math.min(1, (y - b.y) / b.height))
+    const localX = Math.max(0, Math.min(b.width, x - b.x)), localY = Math.max(0, Math.min(b.height, y - b.y))
+    this.dragPosition = { display: display.id, x: localX / b.width, y: localY / b.height }
+    const floating = this.hub.state.floating
+    if (within && floating) {
+      if (floating.x !== localX || floating.y !== localY) this.hub.set({ floating: { ...floating, x: localX, y: localY } })
+    } else {
+      this.place(home.id)
+      this.dragScreen = { display, home, height }
     }
-    this.place(home.id)
   }
 
   // MARK: State
@@ -333,7 +346,7 @@ export class Overlay {
   }
   private fold(): void {
     this.resize(null)
-    if (this.expanded) this.lastWarmup = Date.now()
+    if (this.expanded) this.prepareAfter = Date.now() + REOPEN_COOLDOWN
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
     this.editHome(false)
     this.type(false)
@@ -387,20 +400,24 @@ export class Overlay {
     const stationary = previous?.x === point.x && previous.y === point.y
     if (stationary && this.lastSample === state && !this.outsideSince && !state.peeking &&
         !(this.hovering && !this.expanded && state.prefs.trigger === 'hover')) return this.expanded || this.interactive
-    const y = point.y - this.bounds.y
     const now = Date.now()
-    // Only prepare for a fresh approach from below. Stay asleep for ordinary menu
-    // bar traffic, recent reopens and anything awaiting an explicit decision.
-    if (!this.expanded && !state.locked && !state.peeking && !state.notice && !state.agents.pending.length &&
-        previous && previous.y > point.y && now - this.lastWarmup > PREPARE_COOLDOWN &&
-        y > state.metrics.notch.height + 4 && y < 420 &&
-        Math.abs(point.x - this.bounds.x - this.bounds.width / 2) < this.layout.shape.width / 2 + 100) {
-      this.lastWarmup = now
-      this.window.webContents.send('prepare')
+    // A missed approach backs off for ten seconds. After a real open, allow
+    // the next approach as soon as the closing animation has settled.
+    if (!this.grab && !this.expanded && !state.locked && !state.peeking && !state.notice && !state.agents.pending.length &&
+        previous && now >= this.prepareAfter && !stationary) {
+      const { offset, shape, up } = this.layout
+      const y = point.y - this.bounds.y - offset.y
+      const distance = up ? -y : y - state.metrics.notch.height
+      const approaching = up ? previous.y < point.y : previous.y > point.y
+      if (approaching && distance > 4 && distance < 385 &&
+          Math.abs(point.x - this.bounds.x - this.bounds.width / 2 - offset.x) < shape.width / 2 + 100) {
+        this.prepareAfter = now + PREPARE_COOLDOWN
+        this.window.webContents.send('prepare')
+      }
     }
     this.lastPoint = point
-    this.lastSample = state
     const near = this.follow(now, point)
+    this.lastSample = this.grab?.moved ? this.hub.state : state
     if (this.mac) this.updateCursor(point)
     return near
   }

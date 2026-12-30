@@ -47,6 +47,16 @@ function Overlay() {
 
   // Proximity affects the guide only. The controller owns drop acceptance.
   const proximity = Math.max(0, 1 - Math.hypot(grip.x / 320, grip.y / 280))
+  // The outer anchor translates on each pointer sample. Reuse the complete
+  // inner tree until the actual silhouette, panel geometry or content changes.
+  const content = useMemo(() => (
+    <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing} moving={moving}>
+      <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view !== 'nothing' && notice ? <NoticeAlone notice={notice} /> : null}</Swap>
+      {(open || !pending) && <PanelLayer open={open} />}
+    </Surface>
+  ), [shape.width, shape.height, shape.top, shape.bottom, shape.dx, shape.dy, shape.floating,
+    panel.width, panel.height, panel.top, panel.bottom, panel.dx, panel.dy, panel.floating,
+    prefs, open, peeking, resizing, moving, view, notice, pending])
   const surface = useRef<HTMLDivElement>(null)
   useDragMotion(surface, !!moving, grip, prefs)
   useEffect(() => {
@@ -89,10 +99,7 @@ function Overlay() {
             style={{ '--panel-height': `${panel.height}px`, '--panel-inset': `${inset}px`,
               '--origin': `calc(50% + ${grip.x - offset.x}px) ${grip.y - offset.y + metrics.notch.height / 2}px` } as CSSProperties}>
             <div inert={locked}>
-              <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing} moving={moving}>
-                <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view !== 'nothing' && notice ? <NoticeAlone notice={notice} /> : null}</Swap>
-                {(open || !pending) && <PanelLayer open={open} />}
-              </Surface>
+              {content}
             </div>
           </div>
           <Handle stripWidth={stripWidth} hovering={phase === 'hover'} floating={!!floating} open={open} locked={!!locked} moving={!!moving} physical={(!floating || ready) && metrics.physical} metrics={metrics} />
@@ -106,7 +113,8 @@ function useDragMotion(surface: React.RefObject<HTMLDivElement | null>, moving: 
   grip: { x: number; y: number }, prefs: Prefs) {
   const target = useRef(grip)
   const drop = useRef<Animation | null>(null)
-  useLayoutEffect(() => { target.current = grip }, [grip.x, grip.y])
+  const resume = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => { target.current = grip; resume.current?.() }, [grip.x, grip.y])
   useLayoutEffect(() => {
     const node = surface.current!
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -125,10 +133,21 @@ function useDragMotion(surface: React.RefObject<HTMLDivElement | null>, moving: 
       node.style.transform = `translate(${x * weight}px, ${y * weight}px) rotate(${x * -.09 * weight}deg) scale(${1 + stretch}, ${1 - stretch})`
       previous = point
       last = now
+      // Once the trail is below a hundredth of a point, sleep until
+      // the grip moves again. Keep a neutral pose for release after a pause.
+      if (Math.abs(x) + Math.abs(y) < .01) {
+        x = y = frame = 0
+        node.style.transform = 'none'
+      } else frame = requestAnimationFrame(follow)
+    }
+    resume.current = () => {
+      if (frame) return
+      last = performance.now()
       frame = requestAnimationFrame(follow)
     }
-    frame = requestAnimationFrame(follow)
+    resume.current()
     return () => {
+      resume.current = null
       cancelAnimationFrame(frame)
       const from = node.style.transform
       node.style.transform = ''
@@ -152,7 +171,7 @@ function useDragMotion(surface: React.RefObject<HTMLDivElement | null>, moving: 
 }
 
 // Keep capture across the switch from panel to strip, including a release outside the window.
-function Handle({ stripWidth, hovering, floating, open, locked, moving, physical, metrics }: {
+const Handle = memo(function Handle({ stripWidth, hovering, floating, open, locked, moving, physical, metrics }: {
   stripWidth: number; hovering: boolean; floating: boolean; open: boolean; locked: boolean; moving: boolean; physical: boolean; metrics: Metrics
 }) {
   const t = useText()
@@ -240,7 +259,7 @@ function Handle({ stripWidth, hovering, floating, open, locked, moving, physical
       <i />
     </span>
   </button>
-}
+})
 
 // Restore subscriptions and layout on approach. The panel remains invisible and inert
 // until a real open. A missed approach goes back to sleep without an idle heartbeat.

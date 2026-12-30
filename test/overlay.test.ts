@@ -384,6 +384,41 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     move(0, 4, 65)
     expect(hub.state.phase).toBe('expanded')
   })
+  it('prepares a return after closing but backs off after a missed approach', () => {
+    const hint = overlay.window.webContents.send
+    move(0, 2, 150)
+    move(0, 650, 1000)
+    move(0, 165, 150)
+    expect(hint).toHaveBeenCalledExactlyOnceWith('prepare')
+    move(0, 650, 6000)
+    move(0, 165, 150)
+    expect(hint).toHaveBeenCalledTimes(1)
+  })
+
+  it('prepares the upward-opening pill from above at its floating position', () => {
+    overlay.move({ x: 0, y: 2 })
+    move(430, 900, 150)
+    overlay.move(null)
+    move(430, 500, 11000)
+    const hint = overlay.window.webContents.send
+    expect(hint).not.toHaveBeenCalled()
+    move(430, 740, 150)
+    expect(hint).toHaveBeenCalledExactlyOnceWith('prepare')
+    expect(hub.state.phase).toBe('idle')
+  })
+
+  it('moves within the capture window without querying its native bounds again', () => {
+    overlay.move({ x: 0, y: 2 })
+    move(60, 240, 150)
+    const read = vi.spyOn(overlay.window, 'getBounds')
+    move(100, 350)
+    move(120, 420)
+    expect(read).not.toHaveBeenCalled()
+    expect(hub.state.floating).toMatchObject({ x: display.bounds.width / 2 + 120, y: 418 })
+    overlay.move(null)
+    read.mockRestore()
+  })
+
   it('skips speculative work for menu traffic, recent openings and private requests', () => {
     const hint = overlay.window.webContents.send
     move(0, 200)
@@ -400,11 +435,10 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     expect(hub.state.phase).toBe('idle')
     move(0, 3)
     move(0, 600)
-    vi.advanceTimersByTime(6000)
     move(0, 160)
     expect(hint).toHaveBeenCalledTimes(1)
     move(0, 600)
-    vi.advanceTimersByTime(6000)
+    vi.advanceTimersByTime(11000)
     hub.set({ agents: { ...hub.state.agents, pending: [{
       id: 'r', sessionID: 's', provider: 'codex', detail: 'private', tool: 'test', receivedAt: Date.now(), deadline: Date.now() + 90000
     }] } })
