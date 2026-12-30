@@ -28,7 +28,7 @@ if (!process.versions.electron) {
     process.exitCode = result.status ?? 1
   } finally { rmSync(home, { recursive: true, force: true }) }
 } else {
-  const { app, BrowserWindow, screen } = require('electron')
+  const { app, BrowserWindow, nativeTheme, screen } = require('electron')
   assert.equal(realpathSync(process.env.HOME), __dirname)
   require('./out/main/index.js')
   app.whenReady().then(run).then(() => app.quit(), e => { console.error(e); app.exit(1) })
@@ -57,6 +57,30 @@ if (!process.versions.electron) {
     await action('codex', 'knotch', 'npm run check')
     await action('claude', 'design-system', 'npm run build')
     await action('codex', 'api', 'npm test')
+    if (process.platform === 'darwin') {
+      // Check the native cursor before the first click, without moving the real pointer.
+      const objc = require('koffi').load('/usr/lib/libobjc.A.dylib')
+      const cls = objc.func('void *objc_getClass(const char *)')('NSCursor')
+      const sel = objc.func('void *sel_registerName(const char *)')
+      const get = objc.func('objc_msgSend', 'void *', ['void *', 'void *'])
+      const cursor = name => get(cls, sel(name))
+      // AppKit can report the requested hand locally while the system still shows an arrow.
+      const image = name => get(get(cursor(name), sel('image')), sel('TIFFRepresentation'))
+      const equal = objc.func('objc_msgSend', 'bool', ['void *', 'void *', 'void *'])
+      const systemHand = () => equal(image('pointingHandCursor'), sel('isEqualToData:'), image('currentSystemCursor'))
+      const bounds = panel.getBounds(), outside = screen.getCursorScreenPoint
+      const x = Math.round(bounds.x + bounds.width / 2)
+      for (let pass = 0; pass < 2; pass++) {
+        screen.getCursorScreenPoint = () => ({ x, y: bounds.y + 12 })
+        await until(() => cursor('currentCursor') === cursor('pointingHandCursor'))
+        await wait(100)
+        await until(systemHand)
+        assert.equal(panel.isFocused(), false)
+        screen.getCursorScreenPoint = outside
+        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && !systemHand())
+      }
+      console.log('Verified first hover and re-entry without panel focus')
+    }
     await capture(panel, 'strip')
     await request({ ctl: ['expand'] })
     const inspect = js => panel.webContents.executeJavaScript(js)
@@ -66,6 +90,29 @@ if (!process.versions.electron) {
     const settingsWindow = () => BrowserWindow.getAllWindows().find(w => w !== panel)
     await until(settingsWindow)
     const settings = settingsWindow()
+    await until(() => settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
+    if (process.platform === 'darwin') {
+      const koffi = require('koffi')
+      const cg = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+      const cf = koffi.load('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+      const list = cg.func('void *CGWindowListCreate(uint32_t, uint32_t)')
+      const count = cf.func('long CFArrayGetCount(void *)')
+      const at = cf.func('void *CFArrayGetValueAtIndex(void *, long)')
+      const release = cf.func('void CFRelease(void *)')
+      const windowId = win => Number(win.getMediaSourceId().split(':')[1])
+      await until(() => {
+        const windows = list(1, 0)
+        try {
+          const ids = Array.from({ length: count(windows) }, (_, i) => Number(koffi.address(at(windows, i))))
+          const settingsIndex = ids.indexOf(windowId(settings)), notchIndex = ids.indexOf(windowId(panel))
+          return notchIndex >= 0 && settingsIndex > notchIndex
+        } finally { release(windows) }
+      })
+    }
+    settings.blur()
+    await until(() => !settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
+    settings.focus()
+    await until(() => settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
     const evaluate = js => settings.webContents.executeJavaScript(js)
     const has = text => evaluate('document.body.innerText.includes(' + JSON.stringify(text) + ')')
     await until(() => has('Language'))
@@ -77,11 +124,99 @@ if (!process.versions.electron) {
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 7"))
     assert.equal(await inspect("window.knotch.accounts({kind:'list'}).then(() => true, () => false)"), false)
     await request({ ctl: ['collapse'] })
+    await evaluate("document.querySelectorAll('nav button')[2].click()")
+    const pickColor = (label, color) => evaluate(`{
+      const picker = document.querySelector('input[aria-label="${label}"]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(picker, '${color}')
+      picker.dispatchEvent(new Event('input', { bubbles: true }))
+    }`)
+    const openPicker = 'input[aria-label="Open notch color"]'
+    const appearanceLayout = () => evaluate(`(() => {
+      const main = document.querySelector('main')
+      const controls = [...main.querySelectorAll('input, [role="switch"], select, h2')]
+      return [main.scrollHeight, ...controls.map(control => {
+        const { x, y, width, height } = control.getBoundingClientRect()
+        return [x, y, width, height]
+      })]
+    })()`)
+    assert.equal(await evaluate(`document.querySelector('input[aria-label="Closed notch color"]').value`), '#000000')
+    assert.equal(await evaluate(`document.querySelector('${openPicker}').disabled`), true)
+    const cursor = (run, selector) => run(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).cursor`)
+    assert.equal(await cursor(evaluate, 'input[aria-label="Closed notch color"]'), 'pointer')
+    assert.equal(await cursor(evaluate, openPicker), 'default')
+    assert.equal(await cursor(evaluate, 'input[type="range"]'), 'ew-resize')
+    assert.equal(await cursor(inspect, 'header [role="tab"]'), 'pointer')
+    const openRowOpacity = () => evaluate(`getComputedStyle(document.querySelector('${openPicker}').parentElement).opacity`)
+    assert.equal(await openRowOpacity(), '0.5')
+    const originalLayout = await appearanceLayout()
+    const themeColor = color => evaluate(`getComputedStyle(document.body).backgroundColor === '${color}'`)
+    const themeSource = nativeTheme.themeSource
+    try {
+      nativeTheme.themeSource = 'light'
+      await until(() => themeColor('rgb(246, 247, 250)'))
+      await capture(settings, 'appearance-light')
+      nativeTheme.themeSource = 'dark'
+      await until(() => themeColor('rgb(22, 22, 24)'))
+      assert.deepEqual(await appearanceLayout(), originalLayout)
+    } finally { nativeTheme.themeSource = themeSource }
+    await pickColor('Closed notch color', '#193549')
+    const notchHasColor = color => inspect(`{
+      const fills = [...document.querySelectorAll('.piece svg path')]
+      const rectangles = [...document.querySelectorAll('.piece')].filter(node => !node.firstChild && !node.style.boxShadow)
+      rectangles.length === 2 && fills.length === 6 &&
+        rectangles.every(node => getComputedStyle(node).backgroundColor === '${color}') &&
+        fills.every(node => getComputedStyle(node).fill === '${color}')
+    }`)
+    await until(() => notchHasColor('rgb(25, 53, 73)'))
+    await request({ ctl: ['expand'] })
+    await until(() => inspect("document.body.innerText.includes('design-system')"))
+    assert.equal(await notchHasColor('rgb(25, 53, 73)'), true)
+    await request({ ctl: ['collapse'] })
+    await evaluate(`document.querySelector('[aria-label="Use a different color when open"]').click()`)
+    await until(() => evaluate(`!document.querySelector('${openPicker}').disabled`))
+    assert.equal(await cursor(evaluate, openPicker), 'pointer')
+    assert.equal(await evaluate(`document.querySelector('${openPicker}').value`), '#193549')
+    assert.equal(await openRowOpacity(), '1')
+    assert.deepEqual(await appearanceLayout(), originalLayout)
+    await pickColor('Open notch color', '#ffffff')
+    await capture(settings, 'appearance')
+    assert.equal(await notchHasColor('rgb(25, 53, 73)'), true)
+
+    const colorTransitionRunning = () => inspect(`document.querySelector('.notch-theme').getAnimations()
+      .some(animation => animation.transitionProperty === '--notch-background' && animation.playState === 'running')`)
+    await request({ ctl: ['expand'] })
+    await until(colorTransitionRunning)
+    await until(() => notchHasColor('rgb(255, 255, 255)'))
+    assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer header')).color`), 'rgb(0, 0, 0)')
+    assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer .text-white')).color`), 'rgb(0, 0, 0)')
+    await request({ ctl: ['collapse'] })
+    await until(colorTransitionRunning)
+    await until(() => notchHasColor('rgb(25, 53, 73)'))
+    assert.equal(await inspect(`getComputedStyle(document.querySelector('.notch-theme')).color`), 'rgb(255, 255, 255)')
+    const toggleColors = () => evaluate(`document.querySelector('[aria-label="Use a different color when open"]').click()`)
+    await toggleColors()
+    await until(() => evaluate(`document.querySelector('${openPicker}').disabled`))
+    assert.equal(await evaluate(`document.querySelector('${openPicker}').value`), '#ffffff')
+    assert.equal(await openRowOpacity(), '0.5')
+    await request({ ctl: ['expand'] })
+    await until(() => inspect("document.body.innerText.includes('design-system')"))
+    assert.equal(await notchHasColor('rgb(25, 53, 73)'), true)
+    await toggleColors()
+    await until(() => notchHasColor('rgb(255, 255, 255)'))
+    assert.equal(await evaluate(`document.querySelector('${openPicker}').value`), '#ffffff')
+    await request({ ctl: ['collapse'] })
+    await evaluate("[...document.querySelectorAll('main button')].find(button => button.textContent === 'Restore defaults').click()")
+    await until(() => notchHasColor('rgb(0, 0, 0)'))
+    assert.equal(await evaluate(`document.querySelector('[aria-label="Use a different color when open"]').getAttribute('aria-checked')`), 'false')
+    assert.equal(await evaluate(`document.querySelector('${openPicker}').disabled`), true)
+    assert.deepEqual(await appearanceLayout(), originalLayout)
+    console.log('Verified live system theme changes, retained open color, transitions, restoring defaults and stable Appearance layout')
     await evaluate("window.knotch.setPrefs({agentUsage:true,agentProviders:['codex','claude','cursor']})")
     await evaluate("document.querySelectorAll('nav button')[1].click()")
     await until(() => has('Additional accounts'))
     await evaluate("const provider=document.querySelector('select[aria-label=Provider]'); provider.value='cursor'; provider.dispatchEvent(new Event('change',{bubbles:true}))")
     await until(() => evaluate("!!document.querySelector('input[type=password]')"))
+    assert.equal(await cursor(evaluate, 'input[type="password"]'), 'text')
     await capture(settings, 'accounts')
     await evaluate("window.knotch.setPrefs({agentUsage:false,agentProviders:['codex','claude']})")
     await evaluate("document.querySelectorAll('nav button')[0].click()")
@@ -111,5 +246,43 @@ if (!process.versions.electron) {
       assert.equal(await inspect("window.knotch.update('install').then(() => true, () => false)"), false)
     } finally { global.fetch = original }
     console.log('Verified English, Brazilian Portuguese, update status and restricted IPC')
+
+    if (process.env.KNOTCH_SCREENSHOTS) {
+      panel.webContents.setBackgroundThrottling(false)
+      settings.webContents.setBackgroundThrottling(false)
+      const tabs = ['Home', 'Music', 'Agents', 'System', 'Files', 'Calendar', 'Time', 'Clipboard', 'Shortcuts', 'Terminal']
+      const track = { id: 'sample', title: 'Sample track', artist: 'Sample artist', app: 'Music', playing: true, elapsed: 42,
+        duration: 180, rate: 1, at: Date.now(), control: true, skips: true }
+      const media = { available: true, sources: [track], main: track.id }
+      const calendar = { status: 'ready', reminders: [], events: [{ title: 'Design review', start: Date.now() + 3600000,
+        end: Date.now() + 5400000, allDay: false, color: '#6477d8' }] }
+      const tab = name => inspect(`document.querySelector('[role="tab"][aria-label="${name}"]').click()`)
+      await evaluate(`window.knotch.setPrefs({ language: 'en', tabs: ${JSON.stringify(tabs.map(name => name.toLowerCase()))}, home: ['agents', 'music'], separateNotchColors: false })`)
+      for (const [mode, background] of [['light', '#ffffff'], ['dark', '#000000']]) {
+        nativeTheme.themeSource = mode
+        await evaluate(`window.knotch.setPrefs({ notchColor: '${background}' })`)
+        for (const [index, name] of ['General', 'Agents', 'Appearance', 'Updates'].entries()) {
+          await evaluate(`document.querySelectorAll('nav button')[${index}].click()`)
+          await capture(settings, `review-settings-${mode}-${name.toLowerCase()}`)
+        }
+        await request({ ctl: ['collapse'] })
+        await capture(panel, `review-notch-${mode}-closed`)
+        await request({ ctl: ['expand'] })
+        await until(() => inspect(`document.querySelectorAll('header [role="tab"]').length === ${tabs.length}`))
+        for (const name of tabs) {
+          await tab(name)
+          await until(() => inspect(`document.querySelector('[role="tab"][aria-label="${name}"]').getAttribute('aria-selected') === 'true' && !document.querySelector('.panel-layer main > .leaving')`))
+          panel.webContents.send('patch', { widgets: { media, calendar } })
+          await capture(panel, `review-notch-${mode}-${name.toLowerCase()}`)
+        }
+        await tab('Home')
+        await until(() => inspect(`!![...document.querySelectorAll('footer button')].find(button => button.textContent === 'Customize')`))
+        await inspect(`[...document.querySelectorAll('footer button')].find(button => button.textContent === 'Customize').click()`)
+        await until(() => inspect(`!!document.querySelector('[role="group"][title="Drag to move"]')`))
+        panel.webContents.send('patch', { widgets: { media } })
+        await capture(panel, `review-notch-${mode}-home-editing`)
+        await inspect(`[...document.querySelectorAll('footer button')].find(button => button.textContent === 'Done editing').click()`)
+      }
+    }
   }
 }

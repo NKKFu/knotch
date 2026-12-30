@@ -17,9 +17,59 @@
 html, body, #root { height: 100%; }
 body { margin: 0; color: white; font-family: var(--font-sans); font-size: 12px; line-height: 1.3; -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
 body.overlay { background: transparent; overflow: hidden; }
-body.settings { background: #161618; color-scheme: dark; font-size: 13px; }
-button { cursor: default; }
+body.settings {
+  color-scheme: light dark;
+  --settings-background: light-dark(#f6f7fa, #161618);
+  --settings-sidebar: light-dark(#eef1f6, #111215);
+  --settings-card: light-dark(#fff, #1d1e22);
+  --color-white: light-dark(#20242c, #fff);
+  --color-secondary: light-dark(#535b6a, #a9a9ad);
+  --color-tertiary: light-dark(#626c7d, #8b8b90);
+  --color-fill: color-mix(in srgb, var(--color-white) 8%, transparent);
+  --color-fill-strong: color-mix(in srgb, var(--color-white) 16%, transparent);
+  --color-blue: light-dark(#2459ab, #5c9cff);
+  --color-yellow: light-dark(#805400, #ffc93d);
+  --color-green: light-dark(#187448, #4adb82);
+  --color-red: light-dark(#b52933, #ff615c);
+  background: var(--settings-background);
+  color: var(--color-white);
+  font-size: 13px;
+}
+.settings-scroll { scrollbar-gutter: stable; scroll-padding-top: 5.25rem; }
+.settings-tab { color: var(--color-secondary); }
+.settings-tab:hover { color: var(--color-white); background: var(--color-fill); }
+.settings-tab[aria-current='page'] { color: light-dark(#224c91, #d4e3ff); background: #5c9cff21; box-shadow: inset 0 0 0 1px #5c9cff2b; }
+.settings [role='switch'][aria-checked='true'] > span { background: contrast-color(var(--color-green)); }
+.settings-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.settings-swatch::-webkit-color-swatch { border: 1px solid var(--color-fill-strong); border-radius: 4px; }
+@layer base {
+  :where(button, select, input[type='color'], input[type='checkbox'], input[type='radio']):enabled,
+  :where(a[href]) { cursor: pointer; }
+  :where(input[type='range']):enabled { cursor: ew-resize; }
+  :where(input:not([type]), input[type='text'], input[type='search'], input[type='password'], textarea):enabled { cursor: text; }
+  :where(button, select, input, textarea):disabled { cursor: default; }
+}
 :focus-visible { outline: 2px solid var(--color-blue); outline-offset: 1px; }
+
+@property --notch-background {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #000;
+}
+
+.notch-theme {
+  --color-white: contrast-color(var(--notch-background));
+  --color-secondary: var(--notch-secondary);
+  --color-tertiary: var(--notch-tertiary);
+  --color-fill: color-mix(in srgb, var(--color-white) 8%, transparent);
+  --color-fill-strong: color-mix(in srgb, var(--color-white) 16%, transparent);
+  --color-blue: var(--notch-blue);
+  --color-green: var(--notch-green);
+  --color-yellow: var(--notch-yellow);
+  --color-red: var(--notch-red);
+  color: var(--color-white);
+  transition: --notch-background var(--notch-color-duration) var(--smooth);
+}
 
 .scroll { overflow-y: auto; scrollbar-width: none; }
 .scroll::-webkit-scrollbar { display: none; }
@@ -35,11 +85,11 @@ button { cursor: default; }
 
 /* Transitions instead of keyframes: reversing one halfway continues from where it is. */
 .emerge { transform-origin: top; transition: opacity calc(0.18s / var(--speed)) var(--smooth), scale calc(0.18s / var(--speed)) var(--smooth); }
-/* Content emerges from the notch, as in the native app: blur, scale and opacity anchored at the top. */
-.panel-layer { transform-origin: top; transition: opacity calc(0.3s / var(--speed)) var(--smooth), scale calc(0.3s / var(--speed)) var(--smooth), filter calc(0.3s / var(--speed)) var(--smooth); }
+/* Reveal the panel without a full-window blur pass. */
+.panel-layer { transform-origin: top; transition: opacity calc(.15s / var(--speed)) ease-out, scale calc(.21s / var(--speed)) var(--smooth); }
 .panel-layer[hidden] { display: none; }
-.panel-layer[inert] { visibility: hidden; opacity: 0; scale: 0.92; filter: blur(10px); transition: none; pointer-events: none; }
-@starting-style { .panel-layer { opacity: 0; scale: 0.92; filter: blur(10px); } }
+.panel-layer[inert] { visibility: hidden; opacity: 0; scale: .96; transition: none; pointer-events: none; }
+@starting-style { .panel-layer { opacity: 0; scale: .96; } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
 /* Content that takes the place of other content: both cross, the old one faster. */
@@ -69,14 +119,138 @@ button { cursor: default; }
   .ring-pulse, .spokes, .comet { animation-name: none; }
   .emerge, .emerge.leaving, .fade, .fade.leaving, .panel-layer { scale: none !important; translate: none !important; filter: none; transition: none; }
   .thumb, .reveal, .yield, .tint { transition: none; }
+  .notch-theme { transition: none; }
 }
 
 /* The original's thin bars: the filled part follows --fill. */
 .scrubber, .slider { appearance: none; background: transparent; margin: 0; }
 .scrubber { height: 14px; }
-.scrubber::-webkit-slider-runnable-track { height: 5px; border-radius: 9px; background: linear-gradient(to right, var(--accent, white) var(--fill), rgb(255 255 255 / 0.18) var(--fill)); }
+.scrubber::-webkit-slider-runnable-track { height: 5px; border-radius: 9px; background: linear-gradient(to right, var(--accent, var(--color-white)) var(--fill), var(--color-fill-strong) var(--fill)); }
 .scrubber:not(:disabled):hover::-webkit-slider-runnable-track { height: 8px; }
 .scrubber::-webkit-slider-thumb { appearance: none; width: 1px; height: 5px; opacity: 0; }
 .slider { height: 18px; }
-.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 9px; background: linear-gradient(to right, rgb(255 255 255 / 0.45) var(--fill), rgb(255 255 255 / 0.18) var(--fill)); }
-.slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 14px; margin-top: -5px; border-radius: 7px; background: white; }
+.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 9px; background: linear-gradient(to right, color-mix(in srgb, var(--color-white) 45%, transparent) var(--fill), var(--color-fill-strong) var(--fill)); }
+.slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 14px; margin-top: -5px; border-radius: 7px; background: var(--color-white); }
+
+.notch-anchor, .notch-frame { transform-origin: top center; }
+[data-floating] .panel-layer { transform-origin: var(--origin); }
+/* Blur the assembled silhouette. Scaling the panel's shadow down to strip
+   height also flattens its blur into two hard edges. */
+[data-floating]:not([data-near]) .notch-shell { filter: drop-shadow(0 4px 9px rgb(0 0 0 / .32)); }
+/* Start on release, even after a long preview. Keep the grip and contents still. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-landed] .notch-shell { animation: dock-land calc(510ms / var(--speed)) cubic-bezier(.25,.7,.35,1); }
+  [data-landed] .notch-base::after {
+    content: ""; position: absolute; inset: 48% 0 0; opacity: 0;
+    background: radial-gradient(ellipse at bottom, white, var(--color-accent) 32%, transparent 71%);
+    animation: dock-light calc(510ms / var(--speed)) ease-out;
+  }
+  .notch-theme:not([data-closed]) [data-landed] .notch-shell { --impact: 0; }
+  .notch-theme:not([data-closed]) [data-landed] .notch-base::after { visibility: hidden; }
+}
+@keyframes dock-land {
+  0%, 100% { transform: none; }
+  16% { transform: scale(calc(1 + .065 * var(--impact)), calc(1 - .09 * var(--impact))); }
+  39% { transform: scale(calc(1 - .018 * var(--impact)), calc(1 + .26 * var(--impact))); }
+  66% { transform: scale(calc(1 + .015 * var(--impact)), calc(1 - .035 * var(--impact))); }
+}
+@keyframes dock-light {
+  0% { opacity: 0; scale: .12 1; }
+  22% { opacity: .92; scale: .62 1; }
+  100% { opacity: 0; scale: 1 1; }
+}
+/* Stay at the destination, independent of the pill's translation and tilt. */
+.dock-guide {
+  position: absolute; left: 50%; top: 0; translate: -50% 0; pointer-events: none;
+  border: 1.5px solid color-mix(in srgb, var(--color-accent) 68%, white);
+  border-top: 0; border-radius: 0 0 12px 12px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--color-accent) 22%, transparent));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-accent) 28%, transparent);
+  opacity: calc(.56 + .44 * var(--proximity)); transform-origin: top center;
+  scale: calc(1.14 - .14 * var(--proximity)) calc(.94 + .18 * var(--proximity));
+  transition: opacity calc(.14s / var(--speed)), scale calc(.2s / var(--speed)) var(--smooth);
+}
+/* A single soft reflection follows the pill along the lower rim. */
+.dock-guide::after {
+  content: ""; position: absolute; bottom: -1px; left: 25%; width: 50%; height: 100%;
+  background: radial-gradient(ellipse at bottom, rgb(255 255 255 / .86), transparent 66%);
+  mask-image: linear-gradient(transparent 48%, black);
+  translate: calc(var(--direction) * 36%) 0;
+  transition: translate calc(.16s / var(--speed)) var(--smooth);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock-guide::after { animation: dock-breathe calc(1.25s / var(--speed)) ease-in-out infinite alternate; }
+}
+@keyframes dock-breathe {
+  from { opacity: .4; scale: .72 1; }
+  to { opacity: 1; scale: 1.22 1; }
+}
+.dock-guide[data-physical] { border-radius: 0 0 18px 18px; }
+.dock-guide[data-ready] { opacity: 0; scale: .92 .7; }
+@starting-style { .dock-guide { opacity: 0; scale: .92 .7; } }
+.notch-anchor[data-magnetic] { transition: translate calc(95ms / var(--speed)) ease-out; }
+/* Finish the join at the edge. A flare in midair looks like a torn corner. */
+.notch-flare svg { transform-origin: top; transition: scale calc(120ms / var(--speed)) var(--smooth) calc(90ms / var(--speed)); }
+[data-floating]:not([data-near]) .notch-flare svg { scale: 1 0; transition: none; }
+.notch-handle {
+  position: absolute; top: 0; left: 50%; translate: -50% 0; cursor: grab; touch-action: none;
+}
+.notch-handle:focus { outline: none; }
+.notch-theme[data-closed], .notch-theme[data-closed] .notch-handle { cursor: pointer; }
+.notch-theme[data-dragging], .notch-theme[data-dragging] .notch-handle, .notch-theme .notch-handle:active { cursor: grabbing; }
+.notch-handle[data-resting] span { visibility: hidden; }
+[data-near] + .notch-handle:not([aria-pressed=true]) span { opacity: 0; }
+/* Splitting the grip reveals the lock without displacing its hit target or the tabs. */
+.notch-handle span {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+  display: grid; place-items: center; width: 56px; height: 20px;
+  color: var(--color-white); opacity: .55; pointer-events: none;
+  transition: opacity .16s, color .16s;
+}
+.notch-handle[data-physical] span { top: calc(100% - 3px); }
+.notch-handle :is(i, svg) { grid-area: 1 / 1; }
+.notch-handle i {
+  width: 14px; height: 3px; background: currentColor; border-radius: 3px;
+  translate: -6px 0; transition: translate calc(.28s / var(--speed)) var(--smooth), opacity .18s;
+}
+.notch-handle i:last-child { translate: 6px 0; }
+.notch-handle svg {
+  transform-origin: center; opacity: 0; scale: .45; transition: translate calc(.23s / var(--speed)) var(--smooth), scale calc(.28s / var(--speed)) cubic-bezier(.2,1.5,.4,1), opacity .14s;
+}
+.notch-handle .shackle {
+  transform-origin: 6px 9px; transform: rotate(-24deg);
+  transition: transform calc(.14s / var(--speed)) cubic-bezier(.65,0,.32,1.45);
+}
+.notch-handle[data-icon] i { translate: -19px 0; opacity: .55; }
+.notch-handle[data-icon] i:last-child { translate: 19px 0; }
+.notch-handle[data-icon] svg { scale: 1; opacity: 1; }
+.notch-handle[data-icon] span { opacity: .82; }
+.notch-anchor[data-preview] .notch-handle[data-physical] svg { transition-delay: 0s, 85ms, 85ms; }
+.notch-handle[aria-pressed=true] svg { pointer-events: auto; cursor: inherit; }
+.notch-handle[data-physical][aria-pressed=true] i:first-child { translate: -6px 0; }
+.notch-handle[data-physical][aria-pressed=true] i:last-child { translate: 6px 0; }
+.notch-handle[aria-pressed=true] .shackle { transform: rotate(0deg); }
+.notch-handle[aria-pressed=true] span, .notch-handle:hover span, [data-moving] + .notch-handle span {
+  opacity: 1; color: var(--color-accent);
+}
+.notch-handle:focus-visible span {
+  visibility: visible; opacity: 1; color: var(--color-accent);
+  filter: drop-shadow(0 0 4px currentColor);
+}
+.notch-handle:hover svg { scale: 1.1; }
+.notch-handle:active svg { scale: .9; }
+@starting-style {
+  .notch-handle[data-icon] svg { scale: .45; opacity: 0; }
+  .notch-handle[data-icon] i:first-child { translate: -6px 0; }
+  .notch-handle[data-icon] i:last-child { translate: 6px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-guide:not([data-ready]) { scale: 1; }
+  .dock-guide::after { translate: none; }
+  .dock-guide, .dock-guide::after, .notch-anchor[data-magnetic], .notch-flare svg, .notch-handle * { transition: none !important; }
+}
+[data-floating] .panel-layer > div {
+  max-height: calc(var(--panel-height) - var(--panel-inset));
+}
+[data-floating]:not([data-up]) .panel-layer { top: var(--panel-inset); }
+[data-up] .panel-layer > div > [role=separator][aria-orientation=horizontal] { top: 0; bottom: auto; }

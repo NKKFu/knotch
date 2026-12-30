@@ -1,11 +1,11 @@
-import { NOTICE_TINT } from '@shared/tint'
+import { NOTICE_TINT, TINT } from '@shared/tint'
 import type { Notice } from '@shared/types'
 import { ProviderIcon, Symbol } from './parts'
 import { SF } from './widgets/Widgets'
 
 const NOTICE_SYMBOL = { done: 'check', waiting: 'hand', error: 'alert' } as const
-const INDICATOR_TINT: Record<string, string> = { white: '#ffffff', green: '#4adb82', yellow: '#ffc93d', blue: '#5c9cff', orange: '#ff9e45', red: '#ff615c' }
-export const tintOf = (n: Notice) => n.style === 'track' ? '#ffffff' : n.style ? INDICATOR_TINT[n.tint ?? ''] ?? '#ffffff' : NOTICE_TINT[n.kind]
+const INDICATOR_TINT: Record<string, string> = TINT
+export const tintOf = (n: Notice) => n.style === 'track' ? 'var(--color-white)' : n.style ? INDICATOR_TINT[n.tint ?? ''] ?? 'var(--color-white)' : NOTICE_TINT[n.kind]
 
 /** The size of an agent's icon in the same line. */
 export function NoticeIcon({ notice: n }: { notice: Notice }) {

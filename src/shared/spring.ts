@@ -44,10 +44,9 @@ export function knots(at: (progress: number) => number[], steps: number, toleran
 /** Spring response in seconds, scaled by the user's motion preference. */
 export function opening(prefs: Pick<Prefs, 'motion' | 'animationSpeed'>): Spring {
   const s = Math.max(0.25, prefs.animationSpeed)
-  // The values of the native (Swift) app.
-  if (prefs.motion === 'calm') return { response: 0.46 / s, damping: 1 }
-  if (prefs.motion === 'lively') return { response: 0.44 / s, damping: 0.66 }
-  return { response: 0.42 / s, damping: 0.8 }
+  if (prefs.motion === 'calm') return { response: 0.35 / s, damping: 1 }
+  if (prefs.motion === 'lively') return { response: 0.36 / s, damping: 0.66 }
+  return { response: 0.355 / s, damping: 0.76 }
 }
 /** No oscillation when closing: the shape has to land exactly on the physical notch. */
-export const closing = (prefs: Pick<Prefs, 'animationSpeed'>): Spring => ({ response: 0.36 / Math.max(0.25, prefs.animationSpeed), damping: 1 })
+export const closing = (prefs: Pick<Prefs, 'animationSpeed'>): Spring => ({ response: 0.32 / Math.max(0.25, prefs.animationSpeed), damping: 1 })

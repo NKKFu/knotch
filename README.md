@@ -47,6 +47,8 @@ Your OS may warn you or block launch. You can also [build from source](#run-from
 2. Choose **AI agents** and enable the providers you use. Start a coding session. Tools with local tracking appear as they write session data.
 3. To answer requests from Knotch, review and connect the hook or plugin for a supported tool. You can always answer in the original tool.
 
+With the panel open, drag the center grip to float Knotch anywhere on your displays. Drag the closed strip again to adjust its position. Drag the grip into the menu bar at the top center of the selected display. When the strip widens into the edge and takes on your accent color, release to dock. Click the grip to lock Knotch closed. You can still drag the locked strip. Click the padlock or center grip to reopen it. The padlock stays centered unless Knotch is docked around a physical camera cutout, where it moves to the right. Knotch remembers the position across restarts. Choose **Reset Knotch position** from the menu bar or tray to return it to the selected display. To start Knotch when you sign in, enable **Settings → General → Open at login**.
+
 **Prefere português?** Em **Settings → General → Language**, escolha **Português (Brasil)**. A interface muda na hora. Para verificar a versão instalada, abra **Atualizações**.
 
 ### Reducing background work

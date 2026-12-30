@@ -11,6 +11,7 @@ import { enteredFromSide, fromVector, isInside, lengthsOf, metricsFrom, piecesOf
 import { agentStrip, phaseOf, stripSelector, wingOf } from '../src/shared/phase'
 import { afterRest, REST } from '../src/shared/rest'
 import { closing, evaluate, knots, opening, settling } from '../src/shared/spring'
+import { notchBackground, notchTextColors, readableTint } from '../src/shared/tint'
 import type { AgentSession } from '../src/shared/types'
 
 const notch = metricsFrom({ width: 185, height: 32 }, 33), pill = metricsFrom(null, 0), prefs = defaults('darwin')
@@ -88,21 +89,38 @@ describe('preferences', () => {
   it('drops the first format\'s default delays, but keeps what was chosen', () => {
     const folder = mkdtempSync(join(tmpdir(), 'knotch-')), file = new PrefsFile(folder)
     writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ hoverDelay: 0.14, collapseDelay: 1, expandedHeight: 304 }))
-    expect(file.load('darwin')).toMatchObject({ hoverDelay: prefs.hoverDelay, collapseDelay: 1, expandedHeight: 304 })
+    expect(file.load('darwin')).toMatchObject({ hoverDelay: prefs.hoverDelay, collapseDelay: 1, expandedHeight: 304, notchColor: '#000000' })
     writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ format: 2, agentProviders: ['codex'] }))
     expect(file.load('darwin').agentProviders).toEqual(['codex', 'antigravity', 'opencode', 'cursor', 'gemini'])
     file.save({ ...prefs, agentProviders: ['codex'] })
     expect(file.load('darwin').agentProviders).toEqual(['codex'])
     writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ format: 3, hoverDelay: 0.04, collapseDelay: 0.3 }))
     expect(file.load('darwin')).toMatchObject({ hoverDelay: 0, collapseDelay: 0.3 })
-    file.save({ ...prefs, hoverDelay: 0.14 })
-    expect(file.load('darwin').hoverDelay).toBe(0.14)
+    file.save({ ...prefs, hoverDelay: 0.14, notchColor: '#193549' })
+    expect(file.load('darwin')).toMatchObject({ hoverDelay: 0.14, notchColor: '#193549', openNotchColor: null })
+    writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ format: 5, notchColor: '#193549', openNotchColor: '#ffffff' }))
+    const separate = file.load('darwin')
+    expect(separate).toMatchObject({ notchColor: '#193549', openNotchColor: '#ffffff', separateNotchColors: true })
+    expect(merge(separate, { openNotchColor: 'white' }).openNotchColor).toBe('#ffffff')
+    expect(merge(separate, { openNotchColor: null }).openNotchColor).toBeNull()
+    file.save(merge(separate, { separateNotchColors: false }))
+    const shared = file.load('darwin')
+    expect(shared).toMatchObject({ openNotchColor: '#ffffff', separateNotchColors: false })
+    expect(notchBackground(shared, true)).toBe('#193549')
+    expect(notchBackground(merge(shared, { separateNotchColors: true }), true)).toBe('#ffffff')
   })
   it('ignores damaged values and unknown keys', () => {
-    const p = merge(prefs, { hoverDelay: 'x', expandedWidth: 99999, agentProviders: ['claude', 'nope'], sounds: false, extra: 1, animationSpeed: NaN })
-    expect(p).toMatchObject({ hoverDelay: prefs.hoverDelay, expandedWidth: 1000, agentProviders: ['claude'], sounds: false, animationSpeed: 1 })
+    const p = merge(prefs, { hoverDelay: 'x', expandedWidth: 99999, agentProviders: ['claude', 'nope'], sounds: false, extra: 1, animationSpeed: NaN, notchColor: '#19354980' })
+    expect(p).toMatchObject({ hoverDelay: prefs.hoverDelay, expandedWidth: 1000, agentProviders: ['claude'], sounds: false, animationSpeed: 1, notchColor: '#000000' })
     expect(p).not.toHaveProperty('extra')
   })
+})
+
+it('keeps readable tints and adjusts low-contrast text on light and dark notch backgrounds', () => {
+  expect(readableTint('#5c9cff', '#000000')).toBe('#5c9cff')
+  expect(readableTint('#ffffff', '#ffffff')).toBe('#757575')
+  expect(readableTint('#000000', '#000000')).toBe('#757575')
+  expect(notchTextColors('#ffffff')).toEqual({ secondary: '#4d4d4d', tertiary: '#767676' })
 })
 
 it('notices wait in line, and the same key updates in place', () => {
@@ -153,6 +171,19 @@ describe('the pieces of the silhouette', () => {
       expect(few.length).toBeLessThan(refreshes / 2)
       expect(strays(few)).toBeLessThan(0.25)
       expect(strays(few)).toBeLessThan(strays(Array.from({ length: refreshes + 1 }, (_, i) => i / refreshes)))
+    }
+  })
+  it('flattens the upper corners before growing the shoulders and reverses without a seam', () => {
+    const shape = shapeFor('live', notch, 72, prefs)
+    const attached = toVector(shape), floating = toVector({ ...shape, floating: true })
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20
+      const p = piecesOf(fromVector(attached.map((v, j) => v + t * (floating[j]! - v))))
+      const upper = read(p.leftUpper), flare = read(p.leftFlare)
+      expect(upper.sy < 0).toBe(t > .5)
+      expect(flare.sy > 0).toBe(t < .5)
+      expect(upper.y + upper.sy * 64).toBeCloseTo(0, 1)
+      expect(read(p.body).y).toBeLessThanOrEqual(upper.y)
     }
   })
   it('vanish with the shape', () => expect(JSON.stringify(piecesOf({ width: 176, height: 0, top: 0, bottom: 0 }))).not.toMatch(/NaN|Infinity/))

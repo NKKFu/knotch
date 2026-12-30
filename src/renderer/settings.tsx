@@ -1,8 +1,9 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { createRoot } from 'react-dom/client'
 import { defaults } from '@shared/defaults'
 import { acceleratorOf, HOTKEYS } from '@shared/hotkey'
-import { Bot, Check, ChevronDown, Download, Minus, Palette, SlidersHorizontal } from 'lucide-react'
+import { Bot, Check, ChevronDown, Download, LogOut, Minus, Palette, SlidersHorizontal } from 'lucide-react'
 import { ACCOUNT_PROVIDERS, type Account, type AccountAction, type AccountProvider, PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
 import { TAB_TITLES, tabsFor, type TabId } from '@shared/widgets'
 import './style.css'
@@ -20,32 +21,48 @@ function SettingsWindow() {
   const { title, view: View } = PANES[pane], version = useKnotch(s => s.version)
   return (
     <div className="flex h-full">
-      <nav className="flex w-[182px] shrink-0 flex-col gap-0.5 border-r border-white/8 bg-white/3 p-3">
-        {(Object.keys(PANES) as Pane[]).map(p => {
-          const { title, icon: Icon } = PANES[p]
-          return <button key={p} type="button" aria-current={p === pane ? 'page' : undefined} onClick={() => setPane(p)} className={`tint flex h-8 items-center gap-2 rounded-lg px-2.5 text-left ${p === pane ? 'bg-fill-strong font-medium' : 'text-secondary hover:bg-fill'}`}><Icon size={15} />{t(title)}</button>
-        })}
-        <span className="flex-1" />
-        <span className="px-2.5 text-[11px] text-tertiary">Knotch Desktop {version}</span>
-        <button type="button" onClick={() => send({ type: 'quit' })} className="tint h-8 rounded-lg px-2.5 text-left text-secondary hover:bg-fill">{t('Quit Knotch')}</button>
-      </nav>
-      <main key={pane} className="fade flex-1 overflow-y-auto p-6"><h1 className="mb-4 text-lg font-semibold">{t(title)}</h1><View /></main>
+      <aside className="flex w-[174px] shrink-0 flex-col border-r border-white/8 bg-(--settings-sidebar) px-3 py-4">
+        <div className="px-3 pt-1 pb-6"><p className="text-[14px] font-semibold">Knotch Desktop</p><p className="mt-1 text-[11px] text-secondary tabular-nums">{version}</p></div>
+        <nav aria-label={t('Knotch Settings')} className="flex flex-col gap-1">
+          {(Object.keys(PANES) as Pane[]).map(p => {
+            const { title, icon: Icon } = PANES[p]
+            return <button key={p} type="button" aria-current={p === pane ? 'page' : undefined} onClick={() => setPane(p)} className="settings-tab tint flex min-h-10 items-center gap-2.5 rounded-lg px-3 text-left font-medium"><Icon aria-hidden size={17} />{t(title)}</button>
+          })}
+        </nav>
+        <div className="mt-auto border-t border-white/8 pt-3">
+          <button type="button" onClick={() => send({ type: 'quit' })} className="tint flex min-h-9 w-full items-center gap-2.5 rounded-lg px-3 text-left text-secondary hover:bg-fill hover:text-white"><LogOut aria-hidden size={16} />{t('Quit Knotch')}</button>
+        </div>
+      </aside>
+      <main key={pane} className="settings-scroll min-w-0 flex-1 overflow-y-auto">
+        <header className="sticky top-0 z-10 border-b border-white/8 bg-(--settings-background)/95 backdrop-blur-md">
+          <h1 className="mx-auto max-w-[700px] px-6 py-5 text-2xl font-semibold tracking-tight">{t(title)}</h1>
+        </header>
+        <div className="mx-auto max-w-[700px] px-6 pt-5 pb-2"><View /></div>
+      </main>
     </div>
   )
 }
 
 // MARK: Rows
 
+const CARD = 'rounded-xl border border-white/9 bg-(--settings-card)'
+
 /** `keys`: the settings inside, to offer their defaults once any of them changes. */
 function Group({ title, keys = [], children }: { title?: string; keys?: (keyof Prefs)[]; children: ReactNode }) {
   const t = useText()
   const prefs = useKnotch(s => s.prefs), original = defaults(useKnotch(s => s.platform)), changed = keys.filter(k => String(prefs[k]) !== String(original[k]))
   const restore = () => void save(Object.fromEntries(changed.map(k => [k, original[k]])))
-  return <section className="mb-5">{title && <h2 className="mb-1.5 flex h-4 items-center justify-between text-[12px] font-medium text-secondary">{t(title)}{changed.length > 0 && <button type="button" onClick={restore} className="rounded text-blue hover:underline">{t('Restore defaults')}</button>}</h2>}<div className="divide-y divide-white/8 rounded-xl bg-white/5">{children}</div></section>
+  return <section className="mb-6">
+    {title && <div className="mb-2 flex min-h-7 items-center justify-between gap-3 px-1">
+      <h2 className="text-sm font-semibold">{t(title)}</h2>
+      {keys.length > 0 && <button type="button" onClick={restore} className={`shrink-0 rounded px-2 py-1 text-[11px] text-blue hover:bg-blue/10 ${changed.length ? '' : 'invisible'}`}>{t('Restore defaults')}</button>}
+    </div>}
+    <div className={`${CARD} divide-y divide-white/8`}>{children}</div>
+  </section>
 }
-function Item({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
+function Item({ label, note, disabled, children }: { label: string; note?: string; disabled?: boolean; children: ReactNode }) {
   const t = useText()
-  return <div className="flex min-h-11 items-center gap-4 px-3.5 py-2"><span className="min-w-0 flex-1 wrap-anywhere">{t(label)}{note && <span className="block text-[11.5px] text-secondary">{t(note)}</span>}</span>{children}</div>
+  return <div aria-disabled={disabled || undefined} className="flex min-h-12 items-center gap-3 px-4 py-2.5 aria-disabled:opacity-50"><div className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{t(label)}</span>{note && <p className="mt-0.5 text-[11.5px] leading-snug text-secondary">{t(note)}</p>}</div>{children}</div>
 }
 type Keys<T> = { [K in keyof Prefs]: Prefs[K] extends T ? K : never }[keyof Prefs]
 const save = (patch: Partial<Prefs>) => window.knotch.setPrefs(patch)
@@ -83,14 +100,14 @@ function Indicators() {
 function Range({ k, label, min, max, step, show }: { k: Keys<number>; label: string; min: number; max: number; step: number; show: (v: number) => string }) {
   const t = useText()
   const value = useKnotch(s => s.prefs[k])
-  return <Item label={label}><input type="range" aria-label={t(label)} aria-valuetext={show(value)} min={min} max={max} step={step} value={value} onChange={e => void save({ [k]: Number(e.target.value) })} className="w-40 accent-blue" /><span className="w-16 text-right text-secondary tabular-nums">{show(value)}</span></Item>
+  return <Item label={label}><input type="range" aria-label={t(label)} aria-valuetext={show(value)} min={min} max={max} step={step} value={value} onChange={e => void save({ [k]: Number(e.target.value) })} className="w-36 min-w-16 accent-blue" /><span className="min-w-14 shrink-0 rounded-md bg-white/6 px-1.5 py-1 text-center text-[11px] text-secondary tabular-nums">{show(value)}</span></Item>
 }
 function Select({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
   const t = useText()
   return (
     <span className="relative">
-      <select aria-label={t(label)} value={value} onChange={e => onChange(e.target.value)} className="h-7 max-w-60 appearance-none truncate rounded-md bg-white/12 pr-7 pl-2.5 hover:bg-white/18">{children}</select>
-      <ChevronDown aria-hidden size={13} className="pointer-events-none absolute top-[7.5px] right-2 text-secondary" />
+      <select aria-label={t(label)} value={value} onChange={e => onChange(e.target.value)} className="h-8 max-w-52 appearance-none truncate rounded-lg border border-white/10 bg-white/6 pr-8 pl-2.5 hover:bg-white/10">{children}</select>
+      <ChevronDown aria-hidden size={14} className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-secondary" />
     </span>
   )
 }
@@ -107,9 +124,7 @@ function General() {
   useEffect(() => { void window.knotch.displays().then(setDisplays) }, [])
   return (
     <>
-      <Tabs />
-      <Indicators />
-      <Group>
+      <Group title="App and display">
         <Choice k="language" label="Language" options={[['en', 'English'], ['pt-BR', 'Português (Brasil)']]} />
         <Toggle k="launchAtLogin" label="Open at login" />
         <Choice k="display" label="Display" options={[['builtIn', 'Built-in, or the main one'], ['primary', 'Main'], ...displays.map((d): [string, string] => [d.id, d.label])]} />
@@ -119,6 +134,8 @@ function General() {
         {platform === 'darwin' && <Choice k="inFullscreen" label="Over full-screen apps" options={[['show', 'Keep Knotch'], ['hide', 'Hide Knotch']]} />}
         <Toggle k="activityBelow" label="Show activity under the notch" note="Keeps the menu bar free." />
       </Group>
+      <Tabs />
+      <Indicators />
       <Group title="Opening" keys={['trigger', 'hoverMargin', 'hoverDelay', 'collapseDelay', ...HOTKEYS]}>
         <Choice k="trigger" label="Open with" options={[['hover', 'Hover'], ['click', 'Click'], ['swipe', 'Swipe down only']]} />
         <Range k="hoverMargin" label="Cursor margin" min={0} max={24} step={2} show={v => `${v} pt`} />
@@ -289,7 +306,7 @@ function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) 
     : { missing: 'Not found on this computer', notInstalled: logs ? 'Following through local logs' : 'Not connected', installed: 'Connected', outdated: 'Needs an update' }[info.status.state]
   const apply = async (connect: boolean) => { setProblem(await window.knotch.setHook(provider, connect)); setReview(false); reload() }
   return (
-    <section className="mb-3 rounded-xl bg-white/5 p-3.5">
+    <section className={`${CARD} mb-3 p-4`}>
       <div className="flex items-center gap-3">
         <span className={state === 'missing' ? 'opacity-45' : ''}><ProviderIcon provider={provider} size={26} /></span>
         <span className="flex-1"><strong className="font-medium">{title}</strong><span className={`block text-[11.5px] ${state === 'installed' ? 'text-green' : state === 'outdated' || state === 'blocked' ? 'text-yellow' : 'text-secondary'}`}>{t(status)}</span></span>
@@ -314,7 +331,7 @@ function ToolSettings({ info, reload }: { info: HookInfo; reload: () => void }) 
         <div className="fade card mt-3">
           <p className="text-secondary">{provider === 'opencode' ? <>{t('This plugin is saved as')} <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. {t('Disconnecting deletes only that file.')}</>
             : <>{t('This is added to')} <code className="font-mono text-[11.5px] text-white select-text">{info.file}</code>. {t('Your own entries stay as they are, and a copy of the file is saved first.')}</>}</p>
-          <pre className="my-2 max-h-44 overflow-auto rounded-lg bg-black/40 p-2.5 font-mono text-[11px] select-text">{info.addition}</pre>
+          <pre className="my-2 max-h-44 overflow-auto rounded-lg bg-fill p-2.5 font-mono text-[11px] select-text">{info.addition}</pre>
           <div className="flex justify-end gap-2"><Pill onClick={() => setReview(false)}>Cancel</Pill><Pill kind="allow" onClick={() => void apply(true)}>Connect</Pill></div>
         </div>
       )}
@@ -345,7 +362,7 @@ function Updates() {
         ? 'Check GitHub after launch and every six hours. Sparkle downloads and verifies updates. Restart only with your permission.'
         : 'Check GitHub after launch and every six hours. Download supported updates automatically. Restart only with your permission.'} />
     </Group>
-    <section className="rounded-xl bg-white/5 p-4">
+    <section className={`${CARD} p-4`}>
       <div role="status" className="mb-3">
         {update?.version && <strong className="mb-1 block">Knotch Desktop {update.version}</strong>}
         <p className={status === 'failed' ? 'text-yellow' : 'text-secondary'}>{t(message)} {status === 'downloading' && update?.percent + '%'}</p>
@@ -359,19 +376,33 @@ function Updates() {
   </>
 }
 
-function Accent() {
-  const value = useKnotch(s => s.prefs.accentColor), t = useText()
-  return <Item label="Accent color"><input type="color" aria-label={t('Accent color')} value={value} onChange={e => void save({ accentColor: e.target.value })} className="h-7 w-12 rounded bg-transparent" /></Item>
+function ColorPicker({ k, label, disabled }: { k: 'notchColor' | 'openNotchColor' | 'accentColor'; label: string; disabled?: boolean }) {
+  const value = useKnotch(s => s.prefs[k] ?? s.prefs.notchColor), t = useText()
+  return <Item label={label} disabled={disabled}>
+    <span aria-hidden className="font-mono text-[11px] text-secondary uppercase">{value}</span>
+    <input type="color" aria-label={t(label)} value={value} disabled={disabled} onChange={e => void save({ [k]: e.target.value })} className="settings-swatch h-7 w-10 shrink-0 rounded-lg border border-white/14 bg-transparent p-1" />
+  </Item>
 }
 function Appearance() {
+  const { openNotchColor, notchColor, separateNotchColors } = useKnotch(useShallow(s => ({ openNotchColor: s.prefs.openNotchColor, notchColor: s.prefs.notchColor, separateNotchColors: s.prefs.separateNotchColors })))
+  const t = useText(), different = 'Use a different color when open'
+  const toggleColors = (on: boolean) => void save(on && openNotchColor === null
+    ? { separateNotchColors: true, openNotchColor: notchColor }
+    : { separateNotchColors: on })
   return (
     <>
-      <Group title="Panel size" keys={['expandedWidth', 'expandedHeight']}><Range k="expandedWidth" label="Width" min={480} max={1000} step={10} show={v => `${v} pt`} /><Range k="expandedHeight" label="Height" min={200} max={480} step={4} show={v => `${v} pt`} /></Group>
-      <Group title="Look" keys={['cornerRadius', 'topRadius', 'accentColor', 'artworkTint']}>
+      <Group title="Look" keys={['notchColor', 'separateNotchColors', 'openNotchColor', 'accentColor', 'artworkTint']}>
+        <ColorPicker k="notchColor" label="Closed notch color" />
+        <Item label={different}><Switch label={t(different)} on={separateNotchColors} onChange={toggleColors} /></Item>
+        <ColorPicker k="openNotchColor" label="Open notch color" disabled={!separateNotchColors} />
+        <ColorPicker k="accentColor" label="Accent color" />
+        <Toggle k="artworkTint" label="Music takes its color from the cover" />
+      </Group>
+      <Group title="Panel size and shape" keys={['expandedWidth', 'expandedHeight', 'cornerRadius', 'topRadius']}>
+        <Range k="expandedWidth" label="Width" min={480} max={1000} step={10} show={v => `${v} pt`} />
+        <Range k="expandedHeight" label="Height" min={200} max={480} step={4} show={v => `${v} pt`} />
         <Range k="cornerRadius" label="Corner radius" min={10} max={40} step={1} show={v => `${v} pt`} />
         <Range k="topRadius" label="Top curve" min={0} max={20} step={1} show={v => `${v} pt`} />
-        <Accent />
-        <Toggle k="artworkTint" label="Music takes its color from the cover" />
       </Group>
       <Group title="Motion" keys={['motion', 'animationSpeed']}><Choice k="motion" label="Style" options={[['calm', 'Calm'], ['natural', 'Natural'], ['lively', 'Lively']]} /><Range k="animationSpeed" label="Speed" min={0.5} max={2} step={0.1} show={v => `${v.toFixed(1)}×`} /></Group>
     </>

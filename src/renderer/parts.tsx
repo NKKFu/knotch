@@ -83,8 +83,8 @@ export const StatusOrb = memo(function StatusOrb({ status, provider, size }: { s
       <Swap id={moving ? status : ''} linger={LINGER} className="fade absolute inset-0">{moving && <Comet size={size} line={line} color={color} dash={status === 'processing' ? 50 : 30} seconds={status === 'working' ? 1.3 : 2.2} />}</Swap>
       <Swap id={mark ? status : ''} linger={LINGER} className="fade pop absolute" style={{ width: badge, height: badge, right: -1.5, bottom: -1.5 }}>{mark && (
         <svg viewBox="0 0 1 1" className="block size-full overflow-visible">
-          <circle cx=".5" cy=".5" r=".5" fill={color} stroke="black" strokeWidth={1.5 / badge} />
-          <path d={mark} fill="none" stroke="black" strokeWidth=".15" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx=".5" cy=".5" r=".5" fill={color} stroke="var(--notch-background)" strokeWidth={1.5 / badge} />
+          <path d={mark} fill="none" stroke={`contrast-color(${color})`} strokeWidth=".15" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       )}</Swap>
     </span>
@@ -188,7 +188,7 @@ export function IconButton({ label, onClick, symbol, size, tint = 'text-secondar
   const t = useText()
   return <button type="button" aria-label={t(label)} title={t(label)} onClick={e => { e.stopPropagation(); onClick() }} className={`press grid shrink-0 place-items-center rounded-full hover:bg-fill-strong ${tint}`} style={{ width: size * 2.1, height: size * 2.1 }}><Symbol name={symbol} size={size} /></button>
 }
-const PILL = { plain: 'bg-white/10 hover:bg-white/18', deny: 'bg-white/10 text-red hover:bg-white/18', allow: 'bg-green/90 text-black hover:bg-green' }
+const PILL = { plain: 'bg-white/10 hover:bg-white/18', deny: 'bg-white/10 text-red hover:bg-white/18', allow: 'bg-green text-[color:contrast-color(var(--color-green))] hover:opacity-90' }
 export function Pill({ onClick, children, kind = 'plain', disabled }: { onClick: () => void; children: ReactNode; kind?: keyof typeof PILL; disabled?: boolean }) {
   const t = useText()
   return <button type="button" disabled={disabled} onClick={onClick} className={`press h-[25px] shrink-0 rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-40 ${PILL[kind]}`}>{typeof children === 'string' ? t(children) : children}</button>

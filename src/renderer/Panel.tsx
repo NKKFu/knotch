@@ -51,10 +51,10 @@ export const Panel = memo(function Panel() {
         <Indicator />
         <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
           className={`press group flex h-5 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
-          {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full bg-white transition-transform duration-200 ${pinned ? 'translate-x-2' : ''}`} /></span>
+          {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full transition-transform duration-200 ${pinned ? 'translate-x-2 bg-[contrast-color(var(--color-green))]' : 'bg-white'}`} /></span>
         </button>
         {tab === 'home' && homeTabs(prefs).length > 0 && <button type="button" aria-pressed={editing} onClick={() => send({ type: 'editHome', on: !editing })}
-          className={`press absolute right-[18px] flex h-5 items-center gap-1.5 ${editing ? 'rounded-full bg-accent px-2.5 font-semibold text-black' : 'text-secondary hover:text-white'}`}>
+          className={`press absolute right-[18px] flex h-5 items-center gap-1.5 ${editing ? 'rounded-full bg-accent px-2.5 font-semibold text-[color:contrast-color(var(--color-accent))]' : 'text-secondary hover:text-white'}`}>
           {!editing && <SF name="slider.horizontal.3" size={9} />}{t(editing ? 'Done editing' : 'Customize')}</button>}
       </footer>
       <Grip edge="left" /><Grip edge="right" /><Grip edge="bottom" />

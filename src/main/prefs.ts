@@ -15,11 +15,23 @@ export function merge(base: Prefs, patch: unknown): Prefs {
   const next = { ...base } as Record<string, unknown>
   for (const [key, value] of Object.entries(patch)) {
     if (!Object.hasOwn(next, key)) continue
+    if (key === 'position') {
+      if (value === null) next[key] = null
+      else if (typeof value === 'object') {
+        const { display, x, y } = value
+        if (Number.isSafeInteger(display) && Number.isFinite(x) && x >= 0 && x <= 1 && Number.isFinite(y) && y >= 0 && y <= 1)
+          next[key] = { display, x, y }
+      }
+      continue
+    }
     if (key === 'language' && value !== 'en' && value !== 'pt-BR') continue
     if (key === 'motion' && !['calm', 'natural', 'lively'].includes(value)) continue
     if (key === 'trigger' && !['hover', 'click', 'swipe'].includes(value)) continue
     if (key === 'inFullscreen' && !['show', 'hide'].includes(value)) continue
-    if (key === 'accentColor' && !/^#[0-9a-f]{6}$/i.test(String(value))) continue
+    if (key === 'accentColor' || key === 'notchColor' || key === 'openNotchColor') {
+      if ((key === 'openNotchColor' && value === null) || (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value))) next[key] = value
+      continue
+    }
     const current = next[key]
     if (current === undefined || typeof value !== typeof current || Array.isArray(value) !== Array.isArray(current)) continue
     const range = RANGES[key as keyof Prefs]
@@ -58,6 +70,8 @@ export class PrefsFile {
     // The Home tab came later and starts turned on.
     if (format < 5 && Array.isArray(saved?.['tabs'])) saved['tabs'] = ['home', ...saved['tabs'] as unknown[]]
     const prefs = merge(defaults(platform), saved), works = tabsFor(platform) as string[]
+    // Earlier versions used the presence of an open color as the switch.
+    if (saved?.['separateNotchColors'] === undefined) prefs.separateNotchColors = prefs.openNotchColor !== null
     return { ...prefs, tabs: prefs.tabs.filter(t => works.includes(t)), home: prefs.home.filter(t => works.includes(t)) }
   }
   schedule(prefs: Prefs): void {

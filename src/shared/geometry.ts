@@ -1,9 +1,12 @@
-import type { Metrics, Notice, Phase, Prefs } from './types'
+import type { Metrics, Notice, Phase, Prefs, Snapshot } from './types'
 
 /** Silhouette parameters, in points. `top` is the radius of the inverted curves that join the edge of the screen. */
-export interface Shape { width: number; height: number; top: number; bottom: number }
-export const toVector = (s: Shape): number[] => [s.width, s.height, s.top, s.bottom]
-export const fromVector = (v: number[]): Shape => ({ width: v[0]!, height: v[1]!, top: v[2]!, bottom: v[3]! })
+export interface Shape { width: number; height: number; top: number; bottom: number; floating?: boolean; detachment?: number; dx?: number; dy?: number }
+// Express the attachment spring in points like the other dimensions so the
+// same settling tolerance applies to the full corner transformation.
+const CORNER_TRAVEL = 32
+export const toVector = (s: Shape): number[] => [s.width, s.height, s.top, s.bottom, s.dx ?? 0, s.dy ?? 0, (s.detachment ?? (s.floating ? 1 : 0)) * CORNER_TRAVEL]
+export const fromVector = (v: number[]): Shape => ({ width: v[0]!, height: v[1]!, top: v[2]!, bottom: v[3]!, dx: v[4] ?? 0, dy: v[5] ?? 0, detachment: Math.min(1, Math.max(0, (v[6] ?? 0) / CORNER_TRAVEL)) })
 
 export const FOOTER = 12
 /** Room on each side of the notch for an indicator. */
@@ -58,26 +61,33 @@ export function cornerPath(size: number): string {
 /** Left flare: fills the space between the edge of the screen and the side, and goes a little under the body. */
 export const flarePath = (size: number) => `M0 0C${size * 0.5523} 0 ${size} ${size * 0.4477} ${size} ${size}H${size + 2}V0Z`
 
-export type Pieces = Record<'body' | 'base' | 'leftCorner' | 'rightCorner' | 'leftFlare' | 'rightFlare' | 'shadow' | 'clipLeft' | 'holdLeft' | 'clipRight' | 'holdRight', string>
+export type Pieces = Record<'position' | 'body' | 'base' | 'leftCorner' | 'rightCorner' | 'leftUpper' | 'rightUpper' | 'leftFlare' | 'rightFlare' | 'shadow' | 'clipLeft' | 'holdLeft' | 'clipRight' | 'holdRight', string>
 
 /** The lengths every piece is linear in: half the width, the height, the flare, the corner and its overlap. */
-export function lengthsOf(s: Shape): [half: number, h: number, t: number, reach: number, lap: number] {
+export function lengthsOf(s: Shape): [half: number, h: number, t: number, reach: number, lap: number, upper: number, start: number] {
   const h = Math.max(0, s.height), half = Math.max(0, s.width / 2), t = Math.max(0, Math.min(s.top, h / 2))
-  const reach = Math.min(Math.max(0, s.bottom) * REACH, h - t, half)
-  // Neighbors overlap a little, where the curves are still straight, so no seam shows between them.
-  return [half, h, t, reach, Math.min(2, reach / 8)]
+  // Fold the top corners flat before growing the shoulders into the screen edge.
+  const detached = s.detachment ?? (s.floating ? 1 : 0)
+  const flare = t * Math.max(0, 1 - 2 * detached)
+  const reach = Math.min(Math.max(0, s.bottom) * REACH, h - t - detached * (h / 2 - t), half)
+  const lap = Math.min(2, reach / 8)
+  const round = Math.max(0, 2 * detached - 1)
+  return [half, h, flare, reach, lap, reach * round, (reach - lap) * round]
 }
 
 /** CSS transform of each piece, measured from the center of the screen's top edge. `open` is the open panel, whose shadow is drawn at its own size: stretched, it would grow with the panel. */
 export function piecesOf(s: Shape, open: { width: number; height: number } = { width: 402, height: 201 }): Pieces {
-  const [half, h, t, reach, lap] = lengthsOf(s)
+  const [half, h, t, reach, lap, upper, start] = lengthsOf(s)
   const n = (v: number) => Math.round(v * 1000) / 1000
   const put = (x: number, y: number, sx: number, sy: number) => `translate(${n(x)}px, ${n(y)}px) scale(${n(sx * 10) / 10}, ${n(sy * 10) / 10})`
   return {
-    body: put(-half, 0, half / 50, (h - reach + lap) / 100),
+    position: `translate(${n(s.dx ?? 0)}px, ${n(s.dy ?? 0)}px)`,
+    body: put(-half, start, half / 50, (h - reach + lap - start) / 100),
     base: put(-half + reach - lap, 0, Math.max(0, half - reach + lap) / 50, h / 100),
     leftCorner: put(-half, h - reach, reach / 64, reach / 64),
     rightCorner: put(half, h - reach, -reach / 64, reach / 64),
+    leftUpper: put(-half, upper, reach / 64, -upper / 64),
+    rightUpper: put(half, upper, -reach / 64, -upper / 64),
     leftFlare: put(-half - t, 0, t / FLARE, t / FLARE),
     rightFlare: put(half + t, 0, -t / FLARE, t / FLARE),
     shadow: put(-half + 1, 0, Math.max(0, s.width - 2) / (open.width - 2), Math.max(0, h - 1) / (open.height - 1)),
@@ -129,4 +139,43 @@ export const isBehindBand = (m: Metrics, depth: number) => depth <= m.notch.heig
 export function metricsFrom(notch: { width: number; height: number } | null, menuBar: number): Metrics {
   if (notch && notch.height > 0 && notch.width > 0) return { notch, physical: true }
   return { notch: { width: 176, height: Math.min(Math.max(24, menuBar), 32) }, physical: false }
+}
+
+/** Keep the grip at the resting strip, independently of the expanding panel. */
+export function surfaceLayout(anchor: Snapshot['floating'], phase: Phase, metrics: Metrics, prefs: Prefs,
+  wing: number, extra: number, style?: Notice['style'], locked = false) {
+  const panel = shapeFor('expanded', metrics, 0, prefs, extra)
+  const open = phase === 'expanded'
+  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, style)
+  const zero = { x: 0, y: 0 }
+  const h = metrics.notch.height
+  if ((anchor || locked) && !shape.height) { shape.height = h; shape.bottom = 10 }
+  if (!anchor && metrics.physical && locked && !open) {
+    // Leave the status content centered and reserve room beyond it for the lock.
+    shape.width += 52
+    shape.height = Math.max(shape.height, h + 6)
+  }
+  if (!anchor) return { shape, panel, offset: zero, grip: zero, up: false, inset: 0 }
+  const strip = shapeFor(wing ? 'live' : 'idle', metrics, wing, prefs)
+  const center = (width: number) => {
+    const room = Math.max(0, (anchor.width - width) / 2)
+    return Math.max(-room, Math.min(room, anchor.x - anchor.width / 2))
+  }
+  const grip = { x: center(strip.width), y: Math.min(anchor.y, anchor.height - (strip.height || h)) }
+  const x = center(panel.width)
+  // Near a side the grip would cover tabs. Give it its own row there.
+  const side = Math.abs(x - grip.x) > 1 ? h : 0
+  const below = anchor.height - grip.y, above = grip.y + h
+  const up = panel.height + side > below && above > below
+  const inset = up ? h : side
+  panel.height = Math.min(panel.height + inset, up ? above : below)
+  const offset = open ? { x, y: up ? above - panel.height : grip.y }
+    : { x: center(shape.width), y: Math.min(grip.y, anchor.height - shape.height) }
+  panel.floating = shape.floating = true
+  panel.dx = x - grip.x
+  panel.dy = up ? h - panel.height : 0
+  shape.dx = offset.x - grip.x
+  shape.dy = offset.y - grip.y
+  if (!open) shape.bottom = shape.height / 2
+  return { shape, panel, offset, grip, up, inset }
 }

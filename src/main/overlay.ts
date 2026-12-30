@@ -1,13 +1,13 @@
 import { join } from 'node:path'
 import { BrowserWindow, screen, type MouseInputEvent, type Rectangle } from 'electron'
 import { merge } from './prefs'
-import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, shapeFor, type Shape } from '@shared/geometry'
+import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, surfaceLayout } from '@shared/geometry'
 import { homeTabs, type TabId } from '@shared/widgets'
 import { HOME_MOST, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
-import type { Edge, Snapshot } from '@shared/types'
+import type { Edge, Prefs, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { Keyboard } from './keyboard'
-import { keepInPlace } from './mac'
+import { keepInPlace, panelCursor } from './mac'
 import { chooseDisplay, metricsOf, readNotches } from './displays'
 
 const FAR = 32, NEAR = 8, RESTING = 96, STILL = 64
@@ -20,9 +20,12 @@ const PREPARE_COOLDOWN = 10000
 export class Overlay {
   readonly window: BrowserWindow
   private bounds: Rectangle = { x: 0, y: 0, width: 0, height: 0 }
+  private dragPosition?: Prefs['position']
+  private grab?: { x: number; y: number; startX: number; startY: number; moved: boolean }
+  private dropped = false
   private expanded = false
   private hovering = false
-  private drag: { edge: Edge; x: number; y: number; width: number; height: number; block?: TabId; moved?: boolean } | null = null
+  private drag: { edge: Edge; x: number; y: number; width: number; height: number; block?: TabId; up: boolean; moved?: boolean } | null = null
   private interactive = false
   private fullscreen = false
   private hidden = false
@@ -42,7 +45,7 @@ export class Overlay {
   private lastSample?: Snapshot
   private lastWarmup = Date.now()
   private readonly forwardsMoves = process.platform === 'darwin' || process.platform === 'win32'
-  private geometry?: { state: Snapshot; shape: Shape }
+  private geometry?: { state: Snapshot; layout: ReturnType<typeof surfaceLayout> }
   private initialNotches = readNotches()
   private cleanup: () => void
   private readonly mac = process.platform === 'darwin'
@@ -51,7 +54,7 @@ export class Overlay {
   /** Replaced only by the visual checks, which cannot move the real cursor. */
   cursor = () => screen.getCursorScreenPoint()
 
-  constructor(private hub: Hub, private onVisible: (open: boolean) => void) {
+  constructor(private hub: Hub, private onVisible: (open: boolean) => void, private save: (prefs: Prefs) => void = () => {}) {
     this.window = new BrowserWindow({
       show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false,
       fullscreenable: false, skipTaskbar: true, roundedCorners: false, enableLargerThanScreen: true, acceptFirstMouse: true,
@@ -79,8 +82,8 @@ export class Overlay {
       this.quietTicks = 0
       // Handle exits even if the polling timer is delayed after a long pause.
       // Moving within an already active panel needs no additional OS cursor query.
-      if (this.expanded && this.interactive && this.cursorEntered && !this.outsideSince && mouse.type === 'mouseMove'
-          && isInside(this.shape, mouse.x - this.bounds.width / 2, mouse.y, 0)) return
+      if (!this.hub.state.floating && this.expanded && this.interactive && this.cursorEntered && !this.outsideSince && mouse.type === 'mouseMove'
+          && isInside(this.layout.shape, mouse.x - this.bounds.width / 2, mouse.y, 0)) return
       this.sample(this.cursor())
     }
     if (this.forwardsMoves) this.window.webContents.on('before-mouse-event', motion)
@@ -101,6 +104,7 @@ export class Overlay {
     })
     this.cleanup = () => {
       stopped = true
+      if (this.mac) panelCursor()
       clearTimeout(pending)
       if (this.forwardsMoves && !this.window.isDestroyed()) this.window.webContents.removeListener('before-mouse-event', motion)
       unsubscribe()
@@ -123,10 +127,13 @@ export class Overlay {
   }
   stop(): void { clearTimeout(this.timer); this.timer = undefined; this.cleanup() }
 
-  /** Centers the window on the notch, flush with the very top of the screen. */
-  private place(): void {
+  /** Keep enough room in the window for every tab, even at a display edge. */
+  private place(dockDisplay?: number): void {
     const { prefs } = this.hub.state
-    const display = chooseDisplay(prefs.display), metrics = metricsOf(display)
+    // Keep the saved position when a monitor is temporarily disconnected.
+    const position = this.dragPosition ?? prefs.position
+    const target = position && screen.getAllDisplays().find(d => d.id === position.display)
+    const display = target ?? chooseDisplay(prefs.display), metrics = metricsOf(display)
     if (JSON.stringify(metrics) !== JSON.stringify(this.hub.state.metrics)) this.hub.set({ metrics })
     const size = expandedSize(metrics, prefs)
     const widestStrip = metrics.notch.width + 2 * wingWidth(MAX_ICONS + 1) + 16
@@ -135,20 +142,129 @@ export class Overlay {
     const width = Math.min(display.bounds.width, wanted + ((wanted ^ display.bounds.width) & 1))
     // Always as tall as Home can get: changing with it, the window would cut the panel while it moves.
     const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(Math.max(size.height + 70, !prefs.agentsOnly && prefs.tabs.includes('home') ? display.bounds.height * HOME_MOST : 0)) + SHADOW }
+    const b = display.bounds
+    const a = target && position && { x: b.x + Math.round(position.x * b.width), y: b.y + Math.round(position.y * b.height) }
+    if (a) {
+      // The panel can grow on either side of the grip. During capture, keep
+      // the native window still and move only compositor layers.
+      next.height = b.height
+      if (this.grab?.moved) next.width = b.width
+      next.x = Math.round(Math.max(b.x, Math.min(b.x + b.width - next.width, a.x - next.width / 2)))
+    }
+    const floating = a ? { x: a.x - next.x, y: a.y - next.y, width: next.width, height: next.height, dockTarget: display.id === dockDisplay } : null
+    if (JSON.stringify(floating) !== JSON.stringify(this.hub.state.floating ?? null)) this.hub.set({ floating })
     if (JSON.stringify(next) !== JSON.stringify(this.bounds) || this.window.getBounds().y !== next.y) this.window.setBounds(next)
     this.bounds = next
     this.refresh()
   }
 
+  lock(): void {
+    if (this.drag || this.grab) return
+    if (this.hub.state.locked) {
+      this.hub.set({ locked: false })
+      // The right lock on a busy strip can be outside the expanded panel.
+      this.expand()
+      const { offset, shape } = this.layout, p = this.cursor()
+      this.cursorEntered = isInside(shape, p.x - this.bounds.x - this.bounds.width / 2 - offset.x, p.y - this.bounds.y - offset.y, 8)
+    } else if (this.expanded) {
+      this.hub.set({ locked: true })
+      this.fold()
+    }
+  }
+
+  /** Pointer capture lives on the persistent handle. Track in screen coordinates as the window moves. */
+  move(grab: { x: number; y: number } | null, cancel = false): void | 'click' {
+    if (grab) {
+      if (this.drag || this.grab || !Number.isFinite(grab.x) || !Number.isFinite(grab.y)) return
+      const origin = this.layout.grip
+      this.grab = {
+        x: grab.x, y: Math.min(grab.y, this.hub.state.metrics.notch.height - 1), moved: false,
+        startX: this.bounds.x + this.bounds.width / 2 + origin.x + grab.x,
+        startY: this.bounds.y + origin.y + grab.y
+      }
+      this.setInteractive(true)
+      return
+    }
+    if (!this.grab) return
+    if (!cancel) this.moveTo(this.cursor())
+    const { moved } = this.grab
+    this.grab = undefined
+    this.lastSample = undefined
+    if (!moved && !cancel) {
+      if (!this.expanded && !this.hub.state.locked) return 'click'
+      this.lock()
+    }
+    if (!this.hub.state.moving) return
+    this.dropped = true
+    if (cancel) {
+      this.dragPosition = undefined
+      this.hub.set({ moving: false, docking: null })
+      this.place()
+    } else {
+      this.hub.set({ moving: false })
+      this.savePosition(this.hub.state.docking ? null : this.dragPosition ?? null)
+    }
+    this.visibility()
+  }
+
+  resetPosition(): void {
+    this.grab = undefined
+    this.dropped = false
+    const docking = this.hub.state.floating ? { x: 0, y: 0 } : null
+    this.hub.set({ moving: false, docking })
+    this.savePosition(null)
+  }
+
+  private savePosition(position: Prefs['position']): void {
+    this.dragPosition = undefined
+    const prefs = { ...this.hub.state.prefs, position }
+    this.hub.set({ prefs })
+    this.save(prefs)
+    this.place()
+    this.lastSample = undefined
+  }
+
+  private moveTo(p: { x: number; y: number }): void {
+    const grab = this.grab!
+    if (!grab.moved) {
+      if (Math.hypot(p.x - grab.startX, p.y - grab.startY) < 5) return
+      grab.moved = true
+      this.hub.set({ moving: true, docking: null })
+      if (!this.hub.state.locked) {
+        this.pin(false)
+        this.collapse()
+      }
+    }
+    const display = screen.getDisplayNearestPoint(p), b = display.bounds
+    const x = Math.round(p.x - grab.x), y = Math.round(p.y - grab.y)
+    const home = chooseDisplay(this.hub.state.prefs.display)
+    const dx = x - home.bounds.x - home.bounds.width / 2, dy = Math.max(0, y - home.bounds.y)
+    // Require the grip center to enter the menu bar, regardless of where
+    // the strip was grabbed. Keep release tolerance horizontal only.
+    const height = metricsOf(home).notch.height
+    const bar = this.mac ? home.workArea.y - home.bounds.y : 0
+    const aboveEdge = dy + height / 2 < (bar || height)
+    const margin = this.hub.state.docking ? 10 : 0
+    const docking = home.id === display.id && Math.abs(dx) <= 84 + margin && aboveEdge
+      ? { x: dx, y: dy } : null
+    if (docking?.x !== this.hub.state.docking?.x || docking?.y !== this.hub.state.docking?.y) this.hub.set({ docking })
+    this.dragPosition = {
+      display: display.id,
+      x: Math.max(0, Math.min(1, (x - b.x) / b.width)),
+      y: Math.max(0, Math.min(1, (y - b.y) / b.height))
+    }
+    this.place(home.id)
+  }
+
   // MARK: State
 
-  private get shape(): Shape {
+  private get layout() {
     const state = this.hub.state
-    if (this.geometry?.state === state) return this.geometry.shape
-    const { phase, metrics, prefs } = state
-    const shape = shapeFor(phase, metrics, liveWing(state), prefs, panelExtra(state), this.hub.state.notice?.style)
-    this.geometry = { state, shape }
-    return shape
+    if (this.geometry?.state === state) return this.geometry.layout
+    const { floating, phase, metrics, prefs, notice } = state
+    const layout = surfaceLayout(floating, phase, metrics, prefs, liveWing(state), panelExtra(state), notice?.style, state.locked)
+    this.geometry = { state, layout }
+    return layout
   }
   private refresh(): void {
     const { phase: old, notice } = this.hub.state
@@ -160,14 +276,16 @@ export class Overlay {
   }
   /** Some app took a screen over. */
   setFullscreen(on: boolean): void { this.fullscreen = on; this.visibility() }
-  private get away(): boolean { return this.fullscreen && this.hub.state.prefs.inFullscreen === 'hide' && !this.expanded }
+  private get away(): boolean { return !this.grab && this.fullscreen && this.hub.state.prefs.inFullscreen === 'hide' && !this.expanded }
   private visibility(): void {
     if (this.away === this.hidden) return
     this.hidden = this.away
-    if (this.hidden) this.window.hide()
+    if (this.hidden) { if (this.mac) panelCursor(); this.window.hide() }
     else this.window.showInactive()
   }
   expand(): void {
+    if (this.grab || this.hub.state.locked) return
+    this.dropped = false
     if (!this.expanded) { this.expanded = true; this.cursorEntered = false; this.outsideSince = 0 }
     this.endPeek()
     this.refresh()
@@ -186,7 +304,7 @@ export class Overlay {
       const home = this.hub.state.widgets?.tab === 'home' && !agents.pending.length ? homeTabs(prefs) : []
       const target = edge === 'bottom' ? block ? home.find(t => t === block) : home.at(-1) : undefined
       if (block && !target) return
-      this.drag = { edge, x: at.x, y: at.y, width: size.width, height: target ? homeBlock(target, metrics, prefs, agents) : size.height - FOOTER, block: target }
+      this.drag = { edge, up: this.layout.up && !block, x: at.x, y: at.y, width: size.width, height: target ? homeBlock(target, metrics, prefs, agents) : size.height - FOOTER, block: target }
       this.hub.set({ resizing: true })
     }
   }
@@ -195,8 +313,9 @@ export class Overlay {
     // A click on a border chooses nothing.
     if (!d.moved && p.x === d.x && p.y === d.y) return
     d.moved = true
+    const dy = (p.y - d.y) * (d.up ? -1 : 1)
     if (d.block) {
-      const { [d.block]: _, ...rest } = old.homeHeights, height = d.height + p.y - d.y
+      const { [d.block]: _, ...rest } = old.homeHeights, height = d.height + dy
       // Close to the height it has on its own, it goes back to that one.
       const { metrics, agents } = this.hub.state, own = homeBlock(d.block, metrics, { ...old, homeHeights: rest }, agents)
       const prefs = merge(old, { homeHeights: Math.abs(height - own) <= 6 ? rest : { ...rest, [d.block]: height } })
@@ -204,12 +323,15 @@ export class Overlay {
       return
     }
     // Centered under the notch: both sides move by the same amount, so the dragged one stays under the cursor.
-    const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + p.y - d.y) }
+    const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + dy) }
       : { expandedWidth: Math.round(d.width + (d.edge === 'left' ? -2 : 2) * (p.x - d.x)) })
     if (prefs.expandedWidth !== old.expandedWidth || prefs.expandedHeight !== old.expandedHeight) this.hub.set({ prefs })
   }
   collapse(): void {
-    if (this.hub.state.pinned) return
+    if (this.hub.state.pinned || this.hub.state.locked) return
+    this.fold()
+  }
+  private fold(): void {
     this.resize(null)
     if (this.expanded) this.lastWarmup = Date.now()
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
@@ -228,12 +350,14 @@ export class Overlay {
   /** A text field of the panel is in use. */
   type(on: boolean): void { void this.keyboard.borrow(on && this.expanded) }
   /** Kept open by the panel's switch, until it is clicked again. */
-  pin(on: boolean): void { this.hub.set({ pinned: on && this.expanded }) }
+  pin(on: boolean): void { if (!this.hub.state.locked) this.hub.set({ pinned: on && this.expanded }) }
 
   // MARK: Cursor
 
   setSleeping(on: boolean): void {
     if (on === this.sleeping) return
+    if (on && this.grab) this.move(null, true)
+    if (on && this.mac) panelCursor()
     this.sleeping = on
     clearTimeout(this.timer)
     this.timer = undefined
@@ -267,22 +391,40 @@ export class Overlay {
     const now = Date.now()
     // Only prepare for a fresh approach from below. Stay asleep for ordinary menu
     // bar traffic, recent reopens and anything awaiting an explicit decision.
-    if (!this.expanded && !state.peeking && !state.notice && !state.agents.pending.length &&
+    if (!this.expanded && !state.locked && !state.peeking && !state.notice && !state.agents.pending.length &&
         previous && previous.y > point.y && now - this.lastWarmup > PREPARE_COOLDOWN &&
         y > state.metrics.notch.height + 4 && y < 420 &&
-        Math.abs(point.x - this.bounds.x - this.bounds.width / 2) < this.shape.width / 2 + 100) {
+        Math.abs(point.x - this.bounds.x - this.bounds.width / 2) < this.layout.shape.width / 2 + 100) {
       this.lastWarmup = now
       this.window.webContents.send('prepare')
     }
     this.lastPoint = point
     this.lastSample = state
-    return this.follow(now, point)
+    const near = this.follow(now, point)
+    if (this.mac) this.updateCursor(point)
+    return near
+  }
+
+  private updateCursor(point: { x: number; y: number }): void {
+    if (!this.interactive || this.hidden || this.hub.state.peeking) return panelCursor()
+    if (this.grab) return panelCursor('closedHandCursor')
+    const { grip, offset, shape } = this.layout
+    const x = point.x - this.bounds.x - this.bounds.width / 2, y = point.y - this.bounds.y
+    if (!this.expanded) {
+      return panelCursor(isInside(shape, x - offset.x, y - offset.y, 0) ? 'pointingHandCursor' : undefined)
+    }
+    const { metrics, floating } = this.hub.state
+    const height = metrics.notch.height + (!floating && metrics.physical ? 6 : 0)
+    const overGrip = Math.abs(x - grip.x) <= metrics.notch.width / 2 && y >= grip.y && y < grip.y + height
+    panelCursor(overGrip ? 'openHandCursor' : undefined)
   }
 
   /** Decides from the cursor alone; works the same on the three systems. Returns whether the cursor is close. */
   private follow(now: number, p: { x: number; y: number }): boolean {
     const s = this.hub.state
-    const dx = p.x - (this.bounds.x + this.bounds.width / 2), depth = p.y - this.bounds.y
+    if (this.grab) { this.moveTo(p); return true }
+    const { offset } = this.layout
+    const dx = p.x - (this.bounds.x + this.bounds.width / 2 + offset.x), depth = p.y - this.bounds.y - offset.y
     const open = this.expanded
     const near = open || (depth >= -1 && depth < 160 && Math.abs(dx) < 620)
     if (this.drag) { this.dragTo(p); return true }
@@ -295,12 +437,17 @@ export class Overlay {
     }
 
     if (this.away) return false
-    const inside = isInside(this.shape, dx, depth, open ? 0 : s.prefs.hoverMargin)
+    const inside = isInside(this.layout.shape, dx, depth, open ? 0 : s.prefs.hoverMargin)
     this.setInteractive(inside)
+    if (s.locked) return inside
+    if (this.dropped) {
+      if (inside) return true
+      this.dropped = false
+    }
     if (!inside) this.lastOutside = { dx, depth }
 
     if (open) {
-      if (isInside(this.shape, dx, depth, 8)) { this.cursorEntered = true; this.outsideSince = 0 }
+      if (isInside(this.layout.shape, dx, depth, 8)) { this.cursorEntered = true; this.outsideSince = 0 }
       else if (this.cursorEntered && !s.pinned && !s.editingHome) {
         if (!this.outsideSince) this.outsideSince = now
         if (now - this.outsideSince >= s.prefs.collapseDelay * 1000) { this.outsideSince = 0; this.collapse() }
@@ -323,7 +470,7 @@ export class Overlay {
   private shouldPeek(s: Snapshot): boolean {
     // An idle physical notch covers nothing. On other screens Knotch lies over the menu bar, or would open while passing by.
     const covers = s.phase === 'live' || (s.phase === 'idle' && !s.metrics.physical)
-    return this.mac && s.prefs.peekBehind && covers && this.lastOutside !== null && enteredFromSide(s.metrics, this.shape, this.lastOutside.dx, this.lastOutside.depth)
+    return !s.floating && this.mac && s.prefs.peekBehind && covers && this.lastOutside !== null && enteredFromSide(s.metrics, this.layout.shape, this.lastOutside.dx, this.lastOutside.depth)
   }
   private beginPeek(): void {
     this.awaySince = 0; this.hovering = false; this.hoverSince = 0

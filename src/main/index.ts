@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, Menu, nativeImage, Notification, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, Menu, nativeImage, nativeTheme, Notification, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
 import { HOTKEYS } from '@shared/hotkey'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
@@ -72,7 +72,7 @@ async function main(): Promise<void> {
   }
   const store = new AgentStore(hub, folder, n => notices.post(n), key => notices.dismiss(key), sound)
   const agents = new AgentService(hub, store, folder, control)
-  const overlay: Overlay = new Overlay(hub, open => { agents.setVisible(open); widgets.setOpen(open) })
+  const overlay: Overlay = new Overlay(hub, open => { agents.setVisible(open); widgets.setOpen(open) }, prefs => file.schedule(prefs))
   const ring = (title: string) => {
     notices.post({ key: 'clock', kind: 'done', title: translate(hub.state.prefs.language, title), detail: '', duration: 8 })
     sound('done')
@@ -125,7 +125,8 @@ async function main(): Promise<void> {
   function openSettings(pane = 'general'): void {
     if (settings) { settings.webContents.send('pane', pane); settings.show(); settings.focus(); return }
     const window = settings = new BrowserWindow({
-      width: 750, height: 590, minWidth: 660, minHeight: 440, show: false, title: text('Knotch Settings'), backgroundColor: '#161618', autoHideMenuBar: true,
+      width: 750, height: 590, minWidth: 660, minHeight: 440, show: false, title: text('Knotch Settings'),
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#161618' : '#f6f7fa', autoHideMenuBar: true,
       webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
     })
     secure(window)
@@ -155,6 +156,8 @@ async function main(): Promise<void> {
 
   function handle(c: Command): void {
     switch (c.type) {
+      case 'lock': overlay.lock(); break
+      case 'move': if (overlay.move(c.grab, c.cancel) === 'click') handle({ type: 'click' }); break
       case 'click': {
         const { notice } = hub.state
         if (notice) notices.dismiss(notice.key)
@@ -199,7 +202,11 @@ async function main(): Promise<void> {
   }
   /** Only Knotch's own two windows may talk to the main process. */
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent) => e.sender === overlay.window.webContents || e.sender === settings?.webContents
-  ipcMain.on('command', (e, c: Command) => { if (trusted(e)) handle(c) })
+  ipcMain.on('command', (e, c: Command) => {
+    if (!trusted(e)) return
+    if (e.sender === overlay.window.webContents && hub.state.locked && !['move', 'lock', 'limitsVisible'].includes(c.type)) return
+    handle(c)
+  })
   ipcMain.on('drag', (e, path: unknown) => { if (e.sender === overlay.window.webContents && typeof path === 'string') widgets.drag(e.sender, path) })
   ipcMain.handle('update', (e, action) => {
     if (e.sender !== settings?.webContents || e.senderFrame !== settings.webContents.mainFrame ||
@@ -257,6 +264,7 @@ async function main(): Promise<void> {
   })
   answer('setPrefs', (patch: Partial<Prefs>) => {
     const old = hub.state.prefs, next = merge(old, patch)
+    if (next.display !== old.display) next.position = null
     let problem: string | null = null
     if (next.agentsOnly && !old.agentsOnly && hub.state.widgets?.terminal.running) {
       const stop = dialog.showMessageBoxSync({
@@ -296,7 +304,7 @@ async function main(): Promise<void> {
     }
     const keys = HOTKEYS.filter(k => !p.agentsOnly || ['hotkey', 'hotkeyWaiting', 'hotkeyAgents'].includes(k))
     const used = keys.map(k => p[k]).filter(Boolean)
-    const register = (keys: string, action: () => void) => { try { return !keys || globalShortcut.register(keys, action) } catch { return false } }
+    const register = (keys: string, action: () => void) => { try { return !keys || globalShortcut.register(keys, () => { if (!hub.state.locked) action() }) } catch { return false } }
     return new Set(used).size === used.length && keys.map(k => register(p[k], actions[k])).every(Boolean)
   }
   bind(prefs)
@@ -346,6 +354,7 @@ async function main(): Promise<void> {
     if (!tray) { tray = new Tray(image); tray.setToolTip('Knotch') }
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: text('Open or close Knotch'), click: () => overlay.toggle() },
+      { label: text('Reset Knotch position'), click: () => overlay.resetPosition() },
       { label: text('Settings…'), click: () => openSettings() },
       { label: text('Updates'), click: () => openSettings('updates') },
       { type: 'separator' },

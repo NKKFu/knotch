@@ -23,7 +23,7 @@ if (!process.versions.electron) {
     writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 5, tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], agentPassive: false, agentUsage: false,
       agentProviders: ['codex'], trigger: hover ? 'hover' : 'click', sounds: false, agentNotifyDone: false, agentNotifyWaiting: false }))
     const env = { ...process.env, HOME: home, USERPROFILE: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: home,
-      XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), KNOTCH_NOTCH: process.platform === 'darwin' ? '185x32' : '', KNOTCH_PLAIN: '1' }
+      XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), KNOTCH_NOTCH: process.argv.includes('--flat') ? '0x0' : process.platform === 'darwin' ? '185x32' : '', KNOTCH_PLAIN: '1' }
     for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'KNOTCH_CAPTURE', 'KNOTCH_CAPTURE_CLICK']) delete env[key]
     const idle = Number(process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? 60)
     assert.ok(idle >= 1 && idle <= 600)
@@ -62,14 +62,19 @@ if (!process.versions.electron) {
     const hover = process.env.KNOTCH_HOVER_TEST === '1'
     const glide = process.env.KNOTCH_GLIDE_TEST === '1'
     const bounds = window.getBounds(), x = bounds.x + bounds.width / 2
-    let depth = 650
+    let depth = 650, cursorOffset = 0
     // Isolated test process only. Synthesizing input here never moves the system cursor.
     if (hover) {
+      // Keep real clicks on the user's desktop, even during a simulated
+      // full-display drag. sendInputEvent still targets the renderer directly.
+      const ignore = window.setIgnoreMouseEvents.bind(window)
+      window.setIgnoreMouseEvents = () => ignore(true)
+      ignore(true)
       const readCursor = screen.getCursorScreenPoint.bind(screen)
       screen.getCursorScreenPoint = () => {
         // Include the native cursor query in CPU samples, but never move the real pointer.
         readCursor()
-        return { x, y: bounds.y + depth }
+        return { x: x + cursorOffset, y: bounds.y + depth }
       }
     }
     const move = y => {
@@ -132,6 +137,132 @@ if (!process.versions.electron) {
           const image = await window.webContents.capturePage()
           writeFileSync(process.env.KNOTCH_BENCH_IMAGE, image.toPNG())
         }
+      }
+      if (hover && i === 6 && process.env.KNOTCH_VERIFY_PANEL === '1') {
+        const handle = "document.querySelector('.notch-handle')"
+        const gripCursor = () => evaluate(`getComputedStyle(${handle}).cursor`)
+        assert.equal(await gripCursor(), 'grab')
+        const mouse = (type, y) => window.webContents.sendInputEvent({ type, x: Math.round(x + cursorOffset - window.getBounds().x), y,
+          button: 'left', clickCount: 1, modifiers: type === 'mouseUp' ? [] : ['leftButtonDown'] })
+        const click = () => { mouse('mouseDown', 14); mouse('mouseUp', 14) }
+        assert.equal(await evaluate("!!document.querySelector('.notch-handle svg')"), false)
+        move(14)
+        click()
+        await until(handle + "?.getAttribute('aria-pressed') === 'true' && !document.querySelector('header')?.getBoundingClientRect().height")
+        move(650)
+        await wait(250)
+        assert.doesNotMatch(await ctl('expand'), /expanded/)
+        const lockCenter = `(() => {
+          const rect = ${handle}.querySelector('svg').getBoundingClientRect()
+          return rect.left + rect.width / 2 - innerWidth / 2
+        })()`
+        const shellHeight = "document.querySelector('.notch-base').getBoundingClientRect().height"
+        let attachedHeight
+        const drag = async (to, start, release = to) => {
+          mouse('mouseDown', start)
+          await wait(100)
+          depth = to === 14 ? 126 : to
+          mouse('mouseMove', start + (to > start ? 10 : -10))
+          await until("!!document.querySelector('[data-moving]')")
+          assert.equal(await gripCursor(), 'grabbing')
+          if (to === 14) {
+            await until("Number(getComputedStyle(document.querySelector('.dock-guide')).opacity) > .5")
+            assert.ok(await evaluate(`(() => {
+              const guide = document.querySelector('.dock-guide'), rect = guide.getBoundingClientRect()
+              return getComputedStyle(guide).pointerEvents === 'none' && rect.top === 0 &&
+                Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1
+            })()`))
+            const guideOpacity = "Number(getComputedStyle(document.querySelector('.dock-guide')).opacity)"
+            await wait(180)
+            const approachOpacity = await evaluate(guideOpacity)
+            depth = 42
+            await until("document.querySelector('.notch-anchor:not([data-preview])')?.getBoundingClientRect().top >= 27")
+            await wait(200)
+            assert.ok(await evaluate("document.querySelector('.notch-anchor').getBoundingClientRect().top >= 27"))
+            assert.ok(await evaluate(guideOpacity) > approachOpacity)
+            depth = 20
+            await until("document.querySelector('.notch-anchor[data-preview]')?.getBoundingClientRect().top === 0")
+            await wait(350)
+            await until("getComputedStyle(document.querySelector('.dock-guide')).opacity === '0'")
+            attachedHeight = await evaluate(shellHeight)
+            depth = release
+          }
+          await wait(100)
+          mouse('mouseUp', bounds.y + depth - window.getBounds().y)
+          await until("!document.querySelector('[data-moving]')")
+          assert.equal(await gripCursor(), 'pointer')
+          assert.equal(await evaluate("!!document.querySelector('.dock-guide')"), false)
+        }
+        const verifyLanding = async () => {
+          if (await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")) return
+          await until("document.querySelector('.notch-shell').getAnimations().some(a => a.animationName === 'dock-land')")
+          await until("new DOMMatrix(getComputedStyle(document.querySelector('.notch-shell')).transform).m22 > 1.1")
+          // The expanded shoulders and extra depth recede into the resting strip.
+          await until("!document.querySelector('.notch-shell').getAnimations({subtree:true}).length")
+          assert.ok(await evaluate(shellHeight) < attachedHeight - 4)
+        }
+        move(14)
+        await wait(100)
+        await drag(300, 14)
+        assert.ok(await evaluate("!!document.querySelector('.island') && !!document.querySelector('.notch-handle[aria-pressed=true] svg')"))
+        assert.doesNotMatch(await ctl('status'), /expanded/)
+        assert.ok(await evaluate(`document.activeElement !== ${handle}`))
+        assert.equal(await evaluate(`${handle}.focus(); getComputedStyle(${handle}).outlineStyle`), 'none')
+        await evaluate(`${handle}.blur()`)
+        await until(`Math.abs(${lockCenter}) < 1`)
+        await drag(14, 300, 22)
+        await verifyLanding()
+        const physical = await evaluate(`${handle}.hasAttribute('data-physical')`)
+        cursorOffset = Math.round(await evaluate(lockCenter))
+        if (physical) assert.ok(cursorOffset > 185 / 2)
+        else assert.equal(cursorOffset, 0)
+        assert.doesNotMatch(await ctl('status'), /expanded/)
+        move(14)
+        await wait(100)
+        click()
+        await until(handle + "?.getAttribute('aria-pressed') === 'false'")
+        cursorOffset = 0
+        await wait(100)
+        await until("!document.querySelector('.panel-layer').inert")
+        assert.equal(await evaluate("!!document.querySelector('.notch-handle svg')"), false)
+        const bottom = screen.getDisplayMatching(bounds).bounds.height - 75
+        await drag(300, 14)
+        await wait(350)
+        // Grab again without leaving the closed strip or first opening it.
+        await drag(bottom, 300)
+        await wait(400)
+        assert.doesNotMatch(await ctl('status'), /expanded/)
+        assert.ok(await evaluate("!!document.querySelector('.island')"))
+        const grip = handle + '.getBoundingClientRect()'
+        const before = await evaluate(`[${grip}.left, ${grip}.top]`)
+        move(100)
+        await wait(150)
+        move(bottom)
+        await until("!!document.querySelector('[data-up] header') && !document.querySelector('.panel-layer').inert")
+        for (const delay of [0, 60, 150, 300]) {
+          await wait(delay)
+          assert.deepEqual(await evaluate(`[${grip}.left, ${grip}.top]`), before)
+        }
+        assert.ok(await evaluate("!!document.querySelector('.notch-handle[data-icon] .shackle')"))
+        assert.ok(await evaluate(`document.querySelector('footer').getBoundingClientRect().bottom <= ${grip}.top + 1`))
+        // Toggle in place and ensure both clicks animate without moving the target.
+        for (const pressed of [true, false]) {
+          const y = Math.round(await evaluate(grip + '.top')) + 14
+          mouse('mouseDown', y)
+          mouse('mouseUp', y)
+          await until(handle + `?.getAttribute('aria-pressed') === '${pressed}'`)
+          if (!await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches"))
+            await until(handle + ".querySelector('svg').getAnimations().some(a => a.effect.getKeyframes().some(k => k.transform))")
+          assert.deepEqual(await evaluate(`[${grip}.left, ${grip}.top]`), before)
+          await wait(420)
+        }
+        await drag(14, Math.round(await evaluate(handle + '.getBoundingClientRect().top')) + 14)
+        await until("!document.querySelector('.island')")
+        await verifyLanding()
+        assert.equal(await evaluate("!!document.querySelector('.notch-handle svg')"), false)
+        assert.doesNotMatch(await ctl('status'), /expanded/)
+        assert.deepEqual(window.getBounds(), bounds)
+        console.log('Verified closed lock, drag capture, stable grip while opening upward and return to the notch')
       }
       if (hover && i === 7 && process.env.KNOTCH_VERIFY_PANEL === '1') {
         const pin = "document.querySelector('footer button[role=switch]')"

@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Menu, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
+import { notchBackground, readableTint } from '@shared/tint'
 import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
 import { Cross, LINGER, Segments, Swap, useFlow } from '../parts'
 import { send, useKnotch, useNow, useText } from '../state'
@@ -44,7 +45,7 @@ function Hint({ symbol, title, note, children }: { symbol: string; title: string
 
 // MARK: Music
 
-/** The cover's own color, lifted so it reads on black. */
+/** The cover's dominant tint. */
 export function useAccent(artwork: string | undefined): string {
   const [accent, setAccent] = useState('#ffffff')
   useEffect(() => {
@@ -62,7 +63,7 @@ export function useAccent(artwork: string | undefined): string {
         r += data[i]! * weight; g += data[i + 1]! * weight; b += data[i + 2]! * weight; sum += weight
       }
       const lift = Math.max(1, 200 * sum / Math.max(1, r, g, b))
-      setAccent(`rgb(${[r, g, b].map(v => Math.min(255, Math.round(v / sum * lift))).join(' ')})`)
+      setAccent('#' + [r, g, b].map(v => Math.min(255, Math.round(v / sum * lift)).toString(16).padStart(2, '0')).join(''))
     }
     image.src = artwork
   }, [artwork])
@@ -90,7 +91,8 @@ const Music = memo(function Music() {
   const media = useKnotch(s => s.widgets!.media), t = useText(), [chosen, choose] = useState<string>()
   const track = media.sources.find(s => s.id === chosen) ?? mainSource(media), now = useNow(500, track?.playing ?? false)
   const [dragging, setDragging] = useState<number | null>(null), [wide, setWide] = useState(0)
-  const prefs = useKnotch(s => s.prefs), cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor
+  const prefs = useKnotch(s => s.prefs), cover = useAccent(track?.artwork)
+  const accent = prefs.artworkTint ? readableTint(cover, notchBackground(prefs, true)) : 'var(--color-accent)'
   if (!media.available) return <Hint symbol="exclamationmark.triangle" title="Media unavailable" note="macOS refused access to what is playing. Restart Knotch to try again." />
   if (!track) return <Hint symbol="music.note" title="Nothing playing" note="Play something in Spotify, Apple Music or your browser." />
   const position = dragging ?? Math.min(track.duration || Infinity, track.elapsed + (track.playing ? Math.max(0, now - track.at) / 1000 * track.rate : 0))
@@ -215,7 +217,7 @@ const Files = memo(function Files() {
   const chosen = picked.filter(p => files.some(f => f.path === p)), targets = chosen.length ? chosen : files.map(f => f.path)
   return <div className="relative min-h-0 flex-1"><Swap id={empty ? 'drop' : 'files'} linger={LINGER} className="fade absolute inset-0 flex flex-col gap-2">{empty ? (
     <div className={`tint relative flex min-h-0 flex-1 ${dropping ? 'text-accent' : ''}`}>
-      <svg aria-hidden className="absolute inset-0 size-full"><rect x="0.75" y="0.75" rx="16" fill="none" strokeWidth="1.5" strokeDasharray="6 5" stroke={dropping ? 'currentColor' : 'rgb(255 255 255 / 0.16)'} style={{ width: 'calc(100% - 1.5px)', height: 'calc(100% - 1.5px)' }} /></svg>
+      <svg aria-hidden className="absolute inset-0 size-full"><rect x="0.75" y="0.75" rx="16" fill="none" strokeWidth="1.5" strokeDasharray="6 5" stroke={dropping ? 'currentColor' : 'var(--color-fill-strong)'} style={{ width: 'calc(100% - 1.5px)', height: 'calc(100% - 1.5px)' }} /></svg>
       <div className="flex flex-1 flex-col items-center justify-center gap-1.5">
         <SF name={dropping ? 'arrow.down.to.line' : 'tray'} size={24} className={dropping ? '' : 'text-tertiary'} />
         <strong className="text-[13px] font-semibold text-white">{t(dropping ? 'Drop to keep' : 'Drag files to the notch')}</strong>
@@ -271,12 +273,12 @@ const Calendar = memo(function Calendar() {
             <span className="h-7 w-[3px] rounded-full" style={{ background: e.color }} />
             <span className="min-w-0 flex-1"><strong className="block truncate text-[12.5px] font-semibold">{e.title}</strong><span className="block truncate text-[11px] text-secondary tabular-nums">
               {new Date(e.start).toDateString() === today || e.start < now ? '' : `${part({ weekday: 'short', day: 'numeric' }).format(e.start)}, `}{e.allDay ? t('all day') : `${time.format(e.start)} – ${time.format(e.end)}`}</span></span>
-            {e.link && <Pill symbol="video.fill" look={e.start - now < 600000 ? 'bg-blue/90 text-black' : 'bg-white/10 text-blue hover:bg-white/18'} onClick={() => act({ kind: 'calendar.join', index: i })}>Join</Pill>}
+            {e.link && <Pill symbol="video.fill" look={e.start - now < 600000 ? 'bg-blue text-[color:contrast-color(var(--color-blue))]' : 'bg-white/10 text-blue hover:bg-white/18'} onClick={() => act({ kind: 'calendar.join', index: i })}>Join</Pill>}
           </div>
         ))}
         {calendar.reminders.map(r => (
           <div key={r.id} data-flow={r.id} data-wide="" className="flex h-[30px] shrink-0 items-center gap-[9px]">
-            <IconButton symbol="circle" label="Complete" tint="text-[#ff9e45]" onClick={() => act({ kind: 'reminder.complete', id: r.id })} />
+            <IconButton symbol="circle" label="Complete" tint="text-(color:--notch-orange)" onClick={() => act({ kind: 'reminder.complete', id: r.id })} />
             <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{r.title}</span>
             {r.due && <span className={`pr-2 text-[11px] ${r.due < now ? 'text-red' : 'text-tertiary'}`}>{part({ day: 'numeric', month: 'short' }).format(r.due)}</span>}
           </div>
@@ -328,9 +330,9 @@ function PomodoroView() {
   const started = !!p.since || p.rest || p.rounds > 0 || p.left !== p.total, filled = p.rounds > 0 && p.rounds % 4 === 0 ? 4 : p.rounds % 4
   return <div className="flex items-center gap-[26px]">
     <div>
-      <span className={`tint block text-[12px] font-semibold ${p.rest ? 'text-green' : 'text-[#ff9e45]'}`}>{t(p.rest ? 'Break' : started ? 'Focus' : '25 min focus')}</span>
+      <span className={`tint block text-[12px] font-semibold ${p.rest ? 'text-green' : 'text-(color:--notch-orange)'}`}>{t(p.rest ? 'Break' : started ? 'Focus' : '25 min focus')}</span>
       <span className={`tint block ${BIG} ${started ? '' : 'text-tertiary'}`}>{count(left(p, now))}</span>
-      <div className="flex gap-[5px]">{[0, 1, 2, 3].map(i => <span key={i} className={`tint h-1 w-[22px] rounded-full ${i < filled ? 'bg-[#ff9e45]' : 'bg-fill-strong'}`} />)}</div>
+      <div className="flex gap-[5px]">{[0, 1, 2, 3].map(i => <span key={i} className={`tint h-1 w-[22px] rounded-full ${i < filled ? 'bg-(--notch-orange)' : 'bg-fill-strong'}`} />)}</div>
     </div>
     <div className="flex items-center gap-2">
       <IconButton symbol={p.since ? 'pause.fill' : 'play.fill'} label={p.since ? 'Pause' : 'Start'} size={18} filled onClick={() => act({ kind: 'pomodoro.toggle' })} />
@@ -393,7 +395,7 @@ const Clipboard = memo(function Clipboard() {
     {!results.length ? <Hint symbol="doc.on.clipboard" title={needle ? 'No results' : 'Nothing copied yet'} note={needle ? 'Try another word.' : 'What you copy shows up here. Passwords marked as confidential are ignored.'} />
       : <div ref={list} className="scroll relative flex min-h-0 flex-1 flex-col gap-[3px]" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 40 && shown < results.length) setShown(shown + 20) }}>
         {results.slice(0, shown).map(c => (
-          <div key={c.id} data-flow={String(c.id)} data-wide="" title={t('Click to copy')} onClick={() => act({ kind: 'clips.copy', id: c.id })} className="tint group flex h-[30px] shrink-0 items-center gap-[9px] rounded-[9px] bg-white/4 px-1.5 hover:bg-white/12">
+          <div key={c.id} data-flow={String(c.id)} data-wide="" title={t('Click to copy')} onClick={() => act({ kind: 'clips.copy', id: c.id })} className="tint group flex h-[30px] shrink-0 cursor-pointer items-center gap-[9px] rounded-[9px] bg-white/4 px-1.5 hover:bg-white/12">
             <span className="grid w-[30px] place-items-center text-tertiary"><SF name={/^https?:\/\/\S+$/.test(c.text) ? 'link' : 'text.alignleft'} size={11} /></span>
             <span className="min-w-0 flex-1 truncate text-[12px]">{c.text.slice(0, 300).replace(/\s+/g, ' ')}</span>
             <span className="reveal"><IconButton symbol="xmark" label="Remove" size={9} tint="text-secondary" onClick={() => act({ kind: 'clips.remove', id: c.id })} /></span>

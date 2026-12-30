@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeHub } from './helpers'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { surfaceLayout } from '../src/shared/geometry'
+import { merge, PrefsFile } from '../src/main/prefs'
 import { EventEmitter } from 'node:events'
 
 const env = vi.hoisted(() => ({ cursor: { x: 0, y: 500 }, ignoring: true, forwarding: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }))
 vi.mock('electron', () => ({
   screen: {
-    on() {}, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display]
+    on() {}, getDisplayNearestPoint: (p: { x: number }) => p.x < display.bounds.x ? left : display, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display, left]
   },
   BrowserWindow: class {
     webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
-    setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} showInactive() {} isDestroyed() { return false }
+    setAlwaysOnTop = vi.fn()
+    setVisibleOnAllWorkspaces() {} showInactive() {} isDestroyed() { return false }
     setIgnoreMouseEvents(on: boolean, options?: { forward: boolean }) { env.ignoring = on; env.forwarding = !!options?.forward }
     setBounds(b: typeof env.bounds) { env.bounds = b }
     getBounds() { return env.bounds }
@@ -17,8 +23,9 @@ vi.mock('electron', () => ({
 }))
 // The notch comes from KNOTCH_NOTCH here; asking macOS each time would only be slow.
 vi.mock('node:child_process', () => ({ execFile: (_: string, _args: string[], _options: object, done: (e: null, out: string) => void) => done(null, '[]') }))
-vi.mock('../src/main/mac', () => ({ keepInPlace: async () => {} }))
+vi.mock('../src/main/mac', () => ({ keepInPlace: async () => {}, panelCursor: vi.fn() }))
 const display = { id: 1, internal: true, bounds: { x: 100, y: 0, width: 1512, height: 982 }, workArea: { x: 100, y: 33, width: 1512, height: 900 } }
+const left = { id: 2, internal: false, bounds: { x: -1180, y: -100, width: 1280, height: 800 }, workArea: { x: -1180, y: -100, width: 1280, height: 800 } }
 const CENTER = 100 + 1512 / 2
 
 const mac = process.platform === 'darwin'
@@ -46,6 +53,240 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     await overlay.show()
   })
   afterEach(() => { overlay.stop(); vi.useRealTimers(); vi.unstubAllEnvs() })
+
+  it('keeps the overlay above normal windows and passes through clicks outside the strip', () => {
+    expect(overlay.window.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver')
+    move(0, 5, 500)
+    expect(env.ignoring).toBe(false)
+    expect(hub.state.phase).toBe('expanded')
+    move(0, 800, 500)
+    expect(env.ignoring).toBe(true)
+  })
+
+  it('locks the panel closed until a second click without changing Keep open', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(2, 4)
+    overlay.move(null)
+    overlay.move({ x: 2, y: 4 })
+    move(90, 80)
+    overlay.move(null)
+    overlay.toggle()
+    move(0, 920, 2000)
+    expect(hub.state).toMatchObject({ phase: 'idle', locked: true, pinned: false })
+    expect(env.ignoring).toBe(true)
+    expect(hub.state.floating).toBeTruthy()
+    move(90, 80)
+    expect(env.ignoring).toBe(false)
+    expect(hub.state.phase).toBe('idle')
+    overlay.move({ x: 2, y: 4 })
+    overlay.move(null)
+    expect(hub.state.phase).toBe('expanded')
+    move(0, 920, 2000)
+    expect(hub.state.phase).not.toBe('expanded')
+  })
+
+  it('resumes after resting mid-drag and accepts another grab immediately after release', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(60, 240, 1500)
+    move(110, 380)
+    overlay.move(null)
+    expect(hub.state.prefs.position?.y).toBeCloseTo(378 / display.bounds.height)
+    move(110, 380, 1000)
+    expect(hub.state.phase).toBe('idle')
+    overlay.move({ x: 0, y: 2 })
+    move(-130, 580)
+    expect(hub.state.moving).toBe(true)
+    overlay.move(null)
+    expect(hub.state.prefs.position?.y).toBeCloseTo(578 / display.bounds.height)
+    overlay.move({ x: 0, y: 2 })
+    expect(overlay.move(null)).toBe('click')
+    expect(hub.state.locked).toBeFalsy()
+  })
+
+  it.each([[0, 5], [-84, 4], [84, 0]])('honors a dock preview at %i,%i through release jitter', (x, y) => {
+    move(0, 14)
+    overlay.move({ x: 0, y: 14 })
+    move(0, 300)
+    move(x, y + 14)
+    expect(hub.state.docking).toEqual({ x, y })
+    // An extra sample on pointer-up, before the next polling tick.
+    env.cursor = { x: CENTER + x + Math.sign(x) * 9, y: y + 14 + 4 }
+    overlay.move(null)
+    expect(hub.state.floating).toBeNull()
+    expect(hub.state.prefs.position).toBeNull()
+  })
+
+  it.each([2, 14, 20])('requires the grip center above the menu edge even when grabbed at y=%i', grab => {
+    move(0, grab)
+    overlay.move({ x: 0, y: grab })
+    move(0, 300)
+    const height = hub.state.metrics.notch.height
+    const edge = (mac ? display.workArea.y : height) - height / 2
+    move(0, grab + 28)
+    expect(hub.state.docking).toBeNull()
+    move(0, grab + edge - 1)
+    expect(hub.state.docking).toBeTruthy()
+    move(0, grab + edge)
+    expect(hub.state.docking).toBeNull()
+    overlay.move(null)
+    expect(hub.state.prefs.position?.y).toBeCloseTo(edge / display.bounds.height)
+  })
+
+  it('can dock while locked and stays closed until the next click', () => {
+    move(0, 2)
+    overlay.lock()
+    overlay.move({ x: 0, y: 2 })
+    move(200, 500)
+    expect(hub.state).toMatchObject({ locked: true, moving: true, phase: 'idle' })
+    overlay.move(null)
+    expect(hub.state.prefs.position).toBeTruthy()
+    overlay.move({ x: 0, y: 2 })
+    move(0, 2)
+    overlay.move(null)
+    expect(hub.state).toMatchObject({ locked: true, moving: false, phase: 'idle', docking: { x: 0, y: 0 }, floating: null })
+    expect(hub.state.prefs.position).toBeNull()
+    move(0, 500)
+    move(0, 2, 500)
+    expect(hub.state.phase).toBe('idle')
+    overlay.move({ x: 0, y: 2 })
+    overlay.move(null)
+    expect(hub.state).toMatchObject({ locked: false, phase: 'expanded' })
+  })
+
+  it('folds while captured, opens inward at a corner and merges back at the top', () => {
+    move(0, 2)
+    overlay.pin(true)
+    overlay.move({ x: 0, y: 10 })
+    move(750, 975)
+    expect(env.ignoring).toBe(false)
+    expect(hub.state.moving).toBe(true)
+    overlay.move(null)
+    vi.advanceTimersByTime(1000)
+    expect(hub.state.phase).toBe('idle')
+    expect(hub.state.floating).toBeTruthy()
+    move(0, 500, 200)
+    expect(env.ignoring).toBe(true)
+    move(740, 970, 300)
+    expect(hub.state.phase).toBe('expanded')
+    move(500, 860)
+    expect(env.ignoring).toBe(false)
+    overlay.move({ x: 0, y: 12 })
+    move(-25, 22)
+    overlay.move(null)
+    expect(hub.state.docking).toEqual({ x: -25, y: 10 })
+    expect(hub.state.prefs.position).toBeNull()
+    expect(hub.state.floating).toBeNull()
+    expect(env.bounds.y).toBe(0)
+    expect(env.bounds.x + env.bounds.width / 2).toBe(CENTER)
+    move(0, 500)
+    move(0, 2, 200)
+    expect(hub.state.phase).toBe('expanded')
+  })
+
+  it('keeps the grip stationary through hover and expansion at both bottom corners', () => {
+    const { metrics, prefs } = hub.state
+    for (const x of [0, 416, 832]) {
+      const anchor = { x, y: 900, width: 832, height: 982 }
+      const layout = (phase: 'live' | 'hover' | 'expanded') => surfaceLayout(anchor, phase, metrics, prefs, 64, 0)
+      const rest = layout('live'), hover = layout('hover'), open = layout('expanded')
+      expect(open.up).toBe(true)
+      expect(open.grip).toEqual(rest.grip)
+      expect(hover.grip).toEqual(rest.grip)
+      expect(open.offset.y + open.panel.height).toBe(rest.grip.y + metrics.notch.height)
+      expect(Math.abs(open.offset.x) + open.panel.width / 2).toBeLessThanOrEqual(anchor.width / 2)
+      expect(surfaceLayout({ ...anchor, y: 50 }, 'expanded', metrics, prefs, 64, 0).up).toBe(false)
+    }
+  })
+
+  it('returns to the previous position when a drag is cancelled', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(200, 500)
+    overlay.move(null)
+    const { floating, prefs } = hub.state
+    move(0, 100)
+    move(200, 502, 200)
+    overlay.move({ x: 0, y: 4 })
+    move(-300, 400)
+    expect(hub.state.moving).toBe(true)
+    overlay.move(null, true)
+    expect(hub.state.floating).toEqual(floating)
+    expect(hub.state.prefs.position).toEqual(prefs.position)
+  })
+
+  it('crosses displays without docking on the other display or hiding the idle grip', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(0, 220)
+    expect(hub.state.floating?.dockTarget).toBe(true)
+    move(-540 - CENTER, -96)
+    expect(hub.state.floating?.dockTarget).toBe(false)
+    overlay.move(null)
+    expect(hub.state.floating).toBeTruthy()
+    expect(hub.state.docking).toBeNull()
+    expect(env.bounds.x + env.bounds.width / 2).toBe(-540)
+    move(-540 - CENTER, 260, 150)
+    move(-540 - CENTER, -82, 150)
+    expect(hub.state.phase).toBe('expanded')
+  })
+
+  it('restores a drop from disk, adapts to a moved display and remembers a tray reset', async () => {
+    const { Overlay } = await import('../src/main/overlay')
+    const folder = mkdtempSync(join(tmpdir(), 'knotch-position-'))
+    const file = new PrefsFile(folder), original = left.bounds
+    const restart = async () => {
+      overlay.stop()
+      file.flush()
+      hub = fakeHub(process.platform)
+      hub.set({ prefs: file.load(process.platform) })
+      overlay = new Overlay(hub, () => {}, prefs => file.schedule(prefs))
+      await overlay.show()
+    }
+    try {
+      await restart()
+      move(0, 2)
+      overlay.move({ x: 0, y: 2 })
+      move(-540 - CENTER, 302)
+      overlay.move(null)
+      const position = { display: left.id, x: .5, y: .5 }
+      expect(hub.state.prefs.position).toEqual(position)
+      left.bounds = { x: -900, y: 50, width: 1000, height: 700 }
+      await restart()
+      expect(hub.state.prefs.position).toEqual(position)
+      expect(env.bounds.x + hub.state.floating!.x).toBe(-400)
+      expect(env.bounds.y + hub.state.floating!.y).toBe(400)
+      overlay.resetPosition()
+      expect(hub.state.docking).toEqual({ x: 0, y: 0 })
+      expect(hub.state.floating).toBeNull()
+      await restart()
+      expect(hub.state.prefs.position).toBeNull()
+      expect(env.bounds.x + env.bounds.width / 2).toBe(CENTER)
+      expect(env.bounds.y).toBe(display.bounds.y)
+    } finally {
+      left.bounds = original
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects malformed saved positions', () => {
+    for (const position of [{ display: 1, x: -1, y: 0 }, { display: 1, x: .5 }, { display: '1', x: 0, y: 0 }])
+      expect(merge(hub.state.prefs, { position }).position).toBeNull()
+  })
+
+  it('ignores cancelled clicks and keeps a pinned panel pinned through locking', () => {
+    move(0, 2)
+    overlay.pin(true)
+    overlay.move({ x: 0, y: 2 })
+    overlay.move(null, true)
+    expect(hub.state.locked).toBeFalsy()
+    overlay.lock()
+    overlay.toggle()
+    overlay.lock()
+    move(100, 900, 500)
+    expect(hub.state).toMatchObject({ pinned: true, locked: false, phase: 'expanded' })
+  })
 
   it('stops customizing Home once the panel closes', () => {
     overlay.expand()

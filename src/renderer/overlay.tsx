@@ -2,33 +2,55 @@ import { mainSource } from '@shared/widgets'
 import { Activity, memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
-import { noticeWing, shapeFor, STRIP } from '@shared/geometry'
+import { noticeWing, STRIP, surfaceLayout } from '@shared/geometry'
 import { liveWing, MEETING_WING, MUSIC_WING, panelExtra, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, evaluate, opening, settling } from '@shared/spring'
-import { STATUS_TINT, TINT } from '@shared/tint'
+import { NOTCH_TINTS, notchBackground, notchTextColors, readableTint, STATUS_TINT, TINT } from '@shared/tint'
 import './style.css'
 import { Level, NoticeIcon, said, spoken, tintOf } from './notice'
 import { Elapsed, Panel } from './Panel'
 import type { Notice } from '@shared/types'
 import { act, SF, useAccent } from './widgets/Widgets'
 import { clock } from '@shared/format'
-import type { Metrics } from '@shared/types'
+import type { Metrics, Prefs } from '@shared/types'
 import { Cross, StatusOrb, Swap, Symbol, useFlow } from './parts'
 import { play } from './sounds'
 import { connect, send, useKnotch, useNow, useText } from './state'
 import { Surface } from './Surface'
 
 function Overlay() {
-  const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, editingHome, widgets }) => ({
-    phase, metrics, prefs, notice, peeking, resizing, wing: phase === 'expanded' ? 0 : liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
+  const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing, floating, locked, moving, docking } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, floating, locked, moving, docking, editingHome, widgets }) => ({
+    phase, metrics, prefs, notice, peeking, resizing, floating, locked, moving, docking, wing: liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
     extra: panelExtra({ metrics, prefs, agents, widgets, editingHome }), pending: agents.pending.length > 0
   })))
   const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !agentWing ? said(notice) : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
-  const panel = shapeFor('expanded', metrics, 0, prefs, extra)
-  const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, notice?.style)
+  // Keep pointer capture on the floating window while previewing the actual resting geometry.
+  const ready = !!(moving && docking)
+  const { shape, panel, offset, grip, inset, up } = surfaceLayout(ready ? null : floating, phase, metrics, prefs, wing, extra, notice?.style, locked)
+  const stripWidth = shape.width
+  // Give the attached preview some extra depth to recede into the edge on
+  // release. Surface carries the velocity across interrupted transitions.
+  if (ready && !open) {
+    shape.width += metrics.physical ? 34 : 20
+    shape.height = Math.max(shape.height, metrics.notch.height) + (metrics.physical ? 12 : 7)
+    shape.top = metrics.physical ? 18 : 10
+    shape.bottom = 16
+  }
+  const background = notchBackground(prefs, open)
+  const palette = useMemo(() => {
+    const { secondary, tertiary } = notchTextColors(background)
+    return {
+      ...Object.fromEntries(Object.entries(NOTCH_TINTS).map(([name, tint]) => [`--notch-${name}`, readableTint(tint, background)])),
+      '--notch-secondary': secondary, '--notch-tertiary': tertiary, '--color-accent': readableTint(prefs.accentColor, background)
+    }
+  }, [background, prefs.accentColor])
 
+  // Proximity affects the guide only. The controller owns drop acceptance.
+  const proximity = Math.max(0, 1 - Math.hypot(grip.x / 320, grip.y / 280))
+  const surface = useRef<HTMLDivElement>(null)
+  useDragMotion(surface, !!moving, grip, prefs)
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send({ type: 'collapse' }) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send(useKnotch.getState().moving ? { type: 'move', grab: null, cancel: true } : { type: 'collapse' }) }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
@@ -43,17 +65,181 @@ function Overlay() {
     if (Math.abs(s.total) > 34) { s.fired = true; if (s.total < 0 !== open) send({ type: open ? 'collapse' : 'expand' }) }
   }
   // Files dragged over the notch open the shelf.
-  const files = (e: DragEvent) => e.dataTransfer.types.includes('Files') && !prefs.agentsOnly && prefs.tabs.includes('files')
+  const files = (e: DragEvent) => !locked && !moving && e.dataTransfer.types.includes('Files') && !prefs.agentsOnly && prefs.tabs.includes('files')
   return (
       <div onDragEnter={e => { if (files(e)) { send({ type: 'expand' }); act({ kind: 'tab', tab: 'files' }) } }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (files(e)) act({ kind: 'files.add', paths: Array.from(e.dataTransfer.files, f => window.knotch.pathFor(f)) }) }}
-        className="h-full" style={{ '--speed': Math.max(0.25, prefs.animationSpeed), '--color-accent': prefs.accentColor } as CSSProperties} onWheel={wheel} onClick={open ? undefined : () => send({ type: 'click' })}>
-        <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing}>
-          <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view !== 'nothing' && notice ? <NoticeAlone notice={notice} /> : null}</Swap>
-          {(open || !pending) && <PanelLayer open={open} />}
-        </Surface>
+        className="notch-theme h-full" data-closed={!open ? '' : undefined} data-dragging={moving ? '' : undefined}
+          style={{ ...palette, '--speed': Math.max(0.25, prefs.animationSpeed), '--notch-background': ready ? `color-mix(in srgb, var(--color-accent) 23%, ${background})` : background,
+          '--notch-color-duration': `${(open ? opening(prefs) : closing(prefs)).response}s` } as CSSProperties} onWheel={locked || moving ? undefined : wheel} onClick={open || moving || locked ? undefined : () => send({ type: 'click' })}>
+        {moving && floating?.dockTarget && (
+          <div aria-hidden="true" className="dock-guide" data-physical={metrics.physical ? '' : undefined}
+            data-ready={ready ? '' : undefined} style={{
+              '--proximity': proximity,
+              '--direction': Math.max(-1, Math.min(1, grip.x / 220)),
+              width: metrics.notch.width + (metrics.physical ? 36 : 0),
+              height: metrics.notch.height + (metrics.physical ? 10 : 0)
+            } as CSSProperties} />
+        )}
+        <div className="notch-anchor absolute inset-0" data-landed={docking && !moving && !floating ? '' : undefined} data-preview={ready ? '' : undefined}
+          data-magnetic={docking || (moving && Math.abs(grip.x) < 140 && grip.y < 140) ? '' : undefined}
+          style={{ translate: `${grip.x}px ${grip.y}px`, '--impact': prefs.motion === 'calm' ? .55 : prefs.motion === 'lively' ? 1.15 : 1 } as CSSProperties}>
+          <div ref={surface} className={`notch-frame absolute inset-0${floating ? ' island' : ''}`} data-floating={floating ? '' : undefined} data-moving={moving ? '' : undefined}
+            data-up={up ? '' : undefined} data-near={moving && docking ? '' : undefined}
+            style={{ '--panel-height': `${panel.height}px`, '--panel-inset': `${inset}px`,
+              '--origin': `calc(50% + ${grip.x - offset.x}px) ${grip.y - offset.y + metrics.notch.height / 2}px` } as CSSProperties}>
+            <div inert={locked}>
+              <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing} moving={moving}>
+                <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view !== 'nothing' && notice ? <NoticeAlone notice={notice} /> : null}</Swap>
+                {(open || !pending) && <PanelLayer open={open} />}
+              </Surface>
+            </div>
+          </div>
+          <Handle stripWidth={stripWidth} hovering={phase === 'hover'} floating={!!floating} open={open} locked={!!locked} moving={!!moving} physical={(!floating || ready) && metrics.physical} metrics={metrics} />
+        </div>
       </div>
   )
+}
+
+/** Only the shell trails the cursor. The grip stays exactly at the grab point. */
+function useDragMotion(surface: React.RefObject<HTMLDivElement | null>, moving: boolean,
+  grip: { x: number; y: number }, prefs: Prefs) {
+  const target = useRef(grip)
+  const drop = useRef<Animation | null>(null)
+  useLayoutEffect(() => { target.current = grip }, [grip.x, grip.y])
+  useLayoutEffect(() => {
+    const node = surface.current!
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!moving) return
+    drop.current?.cancel()
+    let frame = 0, last = performance.now(), previous = target.current
+    let x = 0, y = 0
+    const strength = prefs.motion === 'calm' ? .45 : prefs.motion === 'lively' ? 1.2 : .85
+    const follow = (now: number) => {
+      const point = target.current, decay = Math.exp(-Math.max(0, now - last) / 45)
+      x = Math.max(-16, Math.min(16, (x + previous.x - point.x) * decay))
+      y = Math.max(-9, Math.min(9, (y + previous.y - point.y) * decay))
+      // Stop tilting as the shoulders meet the edge, even after a fast flick.
+      const weight = strength * Math.min(1, Math.hypot(point.x, point.y) / 80)
+      const stretch = weight * (Math.abs(x) - Math.abs(y)) / 240
+      node.style.transform = `translate(${x * weight}px, ${y * weight}px) rotate(${x * -.09 * weight}deg) scale(${1 + stretch}, ${1 - stretch})`
+      previous = point
+      last = now
+      frame = requestAnimationFrame(follow)
+    }
+    frame = requestAnimationFrame(follow)
+    return () => {
+      cancelAnimationFrame(frame)
+      const from = node.style.transform
+      node.style.transform = ''
+      if (!from) return
+      if (useKnotch.getState().docking) {
+        drop.current = node.animate([{ transform: from }, { transform: 'none' }],
+          { duration: 160 / prefs.animationSpeed, easing: 'ease-out' })
+        return
+      }
+      // Preserve the last drag velocity through release, even after a pause.
+      const bounce = (offset: number, stretch: number, lift: number) => ({
+        offset, transform: `translate(${-x * lift * strength}px, ${-y * lift * strength}px) scale(${1 + stretch * strength}, ${1 - 2 * stretch * strength})`,
+        easing: 'cubic-bezier(.3,0,.25,1)'
+      })
+      drop.current = node.animate([
+        { transform: from, easing: 'ease-out' }, bounce(.23, .055, .38),
+        bounce(.51, -.028, -.15), bounce(.76, .01, .04), bounce(1, 0, 0)
+      ], { duration: 410 / prefs.animationSpeed })
+    }
+  }, [moving])
+}
+
+// Keep capture across the switch from panel to strip, including a release outside the window.
+function Handle({ stripWidth, hovering, floating, open, locked, moving, physical, metrics }: {
+  stripWidth: number; hovering: boolean; floating: boolean; open: boolean; locked: boolean; moving: boolean; physical: boolean; metrics: Metrics
+}) {
+  const t = useText()
+  const press = useRef<number | null>(null)
+  const finish = (id: number, cancel = false) => {
+    if (press.current !== id) return
+    press.current = null
+    send({ type: 'move', grab: null, cancel })
+  }
+  // Resizing the native window can release capture mid-drag on macOS.
+  // While dragging the window spans the display, so it can still receive
+  // the release and restore capture on the next pressed move.
+  const handle = useRef<HTMLButtonElement>(null)
+  const previousLock = useRef(locked)
+  useLayoutEffect(() => {
+    const changed = previousLock.current !== locked
+    previousLock.current = locked
+    if (!changed || (!floating && !locked) || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const node = handle.current!
+    const { animationSpeed, motion } = useKnotch.getState().prefs
+    const duration = 360 / animationSpeed, kick = motion === 'calm' ? .5 : 1
+    // Seat the shackle at impact. The side bars recoil away from the lock.
+    const snap = node.querySelector('svg')!.animate([
+      { transform: 'none' },
+      { transform: `translateY(${(locked ? -2 : 1) * kick}px) scale(1.16)`, offset: .2 },
+      { transform: locked ? 'translateY(2px) scale(1.25,.74)' : 'translateY(-2px) scale(.96,1.27)', offset: .34 },
+      { transform: 'scale(1.12)', offset: .55 },
+      { transform: 'none' }
+    ], { duration })
+    const bars = Array.from(node.querySelectorAll('i'), (bar, i) => bar.animate([
+      { transform: 'none' },
+      { transform: `translateX(${(i ? -4 : 4) * kick}px)`, offset: .3 },
+      { transform: `translateX(${(i ? 6 : -6) * kick}px) scaleX(.65)`, offset: .46 },
+      { transform: 'none' }
+    ], { duration }))
+    return () => { snap.cancel(); bars.forEach(bar => bar.cancel()) }
+  }, [locked, floating])
+  useEffect(() => {
+    const interrupt = () => { if (press.current !== null) finish(press.current, true) }
+    const release = (e: PointerEvent) => finish(e.pointerId)
+    const cancel = (e: PointerEvent) => finish(e.pointerId, true)
+    const recapture = (e: PointerEvent) => {
+      const button = handle.current
+      if (button && e.buttons & 1 && press.current === e.pointerId && !button.hasPointerCapture(e.pointerId))
+        button.setPointerCapture(e.pointerId)
+    }
+    window.addEventListener('blur', interrupt)
+    window.addEventListener('pointerdown', interrupt, true)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', cancel, true)
+    window.addEventListener('pointermove', recapture, true)
+    return () => {
+      window.removeEventListener('blur', interrupt)
+      window.removeEventListener('pointerdown', interrupt, true)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', cancel, true)
+      window.removeEventListener('pointermove', recapture, true)
+    }
+  }, [])
+  const label = t(!open && !locked ? 'Drag to move' : locked ? 'Drag to move or click to unlock' : 'Drag to move or click to lock')
+  return <button ref={handle} type="button" className="notch-handle" title={label} aria-label={label} aria-pressed={locked}
+    data-resting={!floating && !hovering && !open && !moving && !locked ? '' : undefined}
+    data-icon={locked || (floating && (open || hovering)) ? '' : undefined} data-physical={physical ? '' : undefined}
+    style={{ width: metrics.notch.width, height: metrics.notch.height + (physical ? 6 : 0) }}
+    onPointerDown={e => {
+      if (e.button || press.current !== null) return
+      // Electron can restore button focus when the overlay window moves.
+      e.preventDefault()
+      e.currentTarget.blur()
+      const rect = e.currentTarget.getBoundingClientRect()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      press.current = e.pointerId
+      send({ type: 'move', grab: { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top } })
+    }}
+    onClick={e => { e.stopPropagation(); if (!e.detail) send({ type: open || locked ? 'lock' : 'click' }) }}>
+    {floating && !open && <b aria-hidden="true" className="absolute inset-y-0 left-1/2 -translate-x-1/2" style={{ width: stripWidth }} />}
+    <span aria-hidden="true">
+      <i />
+      {(floating || locked) && <svg key={physical ? 'edge' : 'pill'}
+        style={locked && physical ? { translate: `${stripWidth / 2 - 15}px ${-metrics.notch.height / 2 - 3}px` } : undefined} width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        <path className="shackle" d="M6 9V6a4 4 0 0 1 8 0v3" />
+        <rect x="4" y="9" width="12" height="9" rx="2.5" />
+        <path d="M10 12.5v1.8" />
+      </svg>}
+      <i />
+    </span>
+  </button>
 }
 
 // Restore subscriptions and layout on approach. The panel remains invisible and inert
@@ -71,7 +257,7 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
       frame = requestAnimationFrame(() => {
         frame = 0
         const { agents, phase, peeking, notice } = useKnotch.getState()
-        if (agents.pending.length || peeking || notice || phase === 'expanded') return
+        if (useKnotch.getState().locked || agents.pending.length || peeking || notice || phase === 'expanded') return
         clearTimeout(timer)
         startTransition(() => setPreparing(true))
         timer = setTimeout(() => setPreparing(false), 450)
@@ -135,7 +321,7 @@ function Activity_({ wing, metrics, below, trailing, children }: { wing: number;
 /** Without agents to show: the meeting about to start, or the music playing. */
 function Ambient() {
   const metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => mainSource(s.widgets?.media))
-  const cover = useAccent(track?.artwork), accent = prefs.artworkTint ? cover : prefs.accentColor
+  const cover = useAccent(track?.artwork), accent = prefs.artworkTint ? readableTint(cover, prefs.notchColor) : 'var(--color-accent)'
   const soon = !!meeting && prefs.tabs.includes('calendar')
   const content = () => {
     if (soon) return <Activity_ wing={MEETING_WING} metrics={metrics} below={prefs.activityBelow} trailing={<Until start={meeting.start} />}><span className="text-blue"><SF name="video.fill" size={12} /></span></Activity_>

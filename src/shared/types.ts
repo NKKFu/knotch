@@ -8,6 +8,8 @@ export interface Prefs {
   hideWhenIdle: boolean
   /** 'builtIn', 'primary' or a display id. */
   display: string
+  /** Compact center X and top Y as fractions of the display. Null docks at the top. */
+  position: { display: number; x: number; y: number } | null
   peekBehind: boolean
   launchAtLogin: boolean
   hotkey: string
@@ -23,6 +25,9 @@ export interface Prefs {
   hoverMargin: number
   cornerRadius: number
   topRadius: number
+  notchColor: string
+  separateNotchColors: boolean
+  openNotchColor: string | null
   accentColor: string
   /** Music takes its color from the cover. */
   artworkTint: boolean
@@ -180,6 +185,11 @@ export interface Snapshot {
   metrics: Metrics
   phase: Phase
   pinned: boolean
+  locked?: boolean
+  /** Compact center and top in window coordinates, plus the available space. */
+  floating?: { x: number; y: number; width: number; height: number; dockTarget?: boolean } | null
+  moving?: boolean
+  docking?: { x: number; y: number } | null
   /** Hidden for a moment, to reach what is behind. */
   peeking: boolean
   /** The panel is being dragged by a corner: it follows the cursor without springs. */
@@ -209,6 +219,8 @@ export type Decision = 'allow' | 'deny' | 'defer'
 /** Everything the interface can ask the main process to do. */
 export type Command =
   | { type: 'click' } | { type: 'expand' } | { type: 'collapse' } | { type: 'quit' }
+  | { type: 'lock' }
+  | { type: 'move'; grab: { x: number; y: number } | null; cancel?: boolean }
   | { type: 'pin'; on: boolean }
   | { type: 'editHome'; on: boolean }
   /** A text field of the panel starts or stops being used. */
