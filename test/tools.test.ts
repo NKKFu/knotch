@@ -19,7 +19,7 @@ import { CodexRemoteWatcher, parseCloudThread, parseSignal } from '../src/main/a
 import { claudeSignedOut, focusProcess, providerOf } from '../src/main/agents/processes'
 import type { AgentEvent } from '../src/main/agents/reducer'
 import { HookServer, socketPath, type HookMessage } from '../src/main/agents/server'
-import { codexCommand, CodexWatcher } from '../src/main/agents/codex'
+import { codexCommands, CodexWatcher } from '../src/main/agents/codex'
 import { chatLink, replyText } from '../src/main/agents/service'
 import { wingOf } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
@@ -689,9 +689,9 @@ describe('a reply that left something running', () => {
     const started = (id: number) => row('response_item', { type: 'custom_tool_call_output', call_id: 'c', output: [{ type: 'input_text', text: JSON.stringify({ output: 'private', session_id: id }) }] })
     const ended = (id: number) => row('event_msg', { type: 'item_completed', item: { type: 'CommandExecution', process_id: String(id), status: 'completed' } })
     const event = (type: string) => row('event_msg', { type })
-    expect(codexCommand(started(7))).toMatchObject({ id: '7', running: true })
-    expect(codexCommand(ended(7))).toMatchObject({ id: '7', running: false })
-    expect(codexCommand(row('response_item', { type: 'message', content: '"session_id":7' }))).toBeNull()
+    expect(codexCommands(started(7))).toMatchObject([{ id: '7', running: true }])
+    expect(codexCommands(ended(7))).toMatchObject([{ id: '7', running: false }])
+    expect(codexCommands(row('response_item', { type: 'message', content: '"session_id":7' }))).toEqual([])
     const w = new CodexWatcher(folder, e => { if (e.kind.type !== 'info') seen.push(e.kind.type) }, Date.now() - 1000)
     stop = () => w.stop()
     // What an old log left open is not taken for running.

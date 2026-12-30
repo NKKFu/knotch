@@ -87,7 +87,6 @@ export function codexCommands(line: string): CommandSignal[] {
     return signals
   } catch { return [] }
 }
-export const codexCommand = (line: string) => codexCommands(line)[0] ?? null
 function windowsFrom(limits: Payload, used: string, minutes: string, resets: string): UsageWindow[] {
   return ['primary', 'secondary'].flatMap(key => {
     const w = asObject(limits[key])

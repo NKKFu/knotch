@@ -1,4 +1,4 @@
-// Draws the tray icons (a screen with the notch open) without any image library: node resources/make-tray.mjs
+// Draws the tray icons (a screen with the notch open) without any image library: node scripts/make-tray.mjs
 import { writeFileSync } from 'node:fs'
 import { crc32, deflateSync } from 'node:zlib'
 const chunk = (type, data) => {
@@ -25,6 +25,6 @@ function png(size, [r, g, b]) {
   const head = Buffer.alloc(13); head.writeUInt32BE(size); head.writeUInt32BE(size, 4); head.set([8, 6, 0, 0, 0], 8)
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))])
 }
-const save = (name, size, color) => writeFileSync(new URL(name, import.meta.url), png(size, color))
+const save = (name, size, color) => writeFileSync(new URL(`../resources/${name}`, import.meta.url), png(size, color))
 save('trayTemplate.png', 18, [0, 0, 0]); save('trayTemplate@2x.png', 36, [0, 0, 0])
 save('tray.png', 32, [124, 156, 255])
