@@ -2,26 +2,28 @@
 const { spawnSync } = require('node:child_process')
 const { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
+const { tmpdir } = require('node:os')
+const { createHash } = require('node:crypto')
+const windows = process.platform === 'win32'
 const { connect } = require('node:net')
 const { setTimeout: wait } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 
 if (!process.versions.electron) {
-  if (process.platform === 'win32') throw new Error('The opening benchmark requires a Unix socket.')
   const root = resolve(__dirname, '..')
-  const home = mkdtempSync('/tmp/knotch-open-'), data = join(home, 'data')
+  const home = mkdtempSync(join(windows ? tmpdir() : '/tmp', 'knotch-open-')), data = join(home, 'data')
   try {
     mkdirSync(data)
     cpSync(join(root, 'out'), join(home, 'out'), { recursive: true })
     cpSync(__filename, join(home, 'open.cjs'))
-    for (const dir of ['resources', 'node_modules']) symlinkSync(join(root, dir), join(home, dir))
+    for (const dir of ['resources', 'node_modules']) symlinkSync(join(root, dir), join(home, dir), windows ? 'junction' : 'dir')
     writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'knotch-opening-test', main: 'open.cjs', version: '0.0.1' }))
     const glide = process.argv.includes('--glide')
     const hover = glide || process.argv.includes('--hover')
     writeFileSync(join(data, 'preferences.json'), JSON.stringify({ format: 5, tabs: ['music', 'agents', 'system', 'files', 'calendar', 'time', 'shortcuts'], agentPassive: false, agentUsage: false,
       agentProviders: ['codex'], trigger: hover ? 'hover' : 'click', sounds: false, agentNotifyDone: false, agentNotifyWaiting: false }))
-    const env = { ...process.env, HOME: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: home,
-      XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), KNOTCH_NOTCH: '185x32', KNOTCH_PLAIN: '1' }
+    const env = { ...process.env, HOME: home, USERPROFILE: home, KNOTCH_DATA: data, CODEX_HOME: join(home, 'codex'), XDG_CONFIG_HOME: home,
+      XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), KNOTCH_NOTCH: process.platform === 'darwin' ? '185x32' : '', KNOTCH_PLAIN: '1' }
     for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'KNOTCH_CAPTURE', 'KNOTCH_CAPTURE_CLICK']) delete env[key]
     const idle = Number(process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? 60)
     assert.ok(idle >= 1 && idle <= 600)
@@ -37,13 +39,15 @@ if (!process.versions.electron) {
   } finally { rmSync(home, { recursive: true, force: true }) }
 } else {
   const { app, BrowserWindow, screen } = require('electron')
-  assert.equal(realpathSync(process.env.HOME), __dirname)
+  assert.equal(realpathSync(process.env.HOME), realpathSync(__dirname))
   require('./out/main/index.js')
   app.whenReady().then(measure).then(() => app.quit(), e => { console.error(e); app.exit(1) })
 
   async function measure() {
+    const endpoint = windows ? '\\\\.\\pipe\\knotch-desktop-' + createHash('sha256').update(process.env.USERPROFILE.toLowerCase()).digest('hex').slice(0, 16)
+      : join(__dirname, '.knotch-desktop/hook.sock')
     const request = msg => new Promise((resolve, reject) => {
-      const socket = connect(join(__dirname, '.knotch-desktop/hook.sock'))
+      const socket = connect(endpoint)
       let reply = ''
       socket.on('connect', () => socket.write(JSON.stringify({ v: 1, ...msg }) + '\n'))
         .on('data', s => { reply += s }).on('error', reject).on('end', () => resolve(reply))
@@ -70,7 +74,15 @@ if (!process.versions.electron) {
     }
     const move = y => {
       depth = y
-      window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: bounds.width / 2, y })
+      if (process.platform !== 'linux') window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: bounds.width / 2, y })
+    }
+    const evaluate = expression => window.webContents.executeJavaScript(expression)
+    const until = async expression => {
+      for (let i = 0; i < 100; i++) {
+        if (await evaluate(expression)) return
+        await wait(25)
+      }
+      assert.fail('Expected ' + expression)
     }
     const count = Number(process.env.KNOTCH_SESSION_COUNT)
     const startSession = i => request({ provider: 'codex', payload: { session_id: String(i), hook_event_name: 'PreToolUse',
@@ -121,33 +133,56 @@ if (!process.versions.electron) {
           writeFileSync(process.env.KNOTCH_BENCH_IMAGE, image.toPNG())
         }
       }
-      if (hover) move(650)
+      if (hover && i === 7 && process.env.KNOTCH_VERIFY_PANEL === '1') {
+        const pin = "document.querySelector('footer button[role=switch]')"
+        await evaluate(pin + '.click()')
+        await until(pin + "?.getAttribute('aria-checked') === 'true'")
+        move(650)
+        await wait(300)
+        assert.match(await ctl('status'), /expanded/)
+        await evaluate(pin + '.click()')
+        await until("!document.querySelector('header')?.getBoundingClientRect().height")
+        console.log('Verified Keep open across a pointer exit and automatic collapse on unpin')
+      } else if (hover) move(650)
       else await ctl('collapse')
       await wait(300)
       assert.doesNotMatch(await ctl('status'), /expanded/)
     }
     if (process.env.KNOTCH_VERIFY_PANEL === '1' || process.env.KNOTCH_VERIFY_MOTION === '1') {
-      const evaluate = expression => window.webContents.executeJavaScript(expression)
-      const until = async expression => {
-        for (let i = 0; i < 100; i++) {
-          if (await evaluate(expression)) return
-          await wait(25)
-        }
-        assert.fail('Expected ' + expression)
-      }
       await until("!document.querySelector('header')?.getBoundingClientRect().height")
       if (process.env.KNOTCH_VERIFY_MOTION === '1') {
         assert.ok(count, 'The motion check needs active sessions')
-        const paused = "document.querySelector('.quiet .comet')"
-        const running = "document.querySelector('.comet')?.getAnimations().length > 0"
+        const running = selector => `Array.from(document.querySelectorAll('${selector}')).some(el => el.getAnimations().length > 0)`
         const reduced = await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
-        if (!reduced) await until(running)
-        await wait(31000)
-        await until(`!!${paused} && !${paused}.getAnimations().length`)
+        const waiting = () => request({ provider: 'codex', payload: { session_id: '1', hook_event_name: 'PermissionRequest', tool_name: 'Bash' } })
+        await waiting()
+        if (!reduced) await until(running('.ring-pulse'))
+        await wait(3000)
+        await until(`!${running('.ring-pulse, .comet')}`)
         await startSession(1)
-        await until(`!${paused}`)
-        if (!reduced) await until(running)
-        console.log('Verified quiet rings and restart on activity')
+        if (!reduced) await until(running('.comet'))
+        await wait(3000)
+        await until(`!${running('.comet')}`)
+        await startSession(1)
+        await wait(200)
+        assert.equal(await evaluate(running('.comet')), false)
+        // The strip should resume on its own without another hook event.
+        await wait(4000)
+        if (!reduced) await until(running('.comet'))
+        else assert.equal(await evaluate(running('.comet')), false)
+        await ctl('expand')
+        await until("!!document.querySelector('.panel-layer:not([inert]) .comet')")
+        await wait(3200)
+        const ring = "document.querySelector('.panel-layer:not([inert]) .comet')"
+        assert.equal(await evaluate(running('.panel-layer .comet')), !reduced)
+        if (!reduced) {
+          const before = await evaluate(`getComputedStyle(${ring}).transform`)
+          await wait(250)
+          assert.notEqual(await evaluate(`getComputedStyle(${ring}).transform`), before)
+        }
+        await ctl('collapse')
+        await until("document.querySelector('.panel-layer')?.hidden")
+        console.log('Verified periodic strip motion, sustained panel motion and brief waiting alerts')
       }
       if (await evaluate("typeof window.knotch.onPrepare === 'function'")) {
         // A near miss can prepare layout briefly, never display the panel or take input.

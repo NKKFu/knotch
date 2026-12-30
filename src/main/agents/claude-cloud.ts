@@ -50,7 +50,7 @@ export class ClaudeCloudSessions {
   constructor(private read: () => Promise<CloudSession[] | null>, private sink: (events: AgentEvent[]) => void) {}
 
   update(on: boolean): void {
-    if (on === this.running) return
+    if (on === this.running && (on || !this.seen.size)) return
     this.running = on
     this.generation++
     this.early = undefined
@@ -59,6 +59,13 @@ export class ClaudeCloudSessions {
     const events = [...this.seen.keys()].map(id => this.event(id, { type: 'sessionEnded' }))
     this.seen.clear()
     if (events.length) this.sink(events)
+  }
+
+  pause(): void {
+    this.running = false
+    this.generation++
+    this.early = undefined
+    clearTimeout(this.timer)
   }
 
   private async poll(generation: number, first: boolean, delay: number): Promise<void> {

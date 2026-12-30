@@ -43,6 +43,7 @@ export interface Prefs {
   // Agents
   agentProviders: Provider[]
   /** Finds sessions from the tools' own logs, without hooks. */
+  agentsOnly: boolean
   agentPassive: boolean
   /** Icons beside the notch while the panel is closed. */
   agentCompact: boolean
@@ -118,7 +119,7 @@ export type AgentStatus = 'idle' | 'processing' | 'working' | 'background' | 'wa
 export interface AgentSession {
   id: string; provider: Provider; sessionID: string; status: AgentStatus
   title?: string; model?: string; cwd?: string; activity?: string
-  turnStartedAt?: number; turnEndedAt?: number; lastEventAt: number; lastHookAt?: number
+  turnID?: string; turnStartedAt?: number; turnEndedAt?: number; lastEventAt: number; lastHookAt?: number
   contextPercent?: number; pid?: number
   /** The chat's id inside the tool's desktop app. */
   host?: string
@@ -131,12 +132,19 @@ export interface PermissionRequest {
   detail: string
   reason?: string; receivedAt: number; deadline: number
 }
+export const ACCOUNT_PROVIDERS = ['codex', 'claude', 'cursor', 'opencode'] as const
+export type AccountProvider = typeof ACCOUNT_PROVIDERS[number]
+export interface Account { id: string; provider: AccountProvider; label: string }
+export interface AccountReading extends Account { windows: UsageWindow[]; checkedAt?: number; failed?: boolean }
+export type AccountAction = { kind: 'list' } | { kind: 'remove'; id: string }
+  | { kind: 'add'; provider: AccountProvider; label: string; key?: string }
 export interface UsageWindow { label: string; group?: string; usedPercent: number; resetsAt?: number }
 export interface HistoryEntry { id: string; provider: Provider; project: string; outcome: AgentStatus; startedAt: number; endedAt: number; message?: string }
 export interface AgentsState {
   sessions: AgentSession[]
   pending: PermissionRequest[]
   history: HistoryEntry[]
+  accounts?: AccountReading[]
   usage: Partial<Record<Provider, UsageWindow[]>>
   /** Short text for tools without a limit of their own, one line per item. */
   notes: Partial<Record<Provider, string[]>>
@@ -209,12 +217,15 @@ export type Command =
   | { type: 'openSettings'; pane?: string }
   | { type: 'decide'; id: string; decision: Decision }
   | { type: 'openSession'; id: string } | { type: 'openTool'; provider: Provider } | { type: 'removeSession'; id: string }
+  | { type: 'limitsVisible'; on: boolean }
   | { type: 'playSound'; name: string } | { type: 'refreshUsage' } | { type: 'clearHistory' }
   | { type: 'diagnostics' } | { type: 'permission'; pane: 'Accessibility' | 'Calendars' | 'Reminders' }
 
 export interface DisplayInfo { id: string; label: string }
 export interface KnotchAPI {
   update(action: UpdateAction): Promise<void>
+  enteringKey(on: boolean): void
+  accounts(action: AccountAction): Promise<{ accounts: Account[]; error?: string }>
   snapshot(): Promise<Snapshot>
   onPatch(listener: (patch: StatePatch) => void): () => void
   onPrepare(listener: () => void): () => void

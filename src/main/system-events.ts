@@ -23,9 +23,10 @@ export class SystemEvents {
   constructor(private helper: string, private read: () => Prefs, private line: (line: string) => void) {}
   update(): void {
     if (this.stopped || process.platform !== 'darwin' || !existsSync(this.helper)) return
-    const { indicators, replaceSystemHUD, lowBattery, inFullscreen } = this.read()
+    const { indicators, replaceSystemHUD: replace, lowBattery, inFullscreen, agentsOnly } = this.read()
+    const replaceSystemHUD = !agentsOnly && replace
     const fullscreen = inFullscreen === 'hide'
-    const wanted = indicators.filter(i => INDICATORS.includes(i))
+    const wanted = agentsOnly ? [] : indicators.filter(i => INDICATORS.includes(i))
     if (!wanted.length && !replaceSystemHUD && !fullscreen) { this.kill(); return }
     const config = JSON.stringify({ indicators: wanted, replaceHUD: replaceSystemHUD, lowBattery, fullscreen })
     if (!this.child) this.launch()

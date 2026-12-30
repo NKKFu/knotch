@@ -70,7 +70,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
   },
   opencode: {
     features: { activity: true, waiting: true, approvals: true, usage: true },
-    note: "Shows up from the local database (OpenCode 2.x); waiting and approval need the plugin. OpenCode has no limit of its own, so usage shows today's tokens and cost.",
+    note: "Shows up from the local database (OpenCode 2.x); waiting and approval need the plugin. Connect OpenCode Go for subscription limits or view today’s local tokens and cost.",
     installed: () => !!findTool('opencode') || macApp('OpenCode') || elsewhere(openCodeDatabase()),
     session: p => str(p['session_id']), cwd: p => str(p['cwd']),
     events(p) {
@@ -96,7 +96,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
     }
   },
   cursor: {
-    features: { activity: true, waiting: false, approvals: false, usage: false }, note: "Cursor's hooks report neither when it is waiting for you nor the plan's usage.",
+    features: { activity: true, waiting: false, approvals: false, usage: true }, note: "Connect a Cursor account to see plan limits. Its hooks do not report waiting.",
     installed: () => macApp('Cursor') || existsSync(join(homedir(), '.cursor')) || !!findTool('cursor') || !!findTool('cursor-agent'),
     session: p => str(p['conversation_id']) ?? str(p['session_id']), cwd: p => first(p['workspace_roots']) ?? str(p['cwd']),
     events(p) {

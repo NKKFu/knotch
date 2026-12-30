@@ -8,6 +8,7 @@ import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
 import { ordered, reduce, type AgentEvent } from './reducer'
 
+export const USAGE_TTL = 5 * 60_000
 export const emptyAgents = (): AgentsState => ({ sessions: [], pending: [], history: [], usage: {}, notes: {}, tools: [], running: [], problem: null, unseen: [], fetchingUsage: false })
 const project = (s: AgentSession) => (s.cwd ? baseName(s.cwd) : PROVIDER_TITLES[s.provider])
 
@@ -20,7 +21,9 @@ export class AgentStore {
   private endedAt = new Map<string, number>()
   private replies = new Map<string, { respond: (d: Decision) => void; timer: NodeJS.Timeout; parallel: boolean }>()
   private unseen = new Map<string, NodeJS.Timeout>()
-  private usageTime: Partial<Record<Provider, number>> = {}
+  private provisionalTime: Partial<Record<Provider, number>> = {}
+  private completeTime: Partial<Record<Provider, number>> = {}
+  private usageTime: Partial<Record<Provider, Map<string, number>>> = {}
   private file: string
   private saving?: NodeJS.Timeout
   private cleanup: NodeJS.Timeout
@@ -58,7 +61,17 @@ export class AgentStore {
 
   private accept(e: AgentEvent, willAsk: boolean): boolean {
     if (!this.prefs.agentProviders.includes(e.provider)) return false
-    if (e.kind.type === 'usage') { if (this.prefs.agentUsage) this.setUsage(e.provider, e.kind.windows, e.time); return false }
+    if (e.kind.type === 'usage') {
+      if (!this.prefs.agentUsage) return false
+      const { partial, provisional, windows } = e.kind
+      if (provisional) {
+        if (e.time < (this.completeTime[e.provider] ?? 0) || e.time < Date.now() - USAGE_TTL) return false
+        if (e.time < (this.provisionalTime[e.provider] ?? 0)) return false
+        this.provisionalTime[e.provider] = e.time
+        this.set({ usage: { ...this.state.usage, [e.provider]: windows } })
+      } else this.setUsage(e.provider, windows, e.time, partial)
+      return false
+    }
     const id = `${e.provider}:${e.sessionID}`, known = this.sessions.get(id)
     if (!known && e.time < (this.endedAt.get(id) ?? 0)) return false
     if (e.kind.type === 'sessionEnded' && !known) this.endedAt.set(id, e.time)
@@ -180,6 +193,8 @@ export class AgentStore {
     for (const s of this.sessions.values()) if (s.provider === provider) this.discard(s)
     if (count !== this.sessions.size) this.publish()
     delete this.usageTime[provider]
+    delete this.completeTime[provider]
+    delete this.provisionalTime[provider]
     if (this.state.usage[provider] || this.state.notes[provider])
       this.set({ usage: { ...this.state.usage, [provider]: undefined }, notes: { ...this.state.notes, [provider]: undefined } })
   }
@@ -194,18 +209,32 @@ export class AgentStore {
   }
   setFetching(on: boolean): void { this.set({ fetchingUsage: on }) }
   hasRecentUsage(provider: Provider, now = Date.now()): boolean {
-    const at = this.usageTime[provider], windows = this.state.usage[provider]
-    return !!at && now - at < 180000 && !!windows?.length && windows.every(w => !w.resetsAt || w.resetsAt > now)
+    const at = this.completeTime[provider], windows = this.state.usage[provider]
+    return !!at && now - at < USAGE_TTL && !!windows?.length && windows.every(w => !w.resetsAt || w.resetsAt > now)
   }
   clearUsage(provider: Provider): void {
     delete this.usageTime[provider]
+    delete this.completeTime[provider]
+    delete this.provisionalTime[provider]
     if (this.state.usage[provider]) this.set({ usage: { ...this.state.usage, [provider]: undefined } })
   }
   /** An old log line never replaces a newer reading. */
-  setUsage(provider: Provider, windows: UsageWindow[], time: number): void {
-    if (time < (this.usageTime[provider] ?? 0)) return
-    this.usageTime[provider] = time
+  setUsage(provider: Provider, windows: UsageWindow[], time: number, partial = false): void {
+    if (time < (this.completeTime[provider] ?? 0)) return
+    delete this.provisionalTime[provider]
     const old = this.state.usage[provider]
+    // A live five-hour update can arrive while the CLI is reading the weekly quota.
+    const times = this.usageTime[provider] ??= new Map<string, number>()
+    const key = (w: UsageWindow) => JSON.stringify([w.label, w.group])
+    const newer = (w: UsageWindow) => (times.get(key(w)) ?? 0) > time
+    const accepted = windows.filter(w => !newer(w))
+    const kept = old?.filter(w => newer(w) || (partial && !accepted.some(n => key(n) === key(w)))) ?? []
+    if (!partial) {
+      this.completeTime[provider] = time
+      for (const [id, at] of times) if (at <= time) times.delete(id)
+    }
+    for (const w of accepted) times.set(key(w), time)
+    windows = [...accepted, ...kept]
     if (old?.length === windows.length && old.every((w, i) => {
       const next = windows[i]!
       return w.label === next.label && w.group === next.group && w.usedPercent === next.usedPercent && w.resetsAt === next.resetsAt
@@ -262,8 +291,11 @@ export class AgentStore {
       if ((s.pid && !alive(s.pid)) || (!isActive(s) && quiet > (s.pid ? 3 * 3600000 : 600000))) {
         this.discard(s); changed = true
       }
-      // No known process and no signal for 20 min: we do not claim it is still working.
-      else if (isActive(s) && s.status !== 'waiting' && !s.pid && quiet > 20 * 60000) {
+      // One Codex server can own many threads. Its PID alone does not prove
+      // a silent foreground turn is still running. Preserve approvals and
+      // specifically identified background commands.
+      else if (isActive(s) && s.status !== 'waiting' && quiet > 20 * 60000 &&
+          (!s.pid || (s.provider === 'codex' && s.status !== 'background'))) {
         this.sessions.set(s.id, { ...s, status: 'idle', activity: 'No recent signal' }); changed = true
       }
     }

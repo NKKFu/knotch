@@ -17,6 +17,7 @@ import { tidy } from './tidy'
 const port = parentPort!
 const post = (message: MonitorMessage) => port.postMessage(message)
 type Watcher = { start(): void | Promise<void>; stop(): void }
+const remote = new Map<Provider, Watcher>()
 const watchers = new Map<Provider, Watcher>()
 const pending: AgentEvent[] = []
 let scheduled = false
@@ -41,17 +42,11 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
   const sink = (event: AgentEvent) => { if (watchers.get(provider) === watcher) enqueue(event) }
   switch (provider) {
     case 'claude': watcher = new ClaudeWatcher(claudeHome(), cwd => cwd === queryFolder, sink, claudeDesktopRoots()); break
-    case 'codex': {
-      const local = new CodexWatcher(join(codexHome(), 'sessions'), sink, since)
-      // Conversations on another computer or in Codex Cloud, as seen by the Mac app.
-      const remote = process.platform === 'darwin' ? new CodexRemoteWatcher(codexDesktopLogs(), join(codexHome(), 'sqlite/codex.db'), sink, join(codexHome(), '.codex-global-state.sqlite')) : undefined
-      watcher = { start: () => { remote?.start(); return local.start() }, stop: () => { local.stop(); remote?.stop() } }
-      break
-    }
+    case 'codex': watcher = new CodexWatcher(join(codexHome(), 'sessions'), sink, since); break
     case 'antigravity': {
-      const local = new AntigravityWatcher(geminiHome(), sink), cloud = new AntigravityCloud(geminiHome(), sink)
+      const local = new AntigravityWatcher(geminiHome(), sink)
       const tasks = new AntigravityTasks(geminiHome(), work => local.setWork(work))
-      watcher = { start: () => { cloud.start(); tasks.start(); return local.start() }, stop: () => { local.stop(); cloud.stop(); tasks.stop() } }
+      watcher = { start: () => { tasks.start(); return local.start() }, stop: () => { local.stop(); tasks.stop() } }
       break
     }
     case 'opencode': watcher = new OpenCodeWatcher(openCodeDatabase(), sink); break
@@ -71,6 +66,22 @@ port.on('message', (command: MonitorCommand) => {
   for (const [provider, watcher] of watchers) if (!command.providers.includes(provider)) {
     watchers.delete(provider)
     watcher.stop()
+  }
+  // Keep local tails and session ownership intact when only remote discovery changes.
+  for (const [provider, watcher] of remote) if (command.localOnly || !command.providers.includes(provider)) {
+    remote.delete(provider)
+    watcher.stop()
+  }
+  if (!command.localOnly) for (const provider of command.providers) {
+    if (remote.has(provider)) continue
+    let watcher: Watcher
+    const sink = (event: AgentEvent) => { if (remote.get(provider) === watcher) enqueue(event) }
+    if (provider === 'codex' && process.platform === 'darwin') {
+      watcher = new CodexRemoteWatcher(codexDesktopLogs(), join(codexHome(), 'sqlite/codex.db'), sink, join(codexHome(), '.codex-global-state.sqlite'))
+    } else if (provider === 'antigravity') watcher = new AntigravityCloud(geminiHome(), sink)
+    else continue
+    remote.set(provider, watcher)
+    watcher.start()
   }
   for (const provider of command.providers) if (!watchers.has(provider)) {
     try { watch(provider, command.queryFolder, command.since) }

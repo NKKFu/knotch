@@ -29,7 +29,7 @@ export function rolloutEvents(line: string, meta: Meta, pid?: number, now = Date
   const p = asObject(o['payload'])
   if (!p) return []
   const time = Date.parse(String(o['timestamp'] ?? '')) || now
-  const make = (kind: EventKind): AgentEvent => ({ provider: 'codex', sessionID: meta.id, kind, time, origin: 'passive', cwd: meta.cwd, pid })
+  const make = (kind: EventKind): AgentEvent => ({ provider: 'codex', sessionID: meta.id, kind, time, origin: 'passive', cwd: meta.cwd, pid, turn: typeof p['turn_id'] === 'string' ? p['turn_id'] : undefined })
   switch (p['type']) {
     case 'task_started': case 'turn_started': return [make({ type: 'turnStarted' })]
     case 'task_complete': case 'turn_complete': return [make({ type: 'turnFinished' })]
@@ -53,22 +53,41 @@ export function rolloutEvents(line: string, meta: Meta, pid?: number, now = Date
     default: return []
   }
 }
-/** A command that a log line leaves running, or that ended. Only its number is used. */
-export function codexCommand(line: string): { id: string; running: boolean; time: number } | null {
-  const head = line.slice(0, 260), ended = head.includes('"item_completed"')
-  if (!ended && !head.includes('_call_output"')) return null
-  if (!/process_id|session_id|session ID/.test(line)) return null
+type CommandSignal = { id: string; running: boolean; time: number }
+/** One tool response can contain several command results. Never search stdout
+ * for IDs. It can contain source code, logs or another command's status. */
+export function codexCommands(line: string): CommandSignal[] {
+  const head = line.slice(0, 260)
+  if ((!head.includes('"item_completed"') && !head.includes('_call_output"')) || !/process_id|session_id|session ID/.test(line)) return []
   try {
     const o = JSON.parse(line) as Payload, p = asObject(o['payload']), time = Date.parse(String(o['timestamp'] ?? '')) || Date.now()
-    if (ended) {
-      const item = asObject(p?.['item']), id = item?.['process_id']
-      return item?.['type'] === 'CommandExecution' && (typeof id === 'string' || typeof id === 'number') ? { id: String(id), running: false, time } : null
+    if (!p) return []
+    if (p['type'] === 'item_completed') {
+      const item = asObject(p['item']), id = item?.['process_id']
+      return item?.['type'] === 'CommandExecution' && (typeof id === 'string' || typeof id === 'number')
+        ? [{ id: String(id), running: false, time }] : []
     }
-    // The tool answers with a number to come back to when the command outlives the call.
-    const id = /session_id[\\"\s]*:\s*(\d{1,9})\b|running with session ID (\d{1,9})\b/.exec(JSON.stringify(p?.['output'] ?? ''))
-    return id ? { id: (id[1] ?? id[2])!, running: true, time } : null
-  } catch { return null }
+    if (p['type'] !== 'function_call_output' && p['type'] !== 'custom_tool_call_output') return []
+    const output = p['output']
+    const blocks = Array.isArray(output) ? output.map(b => asObject(b)?.['text']) : [output]
+    const signals: CommandSignal[] = []
+    for (const block of blocks) {
+      if (typeof block !== 'string') continue
+      // Older CLIs use a plain status header before the output.
+      const legacy = /^(?:Chunk ID: [^\n]+\r?\n)?(?:Wall time: [^\n]+\r?\n)?Process running with session ID (\d+)\b/.exec(block)
+      if (legacy) { signals.push({ id: legacy[1]!, running: true, time }); continue }
+      if (!block.includes('"session_id"')) continue
+      try {
+        const result = asObject(JSON.parse(block)), id = result?.['session_id']
+        if (result && typeof result['output'] === 'string' && result['exit_code'] == null &&
+            (typeof id === 'string' || typeof id === 'number') && /^\d+$/.test(String(id)))
+          signals.push({ id: String(id), running: true, time })
+      } catch { /* Not a command result. */ }
+    }
+    return signals
+  } catch { return [] }
 }
+export const codexCommand = (line: string) => codexCommands(line)[0] ?? null
 function windowsFrom(limits: Payload, used: string, minutes: string, resets: string): UsageWindow[] {
   return ['primary', 'secondary'].flatMap(key => {
     const w = asObject(limits[key])
@@ -89,7 +108,7 @@ export function parseCodexUsage(output: string): UsageWindow[] | null {
   return null
 }
 
-interface Log { path: string; meta?: Meta; tail?: LineTail; pid?: number; size: number; time: number; commands: Set<string>; background?: boolean }
+interface Log { path: string; meta?: Meta; tail?: LineTail; pid?: number; size: number; time: number; commands: Set<string>; completed: Set<string>; turn?: string; closed?: boolean; background?: boolean }
 const RECENT = 24
 
 // File notifications make new sessions visible immediately. Some systems do
@@ -233,7 +252,7 @@ export class CodexWatcher {
       if (meta?.subagent) { this.offsets.set(path, size); return }
       // An incomplete session header is retried by the size poll.
       const tail = meta ? new LineTail(path, offset && offset > 0 && offset < size ? offset : undefined, 400_000) : undefined
-      log = { path, size: -1, time: info.mtimeMs, meta: meta ?? undefined, pid, tail, commands: new Set() }
+      log = { path, size: -1, time: info.mtimeMs, meta: meta ?? undefined, pid, tail, commands: new Set(), completed: new Set() }
       this.logs.set(path, log)
       this.offsets.delete(path)
       if (this.logs.size > RECENT) {
@@ -250,15 +269,33 @@ export class CodexWatcher {
     log.size = size
     log.time = info.mtimeMs
     for (const line of log.tail.lines()) {
-      const command = codexCommand(line)
-      if (command?.running) log.commands.add(command.id)
-      else if (command && log.commands.delete(command.id) && !log.commands.size && log.background) {
-        log.background = false
-        this.sink({ provider: 'codex', sessionID: log.meta.id, kind: { type: 'turnFinished' }, time: command.time, origin: 'passive', cwd: log.meta.cwd, pid: log.pid })
+      for (const command of codexCommands(line)) {
+        if (command.running) {
+          // A short-lived process can finish before the containing tool block
+          // flushes its initial "running" result. Completion wins in either order.
+          if (!log.completed.has(command.id)) log.commands.add(command.id)
+          continue
+        }
+        log.completed.add(command.id)
+        if (log.completed.size > 256) log.completed.delete(log.completed.values().next().value!)
+        if (log.commands.delete(command.id) && !log.commands.size && log.background) {
+          log.background = false
+          this.sink({ provider: 'codex', sessionID: log.meta.id, kind: { type: 'turnFinished' }, time: command.time, origin: 'passive', cwd: log.meta.cwd, pid: log.pid })
+        }
       }
       for (const e of rolloutEvents(line, log.meta, log.pid)) {
-        // The log never tells the end of a command that was running when you stopped the turn.
-        if (e.kind.type === 'interrupted') log.commands.clear()
+        // An old command can report its result after the reply or even during
+        // another turn. Only an explicit new turn reopens a completed reply.
+        const type = e.kind.type
+        if (type === 'turnStarted') {
+          log.turn = e.turn
+          log.closed = false
+        } else if (type === 'turnFinished' || type === 'interrupted' || type === 'failed') {
+          if (log.turn && e.turn && e.turn !== log.turn) continue
+          log.closed = true
+          if (type !== 'turnFinished' || !current) log.commands.clear()
+        } else if (log.closed && type === 'toolStarted') continue
+        if (e.kind.type === 'usage') e.kind.startedAt = info.birthtimeMs
         if (mode === 'limits' && e.kind.type !== 'usage') continue
         if (e.kind.type === 'turnFinished' && current && log.commands.size) { log.background = true; e.kind = { type: 'background' } }
         else if (e.kind.type !== 'usage' && e.kind.type !== 'context') log.background = false

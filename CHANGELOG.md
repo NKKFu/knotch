@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.9](https://github.com/NKKFu/knotch/releases/tag/v0.4.9) — 2026-12-29
+
+- Agents Only keeps the panel focused on coding sessions and stops unused widgets.
+- Track usage for multiple subscriptions and refresh limits from the panel.
+- More accurate running, waiting and finished states for agent threads.
+- Active rings spin continuously in the open panel and once every eight seconds in the strip to reduce CPU use.
+
 ## [0.4.8](https://github.com/NKKFu/knotch/releases/tag/v0.4.8) — 2026-12-29
 
 - Uses about a third less memory. The panel gives back what it used five seconds after it closes, opening and closing leave less behind, and agent logs are read a line at a time.

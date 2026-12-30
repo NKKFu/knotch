@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -56,6 +56,8 @@ it('follows a Codex thread on another computer from the desktop log and thread c
   mkdirSync(folder, { recursive: true })
   writeFileSync(log, resumed(thread, 'inProgress') + resumed(local, 'inProgress'))
 
+  // The watcher compares size and mtime. Two SQLite commits can otherwise share a filesystem tick.
+  utimesSync(path, new Date(now - 3000), new Date(now - 3000))
   const events: AgentEvent[] = [], watcher = new CodexRemoteWatcher(logs, path, e => events.push(e))
   watcher.poll()
   expect(events).toEqual([])

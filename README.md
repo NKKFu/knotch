@@ -26,14 +26,14 @@ Knotch sits at the top of one display, around the camera housing on a MacBook or
 
 ## Download
 
-| Platform | Install v0.4.8 | Portable download |
+| Platform | Install v0.4.9 | Portable download |
 | --- | --- | --- |
-| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.8/Knotch-Desktop-0.4.8-mac-arm64.dmg)** | — |
-| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.8/Knotch-Desktop-0.4.8-mac-x64.dmg)** | — |
-| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.4.8/Knotch-Desktop-0.4.8-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.4.8/Knotch-Desktop-0.4.8-win-x64.zip) |
-| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.4.8/Knotch-Desktop-0.4.8-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.4.8/Knotch-Desktop-0.4.8-linux-x64.tar.gz) |
+| macOS · Apple Silicon | **[Download ARM64 DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.9/Knotch-Desktop-0.4.9-mac-arm64.dmg)** | — |
+| macOS · Intel | **[Download Intel DMG](https://github.com/NKKFu/knotch/releases/download/v0.4.9/Knotch-Desktop-0.4.9-mac-x64.dmg)** | — |
+| Windows · x64 | **[Download installer](https://github.com/NKKFu/knotch/releases/download/v0.4.9/Knotch-Desktop-0.4.9-win-x64.exe)** | [ZIP](https://github.com/NKKFu/knotch/releases/download/v0.4.9/Knotch-Desktop-0.4.9-win-x64.zip) |
+| Linux · x64 | **[Download AppImage](https://github.com/NKKFu/knotch/releases/download/v0.4.9/Knotch-Desktop-0.4.9-linux-x86_64.AppImage)** | [tar.gz](https://github.com/NKKFu/knotch/releases/download/v0.4.9/Knotch-Desktop-0.4.9-linux-x64.tar.gz) |
 
-[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.4.8/SHA256SUMS.txt)
+[All releases](https://github.com/NKKFu/knotch/releases) · [SHA-256 checksums](https://github.com/NKKFu/knotch/releases/download/v0.4.9/SHA256SUMS.txt)
 
 - **macOS** — Open the DMG and drag Knotch Desktop to Applications. The Mac builds use ad hoc signatures without Apple notarization.
 - **Windows** — Run the installer or extract the entire ZIP. The Windows builds are unsigned.
@@ -48,6 +48,18 @@ Your OS may warn you or block launch. You can also [build from source](#run-from
 3. To answer requests from Knotch, review and connect the hook or plugin for a supported tool. You can always answer in the original tool.
 
 **Prefere português?** Em **Settings → General → Language**, escolha **Português (Brasil)**. A interface muda na hora. Para verificar a versão instalada, abra **Atualizações**.
+
+### Reducing background work
+
+In **Settings → General → Tabs**, turn on **Agents only** to keep local agent activity, hooks and approvals while suspending widgets, system indicators and remote discovery. Your tab choices and running timers return when you switch back. Knotch asks before stopping an active terminal command. The collapsed status rings settle after a few seconds. Locking or suspending the computer pauses cursor polling and optional background work.
+
+### Additional subscriptions
+
+In **Settings → AI agents**, enable the provider and **Plan limits**, then use **Additional accounts**. Give each account a short display name. For Codex and Claude, choose a trusted, already signed-in CLI configuration directory (the equivalent of `CODEX_HOME` or `CLAUDE_CONFIG_DIR`). The default profile is already included. Extra profiles supply limits only.
+
+For Cursor, enter a user API key. For OpenCode Go, enter a Go API key. Knotch uses Electron secure storage and refuses to save keys without a supported encryption backend. Connecting removes matching entries from Knotch clipboard history. Cursor keys are exchanged for a token at `api2.cursor.sh`, and Go limits are read from `opencode.ai`. Removing a connection deletes its local record and cached readings without revoking the provider key.
+
+Automatic checks run while the limits are visible. Knotch reuses readings for five minutes unless a quota resets or a login file changes. The refresh button checks immediately. Scroll across the cards for more accounts and hover for additional windows and reset times.
 
 ## Automatic updates
 
@@ -74,8 +86,8 @@ Open **Settings → AI agents** and enable the providers you use. Local tracking
 | --- | --- | --- | --- |
 | Claude Code, Codex | Sessions and steps | Waiting and approvals | Plan limits |
 | Antigravity | Sessions, steps and waiting | Faster step updates | Limits via the running app or `agy` |
-| OpenCode 2.x | Sessions and steps | Waiting and approvals | Today's tokens and cost |
-| Cursor | Requires hooks | Sessions and steps | Unavailable |
+| OpenCode 2.x | Sessions and steps | Waiting and approvals | Today's tokens and cost, plus optional OpenCode Go limits |
+| Cursor | Requires hooks | Sessions and steps | Plan limits with a Cursor user API key |
 | Gemini CLI | Requires hooks | Sessions, steps and waiting | Unavailable |
 
 **Approvals** apply to individual requests. Read the full action before choosing **Allow once**. If the app is unavailable, the request expires or you choose to answer in the tool, Knotch leaves the decision to the original tool. Automatic approval banners show the tool name. The full request is visible in the approval panel and may include sensitive data.
@@ -133,7 +145,7 @@ For ten minutes of inactivity on macOS, run `npm run bench:idle -- 600 --verify`
 
 ## Platform notes
 
-The strip pauses progress rings after 30 seconds without session activity to save power. Waiting alerts continue to pulse unless reduced motion is enabled. Approaching along the macOS menu bar lets you reach items behind the strip.
+Active task rings spin continuously in the open panel and make one lap every eight seconds in the collapsed strip to save power. Waiting alerts pulse briefly. Both respect reduced motion. Approaching along the macOS menu bar lets you reach items behind the strip.
 
 Knotch shows one display at a time. Session navigation depends on the host tool and OS. On macOS, selecting a terminal tab may trigger an Automation permission prompt. Linux uses X11 or XWayland and may need `xdotool` or `wmctrl` for window activation. Windows cannot determine the owning process from a Codex log alone.
 

@@ -10,6 +10,7 @@ Use Node.js 22.13+ or 24 LTS. Run `npm ci` at the repository root, then `npm run
 - The preload bridge exposes a narrow API. Keep approval details out of Settings and limit privileged actions to the intended window.
 - Add interface strings to `src/shared/locale.ts` and check English and Brazilian Portuguese. Preserve names, paths, commands and tool output.
 - Add a regression test under `test/` for a bug fix. Run `npm run check` and, with a desktop available, `npm run smoke`. The smoke test uses a temporary profile.
+- See [AGENTS.md](AGENTS.md) for native overlay and Electron tests, plus reproducible OSMates checks on Linux and Windows.
 - On macOS, run `npm run test:desktop` to exercise language switching and update controls. After a build, `node bench/desktop.cjs docs/images` captures synthetic sessions and update screens. Commit just the images used in the README.
 - For performance changes, follow [BENCHMARKS.md](BENCHMARKS.md). Record OS, CPU, build, workload, sample count and before/after results. Run `KNOTCH_BUDGETS=1 npm run bench` on a POSIX shell to apply the same limits as CI.
 

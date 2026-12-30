@@ -58,10 +58,11 @@ button { cursor: default; }
 .thumb { transition: left calc(0.32s / var(--speed)) var(--smooth), width calc(0.32s / var(--speed)) var(--smooth); }
 
 @keyframes pulse-ring { from { opacity: 1; } to { opacity: 0.3; } }
-.ring-pulse { animation: pulse-ring 0.8s ease-in-out infinite alternate; }
+.ring-pulse { animation: pulse-ring 0.65s ease-in-out 4 alternate; }
 @keyframes comet { from { transform: translateX(0); } to { transform: translateX(-100%); } }
-.comet { animation-name: comet; animation-iteration-count: infinite; }
-.quiet .comet, .panel-layer[inert] :is(.comet, .spokes, .ring-pulse) { animation-name: none; }
+.comet { animation-name: comet; }
+.panel-layer .comet { animation-iteration-count: infinite; }
+.panel-layer[inert] :is(.comet, .spokes, .ring-pulse) { animation-name: none; }
 @keyframes spokes { to { rotate: 360deg; } }
 .spokes { animation: spokes 0.8s steps(8) infinite; }
 @media (prefers-reduced-motion: reduce) {

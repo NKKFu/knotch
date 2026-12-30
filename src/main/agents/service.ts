@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { shell } from 'electron'
 import { PROVIDERS, type AgentSession, type Decision, type Provider } from '@shared/types'
 import type { Hub } from '../hub'
+import { Accounts, loginRevision } from './accounts'
 import { ADAPTERS } from './adapters'
 import { ANTIGRAVITY_CLOUD } from './antigravity-cloud'
 import { CLAUDE_CLOUD, ClaudeCloudSessions } from './claude-cloud'
@@ -10,7 +11,7 @@ import { KNOTCH_HOME } from './hooks'
 import { Monitor } from './monitor'
 import { agentPid, fetchClaudeCloud, fetchUsage, focusProcess, insideApp, openApp, queryFolder, runningTools } from './processes'
 import { HookServer, type HookMessage, type Reply } from './server'
-import type { AgentStore } from './store'
+import { USAGE_TTL, type AgentStore } from './store'
 import { asObject } from './summary'
 
 /** The decision in each tool's own format. An empty answer hands the question back to it. */
@@ -34,20 +35,37 @@ export function chatLink(s: Pick<AgentSession, 'provider' | 'host' | 'sessionID'
 
 /** Connects the tools' logs and hooks to the store. */
 export class AgentService {
+  readonly accounts: Accounts
+  private generation = 0
+  private limitsVisible = false
+  private usageTimer?: NodeJS.Timeout
+  private revisions = new Map<Provider, number>()
+  private attempts = new Map<Provider, number>()
   private monitor: Monitor
   private claudeRemote: ClaudeRemoteSessions
   private claudeCloud: ClaudeCloudSessions
   private opening?: NodeJS.Timeout
   private stopped = false
   private server: HookServer
-  private asked = 0
+  private sleeping = false
+  private visible = false
   private lastCheck = 0
   private checking?: Promise<void>
   private looking?: NodeJS.Timeout
   /** When the process of a session was last looked for. An agent calls many tools a second, and each search runs `ps` several times. */
   private searched = new Map<string, number>()
   constructor(private hub: Hub, private store: AgentStore, private folder: string, private control: (args: string[]) => string) {
-    this.monitor = new Monitor(queryFolder(folder), events => this.store.applyBatch(events), message => this.store.setProblem(message))
+    this.accounts = new Accounts(folder)
+    this.monitor = new Monitor(queryFolder(folder), events => this.store.applyBatch(events.filter(e => {
+      if (e.kind.type !== 'usage') return true
+      const revision = this.checkLogin(e.provider)
+      // A session already running through a login change can keep its old allowance.
+      if (revision) return (e.kind.startedAt ?? 0) >= revision && e.time >= revision
+      // A keychain-only login has no revision. Show a standalone provisional
+      // reading until the CLI answers, without merging it or delaying the probe.
+      e.kind.provisional = true
+      return !this.store.hasRecentUsage(e.provider)
+    })), message => this.store.setProblem(message))
     this.claudeRemote = new ClaudeRemoteSessions(events => this.store.applyBatch(events))
     this.claudeCloud = new ClaudeCloudSessions(() => fetchClaudeCloud(folder), events => this.store.applyBatch(events))
     this.server = new HookServer(KNOTCH_HOME, (m, r) => this.receive(m, r))
@@ -61,6 +79,7 @@ export class AgentService {
   }
   stop(): void {
     this.stopped = true
+    clearTimeout(this.usageTimer)
     clearTimeout(this.opening)
     clearInterval(this.looking)
     this.monitor.stop()
@@ -72,19 +91,39 @@ export class AgentService {
 
   /** Follows the settings: starts what was turned on, clears what was turned off. */
   update(): void {
-    const { agentProviders: wanted, agentPassive, agentCloud } = this.hub.state.prefs
-    this.monitor.update(agentPassive ? wanted : [])
-    if (!agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
-    this.claudeCloud.update(agentPassive && agentCloud && wanted.includes('claude'))
+    const { agentProviders: wanted, agentPassive, agentCloud, agentsOnly } = this.hub.state.prefs
+    this.generation++
+    this.publishAccounts()
+    this.monitor.update(agentPassive ? wanted : [], agentsOnly || this.sleeping)
+    if (agentsOnly || !agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
+    if (!this.sleeping) this.claudeCloud.update(!agentsOnly && agentPassive && agentCloud && wanted.includes('claude'))
     for (const p of PROVIDERS) if (!wanted.includes(p)) this.store.removeAll(p)
-    this.asked = 0
     this.lastCheck = 0
     void this.look()
+    this.scheduleUsage()
+  }
+  accountsChanged(): void {
+    this.generation++
+    this.publishAccounts()
+    this.scheduleUsage()
+  }
+  private publishAccounts(): void {
+    const { agents, prefs } = this.hub.state
+    const accounts = this.accounts.readings(prefs.agentUsage ? prefs.agentProviders : [])
+    this.hub.set({ agents: { ...agents, accounts } })
+  }
+  setLimitsVisible(on: boolean): void {
+    this.limitsVisible = on
+    this.scheduleUsage()
+  }
+  private scheduleUsage(): void {
+    clearTimeout(this.usageTimer)
+    if (this.limitsVisible && this.visible && !this.sleeping) this.usageTimer = setTimeout(() => void this.refreshUsage(true), 550)
   }
   /** Which tools are installed and which are open. */
   private async look(): Promise<void> {
     if (this.checking) return this.checking
-    if (Date.now() - this.lastCheck < 5000 || this.stopped) return
+    if (this.sleeping || Date.now() - this.lastCheck < 30000 || this.stopped) return
     this.checking = this.discoverTools()
     try { await this.checking } finally { this.checking = undefined }
   }
@@ -102,7 +141,8 @@ export class AgentService {
     if (!provider || !payload || !session || !prefs.agentProviders.includes(provider)) { reply.send(''); return }
     const time = typeof m.time === 'number' ? Math.min(m.time, Date.now()) : Date.now()
     const externalID = [payload['tool_use_id'], payload['tool_call_id'], payload['request_id']].find((v): v is string => typeof v === 'string' && !!v)
-    const base = { provider, sessionID: session, time, origin: 'hook' as const, cwd: adapter!.cwd(payload), externalID }
+    const turn = typeof payload['turn_id'] === 'string' ? payload['turn_id'] : undefined
+    const base = { provider, sessionID: session, turn, time, origin: 'hook' as const, cwd: adapter!.cwd(payload), externalID }
     const request = m.reply && prefs.agentApprovals ? adapter!.asks?.(payload) : null
     this.store.applyBatch(adapter!.events(payload).map(kind => ({ ...base, kind })), !!request)
     const key = `${provider}:${session}`
@@ -123,9 +163,23 @@ export class AgentService {
   }
 
   /** While the panel is open, keeps the tools and their limits current. */
+  setSleeping(on: boolean): void {
+    this.sleeping = on
+    if (on) {
+      this.claudeCloud.pause()
+      const { agentProviders, agentPassive } = this.hub.state.prefs
+      if (agentPassive) this.monitor.update(agentProviders, true)
+    }
+    else this.update()
+    this.setVisible(this.visible)
+  }
+
   setVisible(on: boolean): void {
+    this.visible = on
+    this.scheduleUsage()
     clearInterval(this.looking)
     clearTimeout(this.opening)
+    if (this.sleeping) return
     if (!on) {
       this.store.markSeen()
       // Opening a session collapses the panel before looking the row up.
@@ -136,37 +190,64 @@ export class AgentService {
     const check = async () => {
       if (this.stopped || this.hub.state.phase !== 'expanded') return
       const { agentPassive, agentProviders } = this.hub.state.prefs
-      if (process.platform === 'win32' && agentPassive && agentProviders.includes('claude')) void this.claudeRemote.refresh()
+      if (!this.hub.state.prefs.agentsOnly && process.platform === 'win32' && agentPassive && agentProviders.includes('claude')) void this.claudeRemote.refresh()
       this.claudeCloud.refresh()
       await this.look()
-      if (this.hub.state.phase === 'expanded' && Date.now() - this.asked > 180000) void this.refreshUsage(true)
+      if (this.hub.state.phase === 'expanded' && !this.sleeping && this.limitsVisible) void this.refreshUsage(true)
     }
     this.opening = setTimeout(() => {
       if (this.stopped || this.hub.state.phase !== 'expanded') return
       this.store.sweep()
       void check()
     }, 500)
-    this.looking = setInterval(check, 8000)
+    this.looking = setInterval(check, 30000)
+  }
+  private checkLogin(provider: Provider): number {
+    const revision = loginRevision(provider)
+    if (this.revisions.has(provider) && this.revisions.get(provider) !== revision) {
+      this.store.clearUsage(provider)
+      this.store.setNote(provider, [])
+      this.attempts.delete(provider)
+    }
+    this.revisions.set(provider, revision)
+    return revision
   }
   async refreshUsage(automatic = false): Promise<void> {
-    if (this.stopped || !this.hub.state.prefs.agentUsage || this.hub.state.agents.fetchingUsage) return
+    const { prefs, agents } = this.hub.state
+    const visible = () => this.limitsVisible && this.visible && this.hub.state.phase === 'expanded'
+    if (this.stopped || this.sleeping || !prefs.agentUsage || agents.fetchingUsage || (automatic && !visible())) return
+    const now = Date.now(), generation = this.generation
+    const current = () => !this.stopped && generation === this.generation
+    if (this.accounts.invalidateChangedProfiles()) this.publishAccounts()
+    for (const p of agents.tools) this.checkLogin(p)
+    const due = (p: Provider) => {
+      const at = this.attempts.get(p) ?? -Infinity
+      return !this.store.hasRecentUsage(p, now) && (now - at >= USAGE_TTL ||
+        agents.usage[p]?.some(w => w.resetsAt && w.resetsAt > at && w.resetsAt <= now))
+    }
+    const extra = this.accounts.list().filter(a => prefs.agentProviders.includes(a.provider) && (!automatic || this.accounts.due(a.id, now)))
     const tools = this.hub.state.agents.tools.filter(p => ADAPTERS[p].features.usage && this.hub.state.prefs.agentProviders.includes(p)
-      && (!automatic || !this.store.hasRecentUsage(p)))
-    if (!tools.length) return
-    this.asked = Date.now()
+      && p !== 'cursor' && (!automatic || due(p)))
+    if (!tools.length && !extra.length) return
     this.store.setFetching(true)
     try {
-      await Promise.all(tools.map(async p => {
-        const wanted = () => !this.stopped && this.hub.state.prefs.agentUsage && this.hub.state.prefs.agentProviders.includes(p)
+      const jobs = tools.map(p => async () => {
+        const wanted = () => current() && this.hub.state.prefs.agentUsage && this.hub.state.prefs.agentProviders.includes(p)
+        const started = Date.now()
         if (p === 'opencode') {
           const note = await this.monitor.openCodeUsage()
-          if (wanted()) this.store.setNote(p, note ?? ['Usage unavailable'])
+          if (wanted()) {
+            this.attempts.set(p, started)
+            this.store.setNote(p, note ?? ['Usage unavailable'])
+          }
           return
         }
+        const revision = this.checkLogin(p)
         const usage = await fetchUsage(p, this.folder).catch(() => null)
-        if (!wanted()) return
+        if (!wanted() || revision !== this.checkLogin(p)) return
+        this.attempts.set(p, started)
         if (Array.isArray(usage)) {
-          this.store.setUsage(p, usage, Date.now())
+          this.store.setUsage(p, usage, started)
           this.store.setNote(p, [])
           return
         }
@@ -175,8 +256,24 @@ export class AgentService {
           : usage === 'claude-cli-missing' ? ['Claude Code CLI not found']
           : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable']
         this.store.setNote(p, notes)
-      }))
-    } finally { this.store.setFetching(false) }
+      })
+      for (const account of extra) jobs.push(async () => {
+        await this.accounts.refresh(account, current)
+        if (current()) this.publishAccounts()
+      })
+      // Bound simultaneous CLI launches, even with many profiles.
+      const run = async () => {
+        while (current() && !this.sleeping && (!automatic || visible())) {
+          const job = jobs.shift()
+          if (!job) break
+          await job()
+        }
+      }
+      await Promise.all([run(), run()])
+    } finally {
+      this.store.setFetching(false)
+      if (!this.stopped && !current()) this.scheduleUsage()
+    }
   }
   async open(id: string): Promise<void> {
     const session = this.store.get(id)

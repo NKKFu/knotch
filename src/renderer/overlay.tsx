@@ -43,7 +43,7 @@ function Overlay() {
     if (Math.abs(s.total) > 34) { s.fired = true; if (s.total < 0 !== open) send({ type: open ? 'collapse' : 'expand' }) }
   }
   // Files dragged over the notch open the shelf.
-  const files = (e: DragEvent) => e.dataTransfer.types.includes('Files') && prefs.tabs.includes('files')
+  const files = (e: DragEvent) => e.dataTransfer.types.includes('Files') && !prefs.agentsOnly && prefs.tabs.includes('files')
   return (
       <div onDragEnter={e => { if (files(e)) { send({ type: 'expand' }); act({ kind: 'tab', tab: 'files' }) } }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (files(e)) act({ kind: 'files.add', paths: Array.from(e.dataTransfer.files, f => window.knotch.pathFor(f)) }) }}
@@ -92,28 +92,6 @@ function Sides() {
   const metrics = useKnotch(s => s.metrics)
   const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip), below = useKnotch(s => s.prefs.activityBelow)
   const notice = useKnotch(s => s.phase === 'notification' ? s.notice : null)
-  // No need to keep a compositor layer moving for a session that has been
-  // silent for a while. Keep the colored status ring and all waiting alerts.
-  useEffect(() => {
-    const group = icons.current!
-    const quietAfter = 30000
-    let lastChange = performance.now(), timer: ReturnType<typeof setTimeout> | undefined
-    const settle = () => {
-      const remaining = lastChange + quietAfter - performance.now()
-      if (remaining > 0) { timer = setTimeout(settle, remaining); return }
-      timer = undefined
-      group.classList.add('quiet')
-    }
-    timer = setTimeout(settle, quietAfter)
-    const stop = useKnotch.subscribe((state, old) => {
-      if (state.agents.sessions === old.agents.sessions && state.phase !== 'hover') return
-      lastChange = performance.now()
-      if (timer !== undefined) return
-      group.classList.remove('quiet')
-      timer = setTimeout(settle, quietAfter)
-    })
-    return () => { stop(); clearTimeout(timer) }
-  }, [])
   // While the sides fold back, they keep showing what they had.
   if (strip.shown.length) last.current = strip
   const { shown, hidden } = last.current, trailing = useRef<HTMLDivElement>(null)

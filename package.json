@@ -1,7 +1,7 @@
 {
   "name": "knotch-desktop",
   "productName": "Knotch Desktop",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "private": true,
   "author": "NKKFu",
   "license": "MIT",
@@ -13,6 +13,9 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:overlay": "vitest run test/overlay.test.ts",
+    "test:panel": "node bench/open.cjs 12 --hover --verify --large",
+    "test:osmates": "bash scripts/osmates/run.sh",
     "pack:mac": "npm run build && node scripts/package.cjs mac",
     "pack:win": "npm run build && node scripts/package.cjs win",
     "pack:linux": "npm run build && node scripts/package.cjs linux",

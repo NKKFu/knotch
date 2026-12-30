@@ -49,10 +49,18 @@ export function hookEvents(p: Payload): EventKind[] {
 
 /** From transcripts, only the tool name and its target. Other lines are dropped without being interpreted. */
 export function transcriptEvents(line: string, session: string): AgentEvent[] {
-  if (!line.includes('"type":"tool_use"') && !line.includes('"type":"tool_result"')) return []
+  if (!line.includes('"type":"tool_use"') && !line.includes('"type":"tool_result"') && !line.includes('"rate_limit_event"')) return []
   let o: Payload
   try { o = JSON.parse(line) as Payload } catch { return [] }
   const time = Date.parse(str(o['timestamp']) ?? ''), blocks = asObject(o['message'])?.['content']
+  if (o['type'] === 'rate_limit_event' && time && !o['isSidechain']) {
+    const info = asObject(o['rate_limit_info']), used = info?.['utilization'], reset = info?.['resetsAt'] ?? info?.['resets_at']
+    const type = info?.['rateLimitType'] ?? info?.['rate_limit_type']
+    if ((type !== 'five_hour' && type !== 'seven_day') || typeof used !== 'number' || !Number.isFinite(used)) return []
+    const window = { label: type === 'five_hour' ? '5 hours' : 'Weekly', usedPercent: Math.min(100, Math.max(0, used * 100)),
+      resetsAt: typeof reset === 'number' ? reset * 1000 : undefined }
+    return [{ provider: 'claude', sessionID: session, kind: { type: 'usage', windows: [window], partial: true }, time, origin: 'passive' }]
+  }
   if ((o['type'] !== 'assistant' && o['type'] !== 'user') || o['isSidechain'] === true || !time || !Array.isArray(blocks)) return []
   return blocks.flatMap((block: unknown): AgentEvent[] => {
     const b = asObject(block)
@@ -198,8 +206,12 @@ export class ClaudeWatcher {
   private readTranscript({ session, status }: Record_): void {
     const path = this.paths.get(session) ?? this.locate(session)
     if (!path) return
-    let size: number | undefined
-    try { size = statSync(path, { throwIfNoEntry: false })?.size } catch { return }
+    let size: number | undefined, startedAt: number | undefined
+    try {
+      const info = statSync(path, { throwIfNoEntry: false })
+      size = info?.size
+      startedAt = info?.birthtimeMs
+    } catch { return }
     if (size === undefined) { this.paths.delete(session); this.sizes.delete(session); this.tails.delete(session); return }
     if (size === this.sizes.get(session)) return
     this.sizes.set(session, size)
@@ -209,7 +221,7 @@ export class ClaudeWatcher {
     if (!tail) this.tails.set(session, tail = new LineTail(path, undefined, 3_000_000))
     const recent: string[] = []
     for (const line of tail.lines()) {
-      if (!first) this.readStep(session, status, line)
+      if (!first) this.readStep(session, status, line, startedAt)
       else if (recent.push(line) > 200) recent.shift()
       const task = backgroundTask(line)
       if (!task) continue
@@ -217,10 +229,10 @@ export class ClaudeWatcher {
       if (task.running) { t.running.add(task.id); t.since = task.time } else if (t.running.delete(task.id) && !t.running.size) t.lastEnd = task.time
       this.tasks.set(session, t)
     }
-    for (const line of recent) this.readStep(session, status, line)
+    for (const line of recent) this.readStep(session, status, line, startedAt)
   }
-  private readStep(session: string, status: Record_['status'], line: string): void {
-    if (status !== 'busy') return
+  private readStep(session: string, status: Record_['status'], line: string, startedAt?: number): void {
+    if (status !== 'busy' && !line.includes('"rate_limit_event"')) return
     const end = replyEnd(line)
     if (end) this.ended.set(session, { at: end, told: this.ended.get(session)?.told ?? false })
     else if (end === 0) {
@@ -228,7 +240,10 @@ export class ClaudeWatcher {
       if (this.ended.get(session)?.told) this.sink({ provider: 'claude', sessionID: session, kind: { type: 'thinking' }, time: Date.now(), origin: 'passive' })
       this.ended.delete(session)
     }
-    for (const e of transcriptEvents(line, session)) this.sink(e)
+    for (const e of transcriptEvents(line, session)) {
+      if (e.kind.type === 'usage') e.kind.startedAt = startedAt
+      this.sink(e)
+    }
   }
   private locate(session: string): string | undefined {
     if ((this.retryAfter.get(session) ?? 0) > Date.now()) return

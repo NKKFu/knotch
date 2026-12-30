@@ -39,6 +39,7 @@ jobs:
           printf 'profile knotch-ci "%s" flags=(unconfined) {\n  userns,\n}\n' \
             "$PWD/node_modules/electron/dist/electron" | sudo apparmor_parser -r
           xvfb-run -a node bench/smoke.mjs
+          xvfb-run -a npm run test:panel
       - name: Check event and discovery performance
         env:
           KNOTCH_BUDGETS: '1'
@@ -47,5 +48,5 @@ jobs:
         if: runner.os == 'macOS'
         run: node bench/desktop.cjs
       - name: Verify reopening, permissions and virtual scrolling
-        if: runner.os == 'macOS'
-        run: node bench/open.cjs 12 --hover --verify --large
+        if: runner.os != 'Linux'
+        run: npm run test:panel

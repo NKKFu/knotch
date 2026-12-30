@@ -31,11 +31,19 @@ describe('configuration', () => {
     expect(removing(windows)).toEqual({})
   })
   it('backs the file up, follows links and keeps permissions', () => {
-    const folder = mkdtempSync(join(tmpdir(), 'knotch-')), real = join(folder, 'real.json'), link = join(folder, 'settings.json')
+    const folder = mkdtempSync(join(tmpdir(), 'knotch-')), target = join(folder, 'config'), link = join(folder, 'linked')
+    mkdirSync(target)
+    const real = join(target, 'settings.json')
     writeFileSync(real, '{"a":1}', { mode: 0o644 })
     const originalMode = statSync(real).mode & 0o777
-    symlinkSync(real, link)
-    writeConfig(link, { a: 2 }, join(folder, 'backups'))
+    let settings = link
+    try { symlinkSync(real, link) } catch (error) {
+      // Standard Windows accounts can link a directory without Developer Mode.
+      if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+      symlinkSync(target, link, 'junction')
+      settings = join(link, 'settings.json')
+    }
+    writeConfig(settings, { a: 2 }, join(folder, 'backups'))
     expect(lstatSync(link).isSymbolicLink()).toBe(true)
     expect(JSON.parse(readFileSync(real, 'utf8'))).toEqual({ a: 2 })
     expect(statSync(real).mode & 0o777).toBe(originalMode)

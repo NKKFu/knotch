@@ -6,12 +6,12 @@ export type EventKind =
   | { type: 'toolStarted'; name: string; summary?: string }
   | { type: 'waiting'; reason?: string }
   | { type: 'failed'; message: string }
-  | { type: 'usage'; windows: UsageWindow[] }
+  | { type: 'usage'; windows: UsageWindow[]; partial?: boolean; provisional?: boolean; startedAt?: number }
   | { type: 'context'; percent: number }
   | { type: 'info'; title?: string; model?: string }
 
 /** The vocabulary shared by all tools. */
-export interface AgentEvent { provider: Provider; sessionID: string; kind: EventKind; time: number; origin: 'hook' | 'passive'; cwd?: string; pid?: number; host?: string; externalID?: string }
+export interface AgentEvent { provider: Provider; sessionID: string; kind: EventKind; time: number; origin: 'hook' | 'passive'; cwd?: string; pid?: number; host?: string; externalID?: string; turn?: string }
 
 /** Applies an event to a session. Late events never revert a newer state. */
 export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
@@ -30,11 +30,16 @@ export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
   if (e.kind.type === 'usage') return s
   // With hooks active, logs stop deciding the state, except for what no hook tells: a background task that ended
   // without another reply, a Codex command that outlives the reply, and Antigravity waiting for an answer.
+  const boundary = e.provider === 'codex' && (e.kind.type === 'turnFinished' || e.kind.type === 'interrupted' || e.kind.type === 'failed')
+  if (boundary && e.turn && s.turnID && s.turnID !== e.turn) return old
   const codexTask = e.provider === 'codex' && e.kind.type === 'background'
-  const untold = (s.status === 'background' && e.kind.type === 'turnFinished') || codexTask || (e.provider === 'antigravity' && (e.kind.type === 'waiting' || s.status === 'waiting'))
+  const codexBoundary = e.provider === 'codex' && (boundary || e.kind.type === 'turnStarted')
+  const untold = codexBoundary || (s.status === 'background' && e.kind.type === 'turnFinished') || codexTask || (e.provider === 'antigravity' && (e.kind.type === 'waiting' || s.status === 'waiting'))
   if (e.origin === 'passive' && s.lastHookAt && e.kind.type !== 'sessionEnded' && !untold) {
     return s.host === old.host && s.pid === old.pid && s.cwd === old.cwd ? old : s
   }
+  if (e.provider === 'codex' && e.kind.type === 'turnStarted') s.turnID = e.turn
+  if (e.provider === 'codex' && e.kind.type === 'toolFinished' && !isActive(s) && s.turnEndedAt) return old
   s.lastEventAt = e.time
   if (e.origin === 'hook') s.lastHookAt = e.time
   // Codex's hook says the reply is over, not that the log already told of a command that goes on.

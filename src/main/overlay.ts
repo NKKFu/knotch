@@ -34,6 +34,7 @@ export class Overlay {
   private lastOutside: { dx: number; depth: number } | null = null
   private awaySince = 0
   private timer?: NodeJS.Timeout
+  private sleeping = false
   private forwarded = false
   private quietTicks = 0
   private lastPoint?: { x: number; y: number }
@@ -68,7 +69,7 @@ export class Overlay {
       if (!this.timer || this.hub.state.peeking) return
       if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter' && mouse.type !== 'mouseLeave') return
       if (!this.interactive && mouse.type === 'mouseMove') this.forwarded = true
-      if (this.quietTicks >= 64) {
+      if (this.quietTicks >= 8) {
         clearTimeout(this.timer)
         this.timer = setTimeout(() => this.tick(), NEAR)
       }
@@ -92,7 +93,7 @@ export class Overlay {
     const unsubscribe = hub.onPatch(patch => {
       const old = prefs
       if (patch.prefs) prefs = patch.prefs
-      if (old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.tabs) !== String(prefs.tabs)) this.place()
+      if (old.agentsOnly !== prefs.agentsOnly || old.display !== prefs.display || old.expandedWidth !== prefs.expandedWidth || old.expandedHeight !== prefs.expandedHeight || String(old.tabs) !== String(prefs.tabs)) this.place()
       else if (patch.notice !== undefined || patch.widgets || old !== prefs || patch.agents?.sessions || patch.sessionChanges || patch.agents?.unseen) this.refresh()
     })
     this.cleanup = () => {
@@ -130,7 +131,7 @@ export class Overlay {
     // Matching parity keeps the center pixel aligned on both odd and even screens.
     const width = Math.min(display.bounds.width, wanted + ((wanted ^ display.bounds.width) & 1))
     // Always as tall as Home can get: changing with it, the window would cut the panel while it moves.
-    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(Math.max(size.height + 70, prefs.tabs.includes('home') ? display.bounds.height * HOME_MOST : 0)) + SHADOW }
+    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(Math.max(size.height + 70, !prefs.agentsOnly && prefs.tabs.includes('home') ? display.bounds.height * HOME_MOST : 0)) + SHADOW }
     if (JSON.stringify(next) !== JSON.stringify(this.bounds) || this.window.getBounds().y !== next.y) this.window.setBounds(next)
     this.bounds = next
     this.refresh()
@@ -225,7 +226,16 @@ export class Overlay {
 
   // MARK: Cursor
 
+  setSleeping(on: boolean): void {
+    if (on === this.sleeping) return
+    this.sleeping = on
+    clearTimeout(this.timer)
+    this.timer = undefined
+    if (!on) this.tick()
+  }
+
   private tick(): void {
+    if (this.sleeping) return
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
     const near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')
@@ -237,7 +247,8 @@ export class Overlay {
     if (distant && !moved) this.quietTicks++
     else this.quietTicks = 0
     // Away from the window, the native moves tell of an approach before the next look would.
-    const interval = timing || (near && moved) ? NEAR : (moved && !away) || near ? 16 : this.quietTicks < 64 ? FAR : this.forwarded ? RESTING : STILL
+    const interval = timing || (near && moved) ? NEAR : (moved && !away) || near ? 16
+      : away && this.quietTicks >= 8 ? RESTING : this.quietTicks < 64 ? FAR : STILL
     this.timer = setTimeout(() => this.tick(), interval)
   }
 

@@ -164,20 +164,22 @@ export function claudeSignedOut(output: string): boolean {
 }
 
 /** Asks the tool itself for its limits: Antigravity's open app, or the tool's official command with its own login. No model is called. */
-export async function fetchUsage(provider: Provider, folder: string): Promise<UsageResult> {
+export async function fetchUsage(provider: Provider, folder: string, profile?: string): Promise<UsageResult> {
   if (provider === 'antigravity') { const windows = await antigravityAppUsage(); if (windows) return windows }
   const tool = findTool(provider === 'antigravity' ? 'agy' : provider), cwd = queryFolder(folder)
   if (!tool) return provider === 'claude' ? 'claude-cli-missing' : null
   if (!['claude', 'codex', 'antigravity'].includes(provider)) return null
   mkdirSync(cwd, { recursive: true })
   if (provider === 'antigravity') return parseAntigravityUsage(await converse(tool, ['usage', '--json'], cwd))
+  const run = (args: string[], input?: string, until?: RegExp, timeout?: number) =>
+    converse(tool, args, cwd, input, until, timeout, profile ? { [provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: profile } : {})
   if (provider === 'codex') {
     const input = [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'knotch', title: 'Knotch', version: '1' } } }, { method: 'initialized' }, { id: 2, method: 'account/rateLimits/read' }]
-    return parseCodexUsage(await converse(tool, ['app-server'], cwd, input.map(m => JSON.stringify(m)).join('\n') + '\n', /"id":2\b.*\n/))
+    return parseCodexUsage(await run(['app-server'], input.map(m => JSON.stringify(m)).join('\n') + '\n', /"id":2\b.*\n/))
   }
-  const usage = parseClaudeUsage(await converse(tool, ['-p', '/usage', ...claudeQuery(cwd)], cwd))
+  const usage = parseClaudeUsage(await run(['-p', '/usage', ...claudeQuery(cwd)]))
   if (usage) return usage
-  return claudeSignedOut(await converse(tool, ['auth', 'status', '--json'], cwd, undefined, undefined, 5000)) ? 'claude-signed-out' : null
+  return claudeSignedOut(await run(['auth', 'status', '--json'], undefined, undefined, 5000)) ? 'claude-signed-out' : null
 }
 
 function claudeQuery(cwd: string): string[] {
@@ -197,10 +199,13 @@ export async function fetchClaudeCloud(folder: string): Promise<CloudSession[] |
   return parseClaudeCloud(await converse(tool, ['-p', '--input-format', 'stream-json', ...claudeQuery(cwd)], cwd, input, /"request_id":"cloud".*\n/))
 }
 
-function converse(tool: string, args: string[], cwd: string, input?: string, until?: RegExp, timeout = 25000): Promise<string> {
+function converse(tool: string, args: string[], cwd: string, input?: string, until?: RegExp, timeout = 25000, profile: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise(resolve => {
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: toolFolders().join(delimiter) }
+    const env: NodeJS.ProcessEnv = { ...process.env, ...profile, PATH: toolFolders().join(delimiter) }
     for (const key of Object.keys(env)) if (/^(CLAUDE(?!_CONFIG_DIR)|KNOTCH_|ELECTRON_)/.test(key)) delete env[key]
+    if (Object.keys(profile).length) {
+      for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY']) delete env[key]
+    }
     // Batch files only run through the command interpreter; none of these arguments come from outside.
     const batch = extname(tool).toLowerCase() === '.cmd'
     const child = spawn(batch ? `"${tool}"` : tool, batch ? args.map(a => `"${a}"`) : args, { cwd, env, windowsHide: true, shell: batch, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'] })

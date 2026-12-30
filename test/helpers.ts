@@ -5,9 +5,9 @@ import { metricsFrom } from '../src/shared/geometry'
 import type { Snapshot } from '../src/shared/types'
 
 /** A hub without Electron, applying changes at once. */
-export function fakeHub(): Hub {
+export function fakeHub(platform = 'darwin'): Hub {
   const hub = {
-    state: { platform: 'darwin', version: '0', metrics: metricsFrom({ width: 185, height: 32 }, 33), phase: 'idle', pinned: false, peeking: false, notice: null, prefs: defaults('darwin'), agents: emptyAgents(), art: { apps: {}, symbols: {} } } as Snapshot,
+    state: { platform, version: '0', metrics: metricsFrom({ width: 185, height: 32 }, 33), phase: 'idle', pinned: false, peeking: false, notice: null, prefs: defaults(platform), agents: emptyAgents(), art: { apps: {}, symbols: {} } } as Snapshot,
     set(patch: Partial<Snapshot>) { hub.state = { ...hub.state, ...patch } },
     onPatch() { return () => {} }
   }

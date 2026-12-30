@@ -26,7 +26,10 @@ function concealed(): Promise<boolean> {
 
 /** The tabs besides agents. Each one only works while its tab is enabled, and readings only while it is on screen. */
 export class Widgets {
-  private sampler: Sampler
+  private sampler?: Sampler
+  private sleeping = false
+  private enteringKey = false
+  private loaded = new Set<TabId>()
   private media: Media
   private clocks: Clocks
   private open = false
@@ -44,36 +47,59 @@ export class Widgets {
   private announced = new Set<string>()
 
   constructor(private hub: Hub, private folder: string, private resources: string, ring: (title: string) => void, private collapse: () => void, private post: (notice: Omit<Notice, 'id'>) => void) {
-    this.sampler = new Sampler(existsSync(join(resources, 'knotch-events')) ? join(resources, 'knotch-events') : undefined)
     this.media = new Media(resources, media => { this.set({ media }); void this.sourceIcons(); this.announce() })
     this.clocks = new Clocks(() => this.state.time, time => this.set({ time }), ring)
+    this.set({ tab: this.enabled('home') ? 'home' : 'agents' })
+    this.update()
+  }
+  private loadSaved(): void {
+    const needed = (tab: TabId) => this.enabled(tab) && !this.loaded.has(tab)
+    const files = needed('files'), clips = needed('clipboard'), launchers = needed('shortcuts')
+    if (!files && !clips && !launchers) return
+    const folder = this.folder
     const saved = <T>(name: string): T[] => { const list = readJSON<unknown>(join(folder, name), []); return Array.isArray(list) ? list as T[] : [] }
     this.set({
-      files: saved<{ path: string }>('shelf.json').filter(f => typeof f.path === 'string' && existsSync(f.path)).map(f => ({ path: f.path, name: basename(f.path) })),
-      clips: saved<Clip>('clipboard.json').filter(c => typeof c.text === 'string' && (c.favorite || c.at > Date.now() - CLIP_DAYS * 864e5)),
-      launchers: saved<Launcher>('launchers.json').filter(l => typeof l.target === 'string' && typeof l.title === 'string')
+      files: !files ? this.state.files : saved<{ path: string }>('shelf.json').filter(f => typeof f.path === 'string' && existsSync(f.path)).map(f => ({ path: f.path, name: basename(f.path) })),
+      clips: !clips ? this.state.clips : saved<Clip>('clipboard.json').filter(c => typeof c.text === 'string' && (c.favorite || c.at > Date.now() - CLIP_DAYS * 864e5)),
+      launchers: !launchers ? this.state.launchers : saved<Launcher>('launchers.json').filter(l => typeof l.target === 'string' && typeof l.title === 'string')
     })
-    void this.icons()
-    if (this.enabled('home')) this.set({ tab: 'home' })
-    this.update()
-    // Never asks for anything at launch: only reads what was already allowed.
-    if (this.enabled('calendar')) this.readCalendar(true)
-    this.reading = setInterval(() => { if (this.enabled('calendar')) this.readCalendar(true) }, 10 * 60000)
+    for (const tab of ['files', 'clipboard', 'shortcuts'] as const) if (needed(tab)) this.loaded.add(tab)
+    if (files || launchers) void this.icons()
   }
   private get state(): WidgetsState { return this.hub.state.widgets ?? emptyWidgets() }
   private set(patch: Partial<WidgetsState>): void { this.hub.set({ widgets: { ...this.state, ...patch } }) }
-  private enabled(tab: TabId): boolean { return this.hub.state.prefs.tabs.includes(tab) }
+  private enabled(tab: TabId): boolean { return !this.hub.state.prefs.agentsOnly && this.hub.state.prefs.tabs.includes(tab) }
 
-  /** After the enabled tabs change. */
+  setEnteringKey(on: boolean): void {
+    this.enteringKey = on
+    this.updateClipboard()
+  }
+  setSleeping(on: boolean): void {
+    this.sleeping = on
+    this.update()
+  }
   update(): void {
-    if (this.enabled('music') && process.platform === 'darwin') this.media.start()
-    else this.media.stop()
-    if (this.enabled('clipboard') && !this.watching) {
-      // What was there before the history was turned on stays out of it.
-      void clipboard.readText().then(text => { this.lastCopy = text })
-      this.watching = setInterval(() => void this.watchClipboard(), 700)
-    } else if (!this.enabled('clipboard') && this.watching) { clearInterval(this.watching); this.watching = undefined }
+    if (!this.sleeping) this.loadSaved()
+    if (!this.sleeping && this.enabled('calendar')) {
+      if (!this.reading) {
+        this.readCalendar(true)
+        this.reading = setInterval(() => this.readCalendar(true), 10 * 60000)
+      }
+    } else {
+      clearInterval(this.reading)
+      this.reading = undefined
+      clearTimeout(this.meeting)
+    }
+    if (!this.sleeping && this.enabled('music') && process.platform === 'darwin') this.media.start()
+    else {
+      clearTimeout(this.peek)
+      this.media.stop()
+      this.heard = undefined
+      if (this.state.media.sources.length) this.set({ media: emptyWidgets().media })
+    }
+    this.updateClipboard()
     if (!this.enabled('terminal')) this.stopShell()
+    this.clocks.setEnabled(this.enabled('time'))
     if (!this.enabled('calendar')) { clearTimeout(this.meeting); if (this.state.calendar.upcoming) this.set({ calendar: { ...this.state.calendar, upcoming: undefined } }) }
     if (this.state.tab !== 'agents' && !this.enabled(this.state.tab)) this.set({ tab: 'agents' })
     this.refresh()
@@ -82,14 +108,17 @@ export class Widgets {
 
   /** On screen, in its own tab or in Home. */
   private showing(tab: TabId): boolean {
-    return this.open && (this.state.tab === tab || this.state.tab === 'home' && homeTabs(this.hub.state.prefs).includes(tab))
+    return !this.sleeping && this.enabled(tab) && this.open && (this.state.tab === tab || this.state.tab === 'home' && homeTabs(this.hub.state.prefs).includes(tab))
   }
   private refresh(): void {
     if (this.showing('system') && !this.sampling) {
-      this.sampler.reset()
+      const helper = join(this.resources, 'knotch-events')
+      const sampler = this.sampler ??= new Sampler(existsSync(helper) ? helper : undefined)
+      sampler.reset()
       const read = async () => {
-        const system = await this.sampler.sample()
-        if (this.sampling) { this.set({ system }); this.sampling = setTimeout(read, 2000) }
+        const timer = this.sampling
+        const system = await sampler.sample()
+        if (timer && timer === this.sampling) { this.set({ system }); this.sampling = setTimeout(read, 2000) }
       }
       this.sampling = setTimeout(read, 0)
     } else if (!this.showing('system')) { clearTimeout(this.sampling); this.sampling = undefined }
@@ -104,6 +133,7 @@ export class Widgets {
     const args = [...(this.hub.state.prefs.reminders ? ['reminders'] : []), ...(quiet ? ['quiet'] : [])]
     // The first call waits for the person to answer the system's permission prompt.
     execFile(helper, args, { timeout: 120000, maxBuffer: 1 << 20 }, (error, out) => {
+      if (this.sleeping || !this.enabled('calendar')) return
       try {
         const answer = JSON.parse(out) as WidgetsState['calendar']
         this.set({ calendar: { status: answer.status, events: answer.events ?? [], reminders: answer.reminders ?? [], upcoming: this.state.calendar.upcoming } })
@@ -189,11 +219,32 @@ export class Widgets {
     try { if (process.platform === 'win32') this.shell!.kill(); else process.kill(-pid) } catch { /* Already gone. */ }
   }
 
+  /** A key may have been copied before the connection form opened. */
+  forgetKey(key: string): void {
+    const file = join(this.folder, 'clipboard.json')
+    const clips = readJSON<Clip[]>(file, [])
+    if (!Array.isArray(clips)) return
+    const keep = (clip: Clip) => typeof clip?.text !== 'string' || clip.text.trim() !== key
+    const filtered = clips.filter(keep)
+    if (filtered.length !== clips.length) writeSecure(file, JSON.stringify(filtered))
+    if (this.state.clips.some(c => !keep(c))) this.set({ clips: this.state.clips.filter(keep) })
+  }
+  private updateClipboard(): void {
+    if (this.sleeping || this.enteringKey || !this.enabled('clipboard')) {
+      clearInterval(this.watching)
+      this.watching = undefined
+    } else if (!this.watching) {
+      // Never record text copied while history was suspended, including API keys.
+      const timer = this.watching = setInterval(() => void this.watchClipboard(), 700)
+      void clipboard.readText().then(text => { if (timer === this.watching) this.lastCopy = text })
+    }
+  }
   private async watchClipboard(): Promise<void> {
+    const timer = this.watching
     const text = await clipboard.readText()
-    if (!this.watching || !text || text === this.lastCopy) return
+    if (!timer || timer !== this.watching || !text || text === this.lastCopy) return
     this.lastCopy = text
-    if (!text.trim() || text.length > CLIP_LENGTH || await concealed()) return
+    if (!text.trim() || text.length > CLIP_LENGTH || await concealed() || timer !== this.watching) return
     this.saveClips([{ id: Date.now(), text, at: Date.now(), favorite: this.state.clips.some(c => c.text === text && c.favorite) }, ...this.state.clips.filter(c => c.text !== text)].filter((c, n) => c.favorite || n < CLIP_LIMIT))
   }
   private saveClips(clips: Clip[]): void { this.set({ clips }); writeSecure(join(this.folder, 'clipboard.json'), JSON.stringify(clips)) }
@@ -222,6 +273,7 @@ export class Widgets {
   }
 
   handle(a: WidgetAction): void {
+    if (this.hub.state.prefs.agentsOnly && !(a.kind === 'tab' && a.tab === 'agents')) return
     const { files, clips, launchers } = this.state
     const shelved = 'path' in a ? files.find(f => f.path === a.path) : undefined
     const chosen = 'paths' in a ? files.filter(f => a.paths.includes(f.path)).map(f => f.path) : []

@@ -2,7 +2,7 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defaults } from '@shared/defaults'
 import { Bot, Check, ChevronDown, Download, Minus, Palette, SlidersHorizontal } from 'lucide-react'
-import { PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
+import { ACCOUNT_PROVIDERS, type Account, type AccountAction, type AccountProvider, PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
 import { TAB_TITLES, TABS, type TabId } from '@shared/widgets'
 import './style.css'
 import { Pill, ProviderIcon, Switch } from './parts'
@@ -44,7 +44,7 @@ function Group({ title, keys = [], children }: { title?: string; keys?: (keyof P
 }
 function Item({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
   const t = useText()
-  return <div className="flex min-h-11 items-center gap-4 px-3.5 py-2"><span className="flex-1">{t(label)}{note && <span className="block text-[11.5px] text-secondary">{t(note)}</span>}</span>{children}</div>
+  return <div className="flex min-h-11 items-center gap-4 px-3.5 py-2"><span className="min-w-0 flex-1 wrap-anywhere">{t(label)}{note && <span className="block text-[11.5px] text-secondary">{t(note)}</span>}</span>{children}</div>
 }
 type Keys<T> = { [K in keyof Prefs]: Prefs[K] extends T ? K : never }[keyof Prefs]
 const save = (patch: Partial<Prefs>) => window.knotch.setPrefs(patch)
@@ -56,8 +56,10 @@ function Toggle({ k, label, note }: { k: Keys<boolean>; label: string; note?: st
 }
 function Tabs() {
   const tabs = useKnotch(s => s.prefs.tabs)
-  return <Group title="Tabs" keys={['tabs']}>
-    {TABS.filter(id => id !== 'agents').map(id => <TabItem key={id} id={id} on={tabs.includes(id)} />)}
+  const only = useKnotch(s => s.prefs.agentsOnly)
+  return <Group title="Tabs" keys={['tabs', 'agentsOnly']}>
+    <Toggle k="agentsOnly" label="Agents only" note="Pause widgets, system indicators and cloud discovery. Your tab choices are saved." />
+    {!only && TABS.filter(id => id !== 'agents').map(id => <TabItem key={id} id={id} on={tabs.includes(id)} />)}
   </Group>
 }
 function TabItem({ id, on }: { id: TabId; on: boolean }) {
@@ -69,7 +71,8 @@ function TabItem({ id, on }: { id: TabId; on: boolean }) {
 const INDICATOR_TITLES: Record<string, string> = { volume: 'Volume', brightness: 'Brightness', charger: 'Charger', lowBattery: 'Low battery', audioDevice: 'Audio device', bluetooth: 'Bluetooth', microphone: 'Microphone', camera: 'Camera', capsLock: 'Caps Lock' }
 function Indicators() {
   const t = useText(), on = useKnotch(s => s.prefs.indicators), mac = useKnotch(s => s.platform === 'darwin')
-  if (!mac) return null
+  const only = useKnotch(s => s.prefs.agentsOnly)
+  if (!mac || only) return null
   return <Group title="System notices" keys={['indicators', 'replaceSystemHUD', 'lowBattery']}>
     {INDICATORS.map(id => <Item key={id} label={INDICATOR_TITLES[id]!}><Switch label={t(INDICATOR_TITLES[id]!)} on={on.includes(id)} onChange={v => void save({ indicators: v ? [...on, id] : on.filter(x => x !== id) })} /></Item>)}
     <Toggle k="replaceSystemHUD" label="Replace the macOS volume and brightness indicator" note="Needs Accessibility. Restart Knotch after allowing it." />
@@ -197,6 +200,7 @@ function Agents() {
         <Toggle k="agentUsage" label="Plan limits" note="Runs each tool's own command, which may contact its service. No model is called." />
         {usage && <Toggle k="agentUsageRemaining" label="Show limits as what is left" />}
       </Group>
+      <Subscriptions enabled={usage} />
       <Group title="Approvals" keys={['agentApprovals', 'agentApprovalTimeout']}>
         <Toggle k="agentApprovals" label="Approve from the notch" note="For Claude Code, Codex and OpenCode, once connected. Nothing is ever approved without your click." />
         <Range k="agentApprovalTimeout" label="Give the question back after" min={15} max={300} step={15} show={v => `${v} s`} />
@@ -215,6 +219,55 @@ function Agents() {
       </Group>
     </>
   )
+}
+function Subscriptions({ enabled }: { enabled: boolean }) {
+  const t = useText(), providers = useKnotch(s => s.prefs.agentProviders)
+  const [accounts, setAccounts] = useState<Account[]>([]), [provider, setProvider] = useState<AccountProvider>('codex')
+  const [label, setLabel] = useState(''), [key, setKey] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const api = provider === 'cursor' || provider === 'opencode'
+  const change = async (action: AccountAction) => {
+    setBusy(true)
+    setKey('')
+    try {
+      const result = await window.knotch.accounts(action)
+      setAccounts(result.accounts)
+      setError(result.error ?? '')
+      if (!result.error && action.kind === 'add') setLabel('')
+    } catch { setError('Could not save account') }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { void change({ kind: 'list' }) }, [])
+  useEffect(() => {
+    if (!enabled) setKey('')
+    if (!enabled || !api) return
+    window.knotch.enteringKey(true)
+    return () => window.knotch.enteringKey(false)
+  }, [enabled, api])
+  if (!enabled && !accounts.length) return null
+  const field = 'h-7 min-w-0 rounded-md bg-white/10 px-2 text-[12px] select-text'
+  const title = (p: AccountProvider) => p === 'opencode' ? 'OpenCode Go' : PROVIDER_TITLES[p]
+  return <Group title="Additional accounts">
+    {accounts.map(a => <Item key={a.id} label={a.label} note={title(a.provider) + (providers.includes(a.provider) && enabled ? '' : ' · ' + t('Paused'))}>
+      <Pill disabled={busy} onClick={() => void change({ kind: 'remove', id: a.id })}>Remove</Pill>
+    </Item>)}
+    {enabled && <div className="flex flex-col gap-2 px-3.5 py-3">
+      <div className="flex gap-2">
+        <Select label="Provider" value={provider} onChange={v => { setProvider(v as AccountProvider); setKey(''); setError('') }}>
+          {ACCOUNT_PROVIDERS.map(p => <option key={p} value={p}>{title(p)}</option>)}
+        </Select>
+        <input className={field + ' flex-1'} aria-label={t('Account name')} placeholder={t('Account name')} value={label} maxLength={40} onChange={e => setLabel(e.target.value)} />
+      </div>
+      {api && <input type="password" autoComplete="off" spellCheck={false} className={field} aria-label={t('API key')} placeholder={t('API key')} value={key} maxLength={4096} onChange={e => setKey(e.target.value)} />}
+      <div className="flex items-center gap-3">
+        <p className="flex-1 text-[11.5px] text-secondary">{t(!providers.includes(provider) ? 'Enable this provider above to read its limits.' : api
+          ? 'Connect to encrypt this key, remove matching entries from Knotch clipboard history and check limits with this provider.'
+          : 'Choose another trusted, signed-in CLI profile folder to check its limits.')}</p>
+        <Pill disabled={busy || !providers.includes(provider) || !label.trim() || (api && !key.trim())}
+          onClick={() => void change({ kind: 'add', label, provider, key: api ? key : undefined })}>{api ? 'Connect' : 'Choose folder…'}</Pill>
+      </div>
+    </div>}
+    {error && <p role="alert" className="p-3 text-yellow">{t(error)}</p>}
+  </Group>
 }
 function SoundChoice({ k, label, names }: { k: 'soundDone' | 'soundWaiting' | 'soundError'; label: string; names: string[] }) {
   const t = useText()

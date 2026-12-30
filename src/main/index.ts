@@ -1,13 +1,14 @@
+import { isActive } from '@shared/phase'
 import type { TabId } from '@shared/widgets'
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, Menu, nativeImage, Notification, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
-import { PROVIDERS, type Command, type HookInfo, type Prefs, type Provider, type SoundName } from '@shared/types'
+import { ACCOUNT_PROVIDERS, type AccountAction, PROVIDERS, type Command, type HookInfo, type Prefs, type Provider, type SoundName } from '@shared/types'
 import { ADAPTERS } from './agents/adapters'
 import { deployHelper, describe, KNOTCH_HOME, setHooks } from './agents/hooks'
 import { NO_ART, readArt } from './art'
@@ -17,6 +18,7 @@ import { listDisplays } from './displays'
 import { writeSecure } from './files'
 import { Hub, settingsPatch } from './hub'
 import { NoticeCenter } from './notices'
+import { watchDisplaySleep } from './mac'
 import { Overlay } from './overlay'
 import { merge, PrefsFile } from './prefs'
 import { Widgets } from './widgets'
@@ -129,7 +131,7 @@ async function main(): Promise<void> {
     })
     secure(window)
     window.once('ready-to-show', () => { window.show(); app.focus({ steal: true }) })
-    window.on('closed', () => { settings = null })
+    window.on('closed', () => { settings = null; widgets.setEnteringKey(false) })
     void load(window, 'settings', pane)
   }
 
@@ -141,7 +143,7 @@ async function main(): Promise<void> {
     else if (command === 'collapse') { overlay.pin(false); overlay.collapse() }
     else if (command !== 'status') return 'unknown command'
     const { version, phase, agents: a } = hub.state
-    return `Knotch Desktop ${version} · ${phase} · ${a.sessions.length} sessions · ${a.pending.length} waiting for approval`
+    return `Knotch Desktop ${version} · ${phase} · ${a.sessions.length} sessions · ${a.pending.length} waiting for approval · ${a.sessions.filter(s => isActive(s) && s.status !== 'waiting').length} running · ${a.sessions.filter(s => s.status === 'waiting').length} waiting for input`
   }
   async function openSession(id: string): Promise<void> { overlay.collapse(); await agents.open(id) }
 
@@ -178,6 +180,7 @@ async function main(): Promise<void> {
       case 'openTool': if (PROVIDERS.includes(c.provider)) { overlay.collapse(); void agents.openTool(c.provider) } break
       case 'removeSession': store.remove(c.id); break
       case 'playSound': playSound(c.name); break
+      case 'limitsVisible': agents.setLimitsVisible(c.on === true); break
       case 'refreshUsage': void agents.refreshUsage(); break
       case 'clearHistory': store.clearHistory(); break
       case 'widget': if (c.action.kind === 'tab') overlay.editHome(false); widgets.handle(c.action); break
@@ -212,6 +215,35 @@ async function main(): Promise<void> {
     // Settings never receives the clipboard or the calendar.
     return { ...hub.state, widgets: undefined, notice: null, agents: { ...emptyAgents(), problem: agents.problem }, historyCount: agents.history.length, pendingCount: agents.pending.length }
   })
+  ipcMain.on('enteringKey', (e, on) => {
+    if (settings && e.sender === settings.webContents && e.senderFrame === settings.webContents.mainFrame)
+      widgets.setEnteringKey(on === true)
+  })
+  let connecting = false
+  ipcMain.handle('accounts', async (e, action: AccountAction) => {
+    const owner = settings
+    if (!owner || e.sender !== owner.webContents || e.senderFrame !== owner.webContents.mainFrame) throw new Error('Not allowed')
+    const result = (error?: string) => ({ accounts: agents.accounts.list(), error })
+    if (action.kind === 'list') return result()
+    if (connecting) return result('Try again')
+    connecting = true
+    try {
+      if (action.kind === 'remove') agents.accounts.remove(action.id)
+      else if (action.kind === 'add' && ACCOUNT_PROVIDERS.includes(action.provider)) {
+        let value = action.key ?? ''
+        if (action.provider === 'codex' || action.provider === 'claude') {
+          const choice = await dialog.showOpenDialog(owner, { properties: ['openDirectory', 'showHiddenFiles'], title: text('Select a trusted CLI profile folder') })
+          if (choice.canceled || !choice.filePaths[0]) return result()
+          value = choice.filePaths[0]
+        }
+        const error = await agents.accounts.add(action.provider, action.label, value, key => widgets.forgetKey(key))
+        if (error) return result(error)
+      } else return result('Invalid account')
+      agents.accountsChanged()
+      return result()
+    } catch { return result('Could not save account') }
+    finally { connecting = false }
+  })
   answer('displays', listDisplays)
   answer('sounds', soundNames)
   answer('hooks', (): HookInfo[] => PROVIDERS.map(p => ({ provider: p, ...describe(p, ADAPTERS[p].installed()), features: ADAPTERS[p].features, about: ADAPTERS[p].note })))
@@ -226,9 +258,17 @@ async function main(): Promise<void> {
   answer('setPrefs', (patch: Partial<Prefs>) => {
     const old = hub.state.prefs, next = merge(old, patch)
     let problem: string | null = null
-    if (HOTKEYS.some(k => next[k] !== old[k]) && !bind(next)) {
+    if (next.agentsOnly && !old.agentsOnly && hub.state.widgets?.terminal.running) {
+      const stop = dialog.showMessageBoxSync({
+        type: 'question', message: text('Stop the running terminal command and enable Agents only?'),
+        buttons: [text('Cancel'), text('Stop command')], defaultId: 0, cancelId: 0
+      })
+      if (stop !== 1) return null
+    }
+    if ((next.agentsOnly !== old.agentsOnly || HOTKEYS.some(k => next[k] !== old[k])) && !bind(next)) {
       problem = 'That shortcut is not valid, or something else is using it.'
       for (const k of HOTKEYS) next[k] = old[k]
+      next.agentsOnly = old.agentsOnly
       bind(old)
     }
     hub.set({ prefs: next })
@@ -236,13 +276,14 @@ async function main(): Promise<void> {
     if (next.language !== old.language) settings?.setTitle(text('Knotch Settings'))
     if (next.language !== old.language || next.showMenuBarIcon !== old.showMenuBarIcon) refreshTray()
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
-    if (String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home)) widgets.update()
+    if (next.agentsOnly !== old.agentsOnly) overlay.editHome(false)
+    if (next.agentsOnly !== old.agentsOnly || String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home)) widgets.update()
     // The system asks for the permission; the keys are taken over once it is given and Knotch restarts.
     if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
     system.update()
     file.schedule(next)
     if (next.launchAtLogin !== old.launchAtLogin) launchAtLogin(next.launchAtLogin)
-    if (String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage || next.agentCloud !== old.agentCloud) agents.update()
+    if (next.agentsOnly !== old.agentsOnly || String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage || next.agentCloud !== old.agentCloud) agents.update()
     if (!next.agentApprovals) store.deferAll()
     return problem
   })
@@ -253,9 +294,10 @@ async function main(): Promise<void> {
       hotkey: () => overlay.toggle(), hotkeyWaiting: focusWaiting, hotkeyAgents: () => openTab('agents'),
       hotkeyPlayPause: () => widgets.handle({ kind: 'media', command: 'toggle' }), hotkeyClipboard: () => openTab('clipboard'), hotkeyFiles: () => openTab('files')
     }
-    const used = HOTKEYS.map(k => p[k]).filter(Boolean)
+    const keys = HOTKEYS.filter(k => !p.agentsOnly || ['hotkey', 'hotkeyWaiting', 'hotkeyAgents'].includes(k))
+    const used = keys.map(k => p[k]).filter(Boolean)
     const register = (keys: string, action: () => void) => { try { return !keys || globalShortcut.register(keys, action) } catch { return false } }
-    return new Set(used).size === used.length && HOTKEYS.map(k => register(p[k], actions[k])).every(Boolean)
+    return new Set(used).size === used.length && keys.map(k => register(p[k], actions[k])).every(Boolean)
   }
   bind(prefs)
 
@@ -263,6 +305,34 @@ async function main(): Promise<void> {
   void art.then(found => hub.set({ art: found }))
   await load(overlay.window, 'overlay')
   await overlay.show()
+
+  // Lock and suspend may overlap. Hooks and pending approval deadlines remain live.
+  const pauses = new Set<string>()
+  function pause(reason: string, on: boolean) {
+    const before = pauses.size > 0
+    if (on) pauses.add(reason)
+    else pauses.delete(reason)
+    const asleep = pauses.size > 0
+    if (before === asleep) return
+    overlay.setSleeping(asleep)
+    widgets.setSleeping(asleep)
+    agents.setSleeping(asleep)
+  }
+  powerMonitor.on('lock-screen', () => pause('lock', true))
+  const wake = (reason: string) => {
+    pause('display', false)
+    pause(reason, false)
+  }
+  powerMonitor.on('unlock-screen', () => wake('lock'))
+  powerMonitor.on('suspend', () => pause('sleep', true))
+  powerMonitor.on('resume', () => wake('sleep'))
+  if (process.platform === 'darwin') {
+    overlay.window.webContents.on('before-mouse-event', () => {
+      if (pauses.has('display')) pause('display', false)
+    })
+    const stop = await watchDisplaySleep(on => pause('display', on))
+    app.once('will-quit', stop)
+  }
 
   // MARK: Menu bar or system tray
 

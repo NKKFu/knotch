@@ -9,6 +9,8 @@ const listen = <T,>(channel: string) => (listener: (value: T) => void) => {
 }
 const api: KnotchAPI = {
   update: action => ipcRenderer.invoke('update', action),
+  enteringKey: on => ipcRenderer.send('enteringKey', on),
+  accounts: action => ipcRenderer.invoke('accounts', action),
   snapshot: () => ipcRenderer.invoke('snapshot'),
   onPatch: listen('patch'), onPrepare: listen<void>('prepare'), onSound: listen('sound'), onPane: listen('pane'),
   send: command => ipcRenderer.send('command', command),

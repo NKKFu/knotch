@@ -76,7 +76,7 @@ export const MUSIC_WING = 40, MEETING_WING = 62
 /** Agents come first; without them, a meeting about to start, then the music playing. */
 export function liveWing({ agents, prefs, widgets }: { agents: AgentsState; prefs: Prefs; widgets?: WidgetsState }): number {
   const wing = wingOf(agents, prefs.agentCompact)
-  if (wing) return wing
+  if (wing || prefs.agentsOnly) return wing
   if (widgets?.calendar.upcoming && prefs.tabs.includes('calendar')) return MEETING_WING
   return prefs.musicCompact && prefs.tabs.includes('music') && mainSource(widgets?.media)?.playing ? MUSIC_WING : 0
 }

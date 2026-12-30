@@ -56,7 +56,15 @@ function Comet({ size, line, color, dash, seconds }: { size: number; line: numbe
     cometImages.set(key, url)
     return url
   }, [size, line, color, dash, frames])
-  return <span className="absolute inset-0 overflow-hidden"><span className="comet block h-full" onAnimationStart={e => align(e.currentTarget, beat)} style={{
+  // Expanded rings loop in CSS. Let the collapsed compositor sleep between laps.
+  const [lap, setLap] = useState(0)
+  const timer = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => () => window.clearTimeout(timer.current), [])
+  const repeat = () => {
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setLap(n => n + 1), 8000 - frames * beat)
+  }
+  return <span className="absolute inset-0 overflow-hidden"><span key={lap} className="comet block h-full" onAnimationStart={e => align(e.currentTarget, beat)} onAnimationEnd={repeat} style={{
     width: frames * size, backgroundImage: image, animationDuration: frames * beat + 'ms', animationTimingFunction: `steps(${frames})`
   }} /></span>
 }

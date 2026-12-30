@@ -47,5 +47,16 @@ export class Clocks {
     }
     this.set({ ...t, timer, pomodoro })
   }
+  private paused: string[] = []
+  setEnabled(on: boolean): void {
+    if (!on && !this.paused.length) {
+      const time = this.read()
+      this.paused = (['timer', 'pomodoro', 'stopwatch'] as const).filter(k => time[k].since)
+      for (const name of this.paused) this.run(name + '.toggle')
+    } else if (on) {
+      for (const name of this.paused) this.run(name + '.toggle')
+      this.paused = []
+    }
+  }
   stop(): void { clearTimeout(this.alarm) }
 }

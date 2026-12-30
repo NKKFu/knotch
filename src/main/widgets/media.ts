@@ -121,6 +121,7 @@ export class Media {
     const child = this.child = spawn('/usr/bin/perl', single ? [this.adapter, this.framework, 'stream', '--debounce=50'] : [this.script, this.library, 'stream'], { stdio: ['ignore', 'pipe', 'ignore'] })
     let buffer = '', payload: Record<string, unknown> = {}
     child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+      if (this.child !== child || !this.wanted) return
       buffer += chunk
       const lines = buffer.split('\n')
       buffer = lines.pop()!
@@ -173,5 +174,5 @@ export class Media {
   }
   seek(seconds: number, id?: string): void { if (Number.isFinite(seconds) && seconds >= 0) this.command(id, SEEK, seconds) }
   open(id: string): void { const path = this.state.sources.find(s => s.id === id)?.path; if (path) void shell.openPath(path) }
-  stop(): void { this.wanted = false; this.settle(); clearTimeout(this.retry); this.child?.kill(); this.child = undefined }
+  stop(): void { this.wanted = false; this.settle(); clearTimeout(this.retry); this.child?.kill(); this.child = undefined; this.actual = []; this.state = { available: true, sources: [] } }
 }

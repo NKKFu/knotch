@@ -3,7 +3,7 @@ import { Worker } from 'node:worker_threads'
 import type { Provider } from '@shared/types'
 import type { AgentEvent } from './reducer'
 
-export type MonitorCommand = { type: 'watch'; providers: Provider[]; queryFolder: string; since: number } | { type: 'usage' }
+export type MonitorCommand = { type: 'watch'; providers: Provider[]; localOnly: boolean; queryFolder: string; since: number } | { type: 'usage' }
 export type MonitorMessage = { type: 'events'; events: AgentEvent[] } | { type: 'usage'; note: string[] | null } | { type: 'problem'; message: string }
 
 /** One background thread shares the file watchers and read-only SQLite queries. */
@@ -16,10 +16,12 @@ export class Monitor {
 
   constructor(private queryFolder: string, private receive: (events: AgentEvent[]) => void, private problem: (message: string) => void) {}
 
-  update(providers: Provider[]): void {
+  private localOnly = false
+  update(providers: Provider[], localOnly = false): void {
+    this.localOnly = localOnly
     this.providers = providers.filter(p => p !== 'cursor' && p !== 'gemini')
     if (!this.providers.length && !this.usage) { this.stop(); return }
-    this.send({ type: 'watch', providers: this.providers, queryFolder: this.queryFolder, since: Date.now() })
+    this.send({ type: 'watch', localOnly, providers: this.providers, queryFolder: this.queryFolder, since: Date.now() })
   }
 
   private send(command: MonitorCommand): void {
@@ -49,7 +51,7 @@ export class Monitor {
     this.worker = undefined
     this.usage?.(null)
     if (this.providers.length && ++this.attempts <= 2) {
-      this.retry = setTimeout(() => this.update(this.providers), 2000 * this.attempts)
+      this.retry = setTimeout(() => this.update(this.providers, this.localOnly), 2000 * this.attempts)
     } else this.problem('Could not read the local agent logs. Hooks are still available.')
   }
 
