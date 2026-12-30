@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.11](https://github.com/NKKFu/knotch/releases/tag/v0.4.11) — 2026-12-30
+
+- Drag Knotch anywhere on your displays, dock it at the top center, or lock it closed while keeping it movable. Knotch remembers its position across restarts.
+- Customize the appearance of Knotch in Settings.
+- Knotch reuses rendering work while dragging, pauses settled animations, and prepares the panel when the pointer approaches.
+
 ## [0.4.10](https://github.com/NKKFu/knotch/releases/tag/v0.4.10) — 2026-12-29
 
 - With macOS Accessibility permission and Now Playing in the menu bar, play or pause the selected source without bringing its app forward.
