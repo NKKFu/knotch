@@ -13,6 +13,7 @@ import { agentPid, fetchClaudeCloud, fetchUsage, focusProcess, insideApp, openAp
 import { HookServer, type HookMessage, type Reply } from './server'
 import { USAGE_TTL, type AgentStore } from './store'
 import { asObject } from './summary'
+import { t3ThreadLink } from './t3'
 
 /** The decision in each tool's own format. An empty answer hands the question back to it. */
 export function replyText(decision: Decision, provider: Provider = 'claude'): string {
@@ -278,6 +279,10 @@ export class AgentService {
   async open(id: string): Promise<void> {
     const session = this.store.get(id)
     if (!session) return
+    const t3Link = session.provider === 'codex' && !session.host ? t3ThreadLink(session.sessionID) : null
+    if (t3Link) {
+      try { await shell.openExternal(t3Link); return } catch { /* An unavailable T3 app leaves the usual routing in place. */ }
+    }
     // Antigravity has no link to a conversation, and one in the cloud belongs to the app, whichever process told of it.
     if (session.provider === 'antigravity' && session.host === ANTIGRAVITY_CLOUD && await openApp('antigravity')) return
     const link = chatLink(session)
