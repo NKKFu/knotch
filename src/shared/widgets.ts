@@ -2,6 +2,9 @@ export const TABS = ['home', 'music', 'agents', 'system', 'files', 'calendar', '
 export type TabId = (typeof TABS)[number]
 export const TAB_TITLES: Record<TabId, string> = { home: 'Home', agents: 'Agents', music: 'Music', system: 'System', files: 'Files', calendar: 'Calendar', time: 'Time', clipboard: 'Clipboard', shortcuts: 'Shortcuts', terminal: 'Terminal' }
 
+/** What is playing and the calendar can only be read on macOS. */
+export const tabsFor = (platform: string): TabId[] => TABS.filter(t => platform === 'darwin' || (t !== 'music' && t !== 'calendar'))
+
 /** What the Home tab can hold, up to four at a time. */
 export const HOME_TABS: readonly TabId[] = TABS.filter(t => t !== 'home')
 export const HOME_LIMIT = 4

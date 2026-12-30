@@ -53,7 +53,7 @@ function watch(provider: Provider, queryFolder: string, since: number): void {
     default: return
   }
   watchers.set(provider, watcher)
-  Promise.resolve(watcher.start()).catch(() => post({ type: 'problem', message: 'Could not start the ' + provider + ' log reader.' }))
+  Promise.resolve(watcher.start()).catch(() => post({ type: 'problem', message: `Could not start the ${provider} log reader.` }))
 }
 
 port.on('message', (command: MonitorCommand) => {
@@ -85,6 +85,6 @@ port.on('message', (command: MonitorCommand) => {
   }
   for (const provider of command.providers) if (!watchers.has(provider)) {
     try { watch(provider, command.queryFolder, command.since) }
-    catch { post({ type: 'problem', message: 'Could not start the ' + provider + ' log reader.' }) }
+    catch { post({ type: 'problem', message: `Could not start the ${provider} log reader.` }) }
   }
 })

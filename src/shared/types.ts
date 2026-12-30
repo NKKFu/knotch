@@ -211,6 +211,8 @@ export type Command =
   | { type: 'click' } | { type: 'expand' } | { type: 'collapse' } | { type: 'quit' }
   | { type: 'pin'; on: boolean }
   | { type: 'editHome'; on: boolean }
+  /** A text field of the panel starts or stops being used. */
+  | { type: 'typing'; on: boolean }
   /** Drag of a border: the sides change the width, the bottom the height; `null` releases it. */
   | { type: 'resize'; edge: Edge | null; /** The tab in Home above the line being dragged. */ block?: TabId }
   | { type: 'widget'; action: WidgetAction }

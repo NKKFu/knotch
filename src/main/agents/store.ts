@@ -10,6 +10,7 @@ import { ordered, reduce, type AgentEvent } from './reducer'
 
 export const USAGE_TTL = 5 * 60_000
 export const emptyAgents = (): AgentsState => ({ sessions: [], pending: [], history: [], usage: {}, notes: {}, tools: [], running: [], problem: null, unseen: [], fetchingUsage: false })
+const REMOVED_LIMIT = 100
 const project = (s: AgentSession) => (s.cwd ? baseName(s.cwd) : PROVIDER_TITLES[s.provider])
 
 export function alive(pid: number): boolean {
@@ -19,6 +20,8 @@ export function alive(pid: number): boolean {
 export class AgentStore {
   private sessions = new Map<string, AgentSession>()
   private endedAt = new Map<string, number>()
+  /** Rows taken off the list whose session goes on. The logs tell a title and a folder only once. */
+  private removed = new Map<string, AgentSession>()
   private replies = new Map<string, { respond: (d: Decision) => void; timer: NodeJS.Timeout; parallel: boolean }>()
   private unseen = new Map<string, NodeJS.Timeout>()
   private provisionalTime: Partial<Record<Provider, number>> = {}
@@ -74,12 +77,15 @@ export class AgentStore {
     }
     const id = `${e.provider}:${e.sessionID}`, known = this.sessions.get(id)
     if (!known && e.time < (this.endedAt.get(id) ?? 0)) return false
-    if (e.kind.type === 'sessionEnded' && !known) this.endedAt.set(id, e.time)
+    if (e.kind.type === 'sessionEnded') { this.removed.delete(id); if (!known) this.endedAt.set(id, e.time) }
+    const before = known ? undefined : this.removed.get(id)
+    if (before && e.kind.type === 'info') this.removed.set(id, reduce(e, before))
     // The end or the metadata of an unknown session does not create an empty row.
     if (!known && (['sessionEnded', 'info', 'context', 'interrupted'].includes(e.kind.type) || (e.kind.type === 'turnFinished' && e.origin === 'passive'))) return false
-    const old: AgentSession = known ?? { id, provider: e.provider, sessionID: e.sessionID, status: 'idle', lastEventAt: 0 }
+    const old: AgentSession = known ?? { ...before, id, provider: e.provider, sessionID: e.sessionID, status: 'idle', lastEventAt: 0 }
     const next = reduce(e, old)
     if (next === old) return false
+    this.removed.delete(id)
     if (old.status === 'waiting' && next.status !== 'waiting') {
       if (['turnStarted', 'turnFinished', 'sessionEnded', 'failed', 'interrupted'].includes(e.kind.type)) this.dropRequests(next)
       else {
@@ -162,8 +168,11 @@ export class AgentStore {
   save(): void {
     clearTimeout(this.saving)
     this.saving = undefined
-    try { writeSecure(this.file, JSON.stringify(this.state.history)) }
-    catch { this.setProblem('Could not save the local task history.') }
+    const problem = 'Could not save the local task history.'
+    try {
+      writeSecure(this.file, JSON.stringify(this.state.history))
+      if (this.state.problem === problem) this.setProblem(null)
+    } catch { this.setProblem(problem) }
   }
   stop(): void {
     clearInterval(this.cleanup)
@@ -183,6 +192,9 @@ export class AgentStore {
   }
   private discard(s: AgentSession): void {
     this.dropRequests(s)
+    const { id, provider, sessionID, title, model, cwd, host } = s
+    this.removed.set(id, { id, provider, sessionID, title, model, cwd, host, pid: s.pid && alive(s.pid) ? s.pid : undefined, status: 'idle', lastEventAt: 0 })
+    if (this.removed.size > REMOVED_LIMIT) this.removed.delete(this.removed.keys().next().value!)
     this.sessions.delete(s.id)
     this.forget(s.id)
     this.dismiss('agent-' + s.id)
@@ -191,6 +203,7 @@ export class AgentStore {
   removeAll(provider: Provider): void {
     const count = this.sessions.size
     for (const s of this.sessions.values()) if (s.provider === provider) this.discard(s)
+    for (const s of this.removed.values()) if (s.provider === provider) this.removed.delete(s.id)
     if (count !== this.sessions.size) this.publish()
     delete this.usageTime[provider]
     delete this.completeTime[provider]

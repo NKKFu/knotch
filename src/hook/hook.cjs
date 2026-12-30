@@ -62,7 +62,7 @@ function summarize(input) {
 }
 
 if (provider === 'ctl') {
-  if (!flags.length) quit('usage: knotch-hook ctl toggle|expand|collapse|status [tab]\n')
+  if (!flags.length) quit('usage: knotch-hook ctl toggle|expand|collapse|status\n')
   else exchange({ v: 1, ctl: flags }, true, 3000, answer => (answer === null ? quit('Knotch is not running.\n', 1) : quit(answer + '\n')))
 } else {
   let raw = ''

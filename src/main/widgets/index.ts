@@ -24,6 +24,16 @@ function concealed(): Promise<boolean> {
     (error, out) => done(!!error || /org\.nspasteboard\.(ConcealedType|TransientType)/.test(out))))
 }
 
+/** The same event in two calendars is shown once, with the link that either of them has. */
+export function onceEach(events: WidgetsState['calendar']['events']): WidgetsState['calendar']['events'] {
+  const found = new Map<string, (typeof events)[number]>()
+  for (const e of events) {
+    const key = `${e.start} ${e.end} ${e.title}`, same = found.get(key)
+    if (!same || (!same.link && e.link)) found.set(key, { ...e, ...same, link: same?.link ?? e.link })
+  }
+  return [...found.values()]
+}
+
 /** The tabs besides agents. Each one only works while its tab is enabled, and readings only while it is on screen. */
 export class Widgets {
   private sampler?: Sampler
@@ -42,9 +52,11 @@ export class Widgets {
   private peek?: NodeJS.Timeout
   /** The start on screen, while its cover may still come. */
   private playing?: { id: string; artwork?: string; until: number }
+  private expiry?: NodeJS.Timeout
   private reading?: NodeJS.Timeout
   private meeting?: NodeJS.Timeout
   private announced = new Set<string>()
+  private calendarWanted = ''
 
   constructor(private hub: Hub, private folder: string, private resources: string, ring: (title: string) => void, private collapse: () => void, private post: (notice: Omit<Notice, 'id'>) => void) {
     this.media = new Media(resources, media => { this.set({ media }); void this.sourceIcons(); this.announce() })
@@ -59,12 +71,16 @@ export class Widgets {
     const folder = this.folder
     const saved = <T>(name: string): T[] => { const list = readJSON<unknown>(join(folder, name), []); return Array.isArray(list) ? list as T[] : [] }
     this.set({
-      files: !files ? this.state.files : saved<{ path: string }>('shelf.json').filter(f => typeof f.path === 'string' && existsSync(f.path)).map(f => ({ path: f.path, name: basename(f.path) })),
-      clips: !clips ? this.state.clips : saved<Clip>('clipboard.json').filter(c => typeof c.text === 'string' && (c.favorite || c.at > Date.now() - CLIP_DAYS * 864e5)),
-      launchers: !launchers ? this.state.launchers : saved<Launcher>('launchers.json').filter(l => typeof l.target === 'string' && typeof l.title === 'string')
+      files: !files ? this.state.files : saved<{ path: string }>('shelf.json').filter(f => typeof f?.path === 'string' && existsSync(f.path)).map(f => ({ path: f.path, name: basename(f.path) })),
+      clips: !clips ? this.state.clips : saved<Clip>('clipboard.json').filter(c => typeof c?.text === 'string'),
+      launchers: !launchers ? this.state.launchers : saved<Launcher>('launchers.json').filter(l => typeof l?.target === 'string' && typeof l.title === 'string')
     })
     for (const tab of ['files', 'clipboard', 'shortcuts'] as const) if (needed(tab)) this.loaded.add(tab)
     if (files || launchers) void this.icons()
+    if (clips) {
+      this.expireClips()
+      this.expiry = setInterval(() => this.expireClips(), 10 * 60000)
+    }
   }
   private get state(): WidgetsState { return this.hub.state.widgets ?? emptyWidgets() }
   private set(patch: Partial<WidgetsState>): void { this.hub.set({ widgets: { ...this.state, ...patch } }) }
@@ -82,7 +98,6 @@ export class Widgets {
     if (!this.sleeping) this.loadSaved()
     if (!this.sleeping && this.enabled('calendar')) {
       if (!this.reading) {
-        this.readCalendar(true)
         this.reading = setInterval(() => this.readCalendar(true), 10 * 60000)
       }
     } else {
@@ -100,7 +115,13 @@ export class Widgets {
     this.updateClipboard()
     if (!this.enabled('terminal')) this.stopShell()
     this.clocks.setEnabled(this.enabled('time'))
-    if (!this.enabled('calendar')) { clearTimeout(this.meeting); if (this.state.calendar.upcoming) this.set({ calendar: { ...this.state.calendar, upcoming: undefined } }) }
+    const { reminders, meetingNotice } = this.hub.state.prefs, wanted = !this.sleeping && this.enabled('calendar') ? `${reminders} ${meetingNotice}` : ''
+    if (wanted !== this.calendarWanted) {
+      this.calendarWanted = wanted
+      // Drops at once what was turned off. The reading never asks for a permission: only the tab does.
+      this.plan()
+      if (wanted) this.readCalendar(true)
+    }
     if (this.state.tab !== 'agents' && !this.enabled(this.state.tab)) this.set({ tab: 'agents' })
     this.refresh()
   }
@@ -136,28 +157,28 @@ export class Widgets {
       if (this.sleeping || !this.enabled('calendar')) return
       try {
         const answer = JSON.parse(out) as WidgetsState['calendar']
-        this.set({ calendar: { status: answer.status, events: answer.events ?? [], reminders: answer.reminders ?? [], upcoming: this.state.calendar.upcoming } })
+        this.set({ calendar: { status: answer.status, events: onceEach(answer.events ?? []), reminders: answer.reminders ?? [], upcoming: this.state.calendar.upcoming } })
         this.plan()
       } catch { empty(error ? 'unavailable' : 'denied') }
     })
   }
-  /** One alarm for the next meeting: five minutes before, and it leaves two minutes after the start. */
+  /** One alarm for whatever comes next: a meeting is announced five minutes before, and leaves two minutes after its start. */
   private plan(): void {
     clearTimeout(this.meeting)
-    const now = Date.now(), lead = 5 * 60000
-    const next = this.hub.state.prefs.meetingNotice && this.enabled('calendar') ? this.state.calendar.events.find(e => !e.allDay && e.start + 120000 > now) : undefined
-    const due = next && next.start - lead <= now
-    const upcoming = next && due ? { title: next.title, start: next.start, link: next.link } : undefined
+    const { meetingNotice, language } = this.hub.state.prefs, now = Date.now(), lead = 5 * 60000, stay = 2 * 60000
+    const meetings = !this.sleeping && meetingNotice && this.enabled('calendar') ? this.state.calendar.events.filter(e => !e.allDay && e.start + stay > now) : []
+    const due = meetings.filter(e => e.start - lead <= now), next = due[0]
+    const upcoming = next && { title: next.title, start: next.start, link: next.link }
     if (JSON.stringify(upcoming) !== JSON.stringify(this.state.calendar.upcoming)) this.set({ calendar: { ...this.state.calendar, upcoming } })
-    if (!next) return
-    const key = `${next.start}${next.title}`
-    if (due && next.start > now && !this.announced.has(key)) {
+    for (const e of due) {
+      const key = `meeting ${e.start} ${e.title}`
+      if (e.start <= now || this.announced.has(key)) continue
       this.announced.add(key)
-      const language = this.hub.state.prefs.language, time = new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(next.start)
-      this.post({ key: 'meeting', kind: 'waiting', title: next.title, short: `${time} · ${next.title}`, symbol: next.link ? 'video.fill' : 'calendar', tab: 'calendar', link: next.link, duration: 8,
+      const time = new Intl.DateTimeFormat(language, { timeStyle: 'short' }).format(e.start)
+      this.post({ key, kind: 'waiting', title: e.title, short: `${time} · ${e.title}`, symbol: e.link ? 'video.fill' : 'calendar', tab: 'calendar', link: e.link, duration: 8,
         detail: `${translate(language, 'Starts at')} ${time}` })
     }
-    this.meeting = setTimeout(() => this.plan(), Math.max(1000, (due ? next.start + 120000 : next.start - lead) - now))
+    if (meetings.length) this.meeting = setTimeout(() => this.plan(), Math.max(1000, Math.min(...meetings.map(e => (e.start - lead <= now ? e.start + stay : e.start - lead))) - now))
   }
 
   /** Icons of the apps with media, read once for each. */
@@ -216,7 +237,9 @@ export class Widgets {
   private stopShell(): void {
     const pid = this.shell?.pid
     if (!pid) return
-    try { if (process.platform === 'win32') this.shell!.kill(); else process.kill(-pid) } catch { /* Already gone. */ }
+    // Windows ends only the program asked for: what it started would go on, and the tab would never be free again.
+    if (process.platform === 'win32') execFile('taskkill', ['/pid', String(pid), '/t', '/f'], () => {})
+    else try { process.kill(-pid) } catch { /* Already gone. */ }
   }
 
   /** A key may have been copied before the connection form opened. */
@@ -247,9 +270,18 @@ export class Widgets {
     if (!text.trim() || text.length > CLIP_LENGTH || await concealed() || timer !== this.watching) return
     this.saveClips([{ id: Date.now(), text, at: Date.now(), favorite: this.state.clips.some(c => c.text === text && c.favorite) }, ...this.state.clips.filter(c => c.text !== text)].filter((c, n) => c.favorite || n < CLIP_LIMIT))
   }
-  private saveClips(clips: Clip[]): void { this.set({ clips }); writeSecure(join(this.folder, 'clipboard.json'), JSON.stringify(clips)) }
-  private saveFiles(files: WidgetsState['files']): void { this.set({ files }); writeSecure(join(this.folder, 'shelf.json'), JSON.stringify(files.map(f => ({ path: f.path })))) }
-  private saveLaunchers(launchers: Launcher[]): void { this.set({ launchers }); writeSecure(join(this.folder, 'launchers.json'), JSON.stringify(launchers.map(({ icon: _, ...l }) => l))) }
+  /** Also while the app stays open, and with the history turned off. */
+  private expireClips(): void {
+    const limit = Date.now() - CLIP_DAYS * 864e5, clips = this.state.clips.filter(c => c.favorite || c.at > limit)
+    if (clips.length !== this.state.clips.length) this.saveClips(clips)
+  }
+  private save(name: string, list: unknown[]): void {
+    // With a full disk, the list still works until the app closes.
+    try { writeSecure(join(this.folder, name), JSON.stringify(list)) } catch (error) { console.error(error) }
+  }
+  private saveClips(clips: Clip[]): void { this.set({ clips }); this.save('clipboard.json', clips) }
+  private saveFiles(files: WidgetsState['files']): void { this.set({ files }); this.save('shelf.json', files.map(f => ({ path: f.path }))) }
+  private saveLaunchers(launchers: Launcher[]): void { this.set({ launchers }); this.save('launchers.json', launchers.map(({ icon: _, ...l }) => l)) }
 
   private async icon(path: string): Promise<string | undefined> {
     if (process.platform === 'darwin' && path.endsWith('.app')) { const icon = await appIcon(path); if (icon) return icon }
@@ -259,9 +291,10 @@ export class Widgets {
     try { return (await nativeImage.createThumbnailFromPath(path, { width: 132, height: 132 })).toDataURL() } catch { return undefined }
   }
   private async icons(): Promise<void> {
-    const files = await Promise.all(this.state.files.map(async f => ({ ...f, icon: f.icon ?? await this.icon(f.path), thumb: f.thumb ?? await this.thumbnail(f.path) })))
-    const launchers = await Promise.all(this.state.launchers.map(async l => ({ ...l, icon: l.kind === 'app' || l.kind === 'folder' ? await this.icon(l.target) : undefined })))
-    this.set({ files, launchers })
+    const files = new Map(await Promise.all(this.state.files.map(async f => [f.path, { icon: f.icon ?? await this.icon(f.path), thumb: f.thumb ?? await this.thumbnail(f.path) }] as const)))
+    const launchers = new Map(await Promise.all(this.state.launchers.map(async l => [l.target, l.icon ?? (l.kind === 'app' || l.kind === 'folder' ? await this.icon(l.target) : undefined)] as const)))
+    // The lists may have changed meanwhile: only the pictures are added to them.
+    this.set({ files: this.state.files.map(f => ({ ...f, ...files.get(f.path) })), launchers: this.state.launchers.map(l => ({ ...l, icon: l.icon ?? launchers.get(l.target) })) })
   }
 
   /** Lets a file of the shelf be dragged out to another app. Only files that are on the shelf. */
@@ -323,22 +356,23 @@ export class Widgets {
   /** What gets launched is always picked in a system dialog, never sent by the page. */
   private async addLauncher(kind: Launcher['kind']): Promise<void> {
     this.collapse()
+    const text = (label: string) => translate(this.hub.state.prefs.language, label)
     const add = async (title: string, target: string) => {
       if (this.state.launchers.some(l => l.target === target)) return
       this.saveLaunchers([...this.state.launchers, { kind, title, target }])
       await this.icons()
     }
     if (kind === 'url') {
-      const text = (await clipboard.readText()).trim()
-      if (/^https?:\/\/\S+$/i.test(text) && URL.canParse(text)) await add(new URL(text).hostname.replace(/^www\./, ''), text)
-      else await dialog.showMessageBox({ message: 'Copy a link first, then add it.' })
+      const link = (await clipboard.readText()).trim()
+      if (/^https?:\/\/\S+$/i.test(link) && URL.canParse(link)) await add(new URL(link).hostname.replace(/^www\./, ''), link)
+      else await dialog.showMessageBox({ message: text('Copy a link first, then add it.') })
       return
     }
     app.focus({ steal: true })
     if (kind === 'shortcut') {
       const names = await new Promise<string[]>(done => execFile('/usr/bin/shortcuts', ['list'], (e, out) => done(e ? [] : out.split('\n').filter(Boolean).slice(0, 12))))
-      if (!names.length) { await dialog.showMessageBox({ message: 'No Apple Shortcuts found.' }); return }
-      const { response } = await dialog.showMessageBox({ message: 'Choose a shortcut', buttons: [...names, 'Cancel'], cancelId: names.length })
+      if (!names.length) { await dialog.showMessageBox({ message: text('No Apple Shortcuts found.') }); return }
+      const { response } = await dialog.showMessageBox({ message: text('Choose a shortcut'), buttons: [...names, text('Cancel')], cancelId: names.length })
       if (names[response]) await add(names[response], names[response])
       return
     }
@@ -349,5 +383,5 @@ export class Widgets {
     if (path && statSync(path, { throwIfNoEntry: false })) await add(basename(path, extname(path) === '.app' ? '.app' : ''), path)
   }
 
-  stop(): void { this.stopShell(); clearTimeout(this.peek); clearTimeout(this.meeting); clearInterval(this.reading); this.media.stop(); this.clocks.stop(); clearTimeout(this.sampling); this.sampling = undefined; clearInterval(this.watching) }
+  stop(): void { clearInterval(this.expiry); this.stopShell(); clearTimeout(this.peek); clearTimeout(this.meeting); clearInterval(this.reading); this.media.stop(); this.clocks.stop(); clearTimeout(this.sampling); this.sampling = undefined; clearInterval(this.watching) }
 }

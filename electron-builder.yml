@@ -14,7 +14,7 @@ files:
   - out
   - resources
   - package.json
-  # The main process loads electron-updater on demand. Koffi is Mac-only.
+  # The main process loads electron-updater and Koffi on demand. Koffi comes with the binary of each system only.
   - '!node_modules/koffi/{lib,vendor,doc,build}/**'
 extraResources:
   - LICENSE
@@ -33,12 +33,12 @@ mac:
     NSRemindersFullAccessUsageDescription: Knotch shows today's reminders in the Calendar tab.
 win:
   target: nsis
-  files: [out, resources, package.json, '!node_modules/koffi/**', '!node_modules/@koromix/**']
+  files: [out, resources, package.json, '!node_modules/@koromix/koffi-{darwin,linux}-*/**']
 linux:
   target: [AppImage]
   category: Development
   extraFiles:
     - { from: scripts/AppRun, to: AppRun }
-  files: [out, resources, package.json, '!node_modules/koffi/**', '!node_modules/@koromix/**']
+  files: [out, resources, package.json, '!node_modules/@koromix/koffi-{darwin,win32}-*/**', '!node_modules/@koromix/*/musl_*/**']
   executableArgs: ['--ozone-platform=x11']
   syncDesktopName: true

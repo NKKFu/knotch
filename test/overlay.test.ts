@@ -74,20 +74,20 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
   })
   it('drags one tab in Home at a time, and a click on its line changes nothing', async () => {
     const { emptyWidgets } = await import('../src/shared/widgets')
-    hub.set({ widgets: { ...emptyWidgets(), tab: 'home' }, prefs: { ...hub.state.prefs, home: ['music', 'calendar'] } })
+    hub.set({ widgets: { ...emptyWidgets(), tab: 'home' }, prefs: { ...hub.state.prefs, home: ['system', 'shortcuts'] } })
     move(0, 2)
     expect(hub.state.phase).toBe('expanded')
     move(0, 200)
-    overlay.resize('bottom', 'music')
+    overlay.resize('bottom', 'system')
     move(0, 200)
     overlay.resize(null)
     expect(hub.state.prefs.homeHeights).toEqual({})
     const { expandedHeight } = hub.state.prefs
-    overlay.resize('bottom', 'music')
+    overlay.resize('bottom', 'system')
     move(0, 240)
-    const music = hub.state.prefs.homeHeights.music!
+    const system = hub.state.prefs.homeHeights.system!
     move(0, 270)
-    expect(hub.state.prefs.homeHeights).toEqual({ music: music + 30 })
+    expect(hub.state.prefs.homeHeights).toEqual({ system: system + 30 })
     // Back near the height of its own, there is nothing to keep.
     move(0, 204)
     expect(hub.state.prefs.homeHeights).toEqual({})
@@ -96,7 +96,7 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     // The border of the panel belongs to the last one.
     overlay.resize('bottom')
     move(0, 250)
-    expect(Object.keys(hub.state.prefs.homeHeights)).toEqual(['music', 'calendar'])
+    expect(Object.keys(hub.state.prefs.homeHeights)).toEqual(['system', 'shortcuts'])
     expect(hub.state.prefs.expandedHeight).toBe(expandedHeight)
     overlay.resize(null)
     overlay.resize('bottom', 'files')

@@ -6,6 +6,7 @@ import { homeTabs, type TabId } from '@shared/widgets'
 import { HOME_MOST, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
 import type { Edge, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
+import { Keyboard } from './keyboard'
 import { keepInPlace } from './mac'
 import { chooseDisplay, metricsOf, readNotches } from './displays'
 
@@ -45,6 +46,7 @@ export class Overlay {
   private initialNotches = readNotches()
   private cleanup: () => void
   private readonly mac = process.platform === 'darwin'
+  private keyboard: Keyboard
 
   /** Replaced only by the visual checks, which cannot move the real cursor. */
   cursor = () => screen.getCursorScreenPoint()
@@ -59,6 +61,7 @@ export class Overlay {
       ...(this.mac ? { type: 'panel', hiddenInMissionControl: true } : { focusable: false }),
       webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' }
     })
+    this.keyboard = new Keyboard(this.window)
     this.window.setAlwaysOnTop(true, 'screen-saver')
     if (this.mac) this.window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     else if (process.platform === 'linux') this.window.setVisibleOnAllWorkspaces(true)
@@ -211,6 +214,7 @@ export class Overlay {
     if (this.expanded) this.lastWarmup = Date.now()
     this.expanded = false; this.hovering = false; this.hoverSince = 0; this.outsideSince = 0
     this.editHome(false)
+    this.type(false)
     this.refresh()
   }
   /** While on, the panel stays open: it changes size under the cursor, which may end up outside. */
@@ -221,6 +225,8 @@ export class Overlay {
   }
   toggle(): void { if (this.expanded) { this.pin(false); this.collapse() } else this.expand() }
   describe(): string { const { phase, peeking } = this.hub.state; return peeking ? 'stepped aside' : phase }
+  /** A text field of the panel is in use. */
+  type(on: boolean): void { void this.keyboard.borrow(on && this.expanded) }
   /** Kept open by the panel's switch, until it is clicked again. */
   pin(on: boolean): void { this.hub.set({ pinned: on && this.expanded }) }
 
@@ -235,7 +241,7 @@ export class Overlay {
   }
 
   private tick(): void {
-    if (this.sleeping) return
+    if (this.sleeping || this.window.isDestroyed()) return
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
     const near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')

@@ -146,8 +146,9 @@ function Ambient() {
   return <Cross id={soon ? 'meeting' : 'music'} className="flex justify-center">{content()}</Cross>
 }
 function Until({ start }: { start: number }) {
+  const t = useText()
   const left = Math.ceil((start - useNow()) / 1000)
-  return <span className="text-blue">{left > 0 ? clock(left) : 'now'}</span>
+  return <span className="text-blue">{left > 0 ? clock(left) : t('now')}</span>
 }
 /** Changes when the summary says something else, not when its clock moves. */
 const summaryKey = ({ active, waiting, finished, status }: AgentStrip) =>

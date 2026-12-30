@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { baseName, clock, elapsed, untilReset, usagePercent } from '@shared/format'
+import { baseName, clock, elapsed, shortWindow, untilReset, usagePercent } from '@shared/format'
 import { expandedSize } from '@shared/geometry'
 import { isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
@@ -177,7 +177,7 @@ const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provi
   const now = useNow(30000), valid = windows.filter(w => !w.resetsAt || w.resetsAt > now)
   // One line per window; when there are model families, the most used one counts.
   const lines = [...new Set(valid.map(w => w.label))].slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
-  const help = valid.map(w => `${[w.group, w.label].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}`).join('\n')
+  const help = valid.map(w => `${[w.group, t(w.label)].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}`).join('\n')
   return (
     <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, account?.failed && t('Limits unavailable'), account?.checkedAt && formatReset(account.checkedAt), help || notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-[104px] flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
@@ -188,7 +188,7 @@ const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provi
         const percent = usagePercent(w, remaining)
         return (
           <div key={w.label} className="flex items-center gap-[5px] leading-[13px]">
-            <span className="shrink-0">{w.label === 'Weekly' ? '7 d' : w.label === 'Monthly' ? t('Month') : t(w.label.replace(' hours', ' h'))}</span>
+            <span className="shrink-0">{w.label === 'Weekly' ? '7 d' : w.label === 'Monthly' ? t('Month') : t(shortWindow(w.label))}</span>
             <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 ? TINT.yellow : TINT.green }} /></span>
             <span className="w-[42px] text-right @max-[132px]:hidden">{untilReset(w, now)}</span><span className="w-7 text-right text-white">{percent}%</span>
           </div>
@@ -228,7 +228,7 @@ const Sessions = memo(function Sessions() {
 const Row = memo(function Row({ session: s, showActivity, index, total }: { session: AgentSession; showActivity: boolean; index: number; total: number }) {
   const t = useText()
   const urgent = s.status === 'waiting' || s.status === 'error'
-  const subtitle = s.activity && (showActivity || urgent) ? s.activity : isActive(s) ? t(STATUS_TITLE[s.status]) : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
+  const subtitle = s.activity && (showActivity || urgent) ? t(s.activity) : isActive(s) ? t(STATUS_TITLE[s.status]) : (s.cwd?.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~') ?? PROVIDER_TITLES[s.provider])
   return (
     <div role="listitem" aria-posinset={index + 1} aria-setsize={total} data-flow={s.id} data-wide="" className="group relative shrink-0">
       <button type="button" title={`${PROVIDER_TITLES[s.provider]}\n${t("Click to open the window")}`} onClick={() => send({ type: 'openSession', id: s.id })}
@@ -267,7 +267,7 @@ const HistoryList = memo(function HistoryList() {
         return (
           <li key={e.id} aria-posinset={first + i + 1} aria-setsize={entries.length} className="flex items-center gap-[9px] px-2.5" style={{ height: ROW_HEIGHT }}>
             <ProviderIcon provider={e.provider} size={16} /><span role="img" aria-label={t(STATUS_TITLE[e.outcome])} className="size-1.5 rounded-full" style={{ background: STATUS_TINT[e.outcome] }} />
-            <span className="max-w-[38%] truncate text-[12.5px] font-semibold">{e.project}</span><span className="min-w-0 flex-1 truncate text-secondary">{e.message ?? PROVIDER_TITLES[e.provider]}</span>
+            <span className="max-w-[38%] truncate text-[12.5px] font-semibold">{e.project}</span><span className="min-w-0 flex-1 truncate text-secondary">{e.message ? t(e.message) : PROVIDER_TITLES[e.provider]}</span>
             <span className="text-secondary">{elapsed((e.endedAt - e.startedAt) / 1000)}</span>
             <span className="text-tertiary">{(end.toDateString() === today ? time : date).format(end)}</span>
           </li>

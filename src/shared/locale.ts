@@ -33,26 +33,17 @@ const portuguese: Readonly<Record<string, string>> = {
   "Tabs": "Abas",
   "Keeps the text you copy on this computer, for 7 days.": "Guarda neste computador, por 7 dias, o texto que você copia.",
   "Media unavailable": "Mídia indisponível",
-  "Nothing is playing": "Nada tocando",
   "Previous": "Anterior",
   "Play or pause": "Tocar ou pausar",
   "Next": "Próxima",
   "Reading the system": "Lendo o sistema",
   "Memory": "Memória",
   "Network": "Rede",
-  "Charging": "Carregando",
   "Battery": "Bateria",
-  "Free disk space": "Espaço livre",
-  "Drop files here": "Solte arquivos aqui",
-  "They stay where they are; this shelf only points to them.": "Eles continuam onde estão; a prateleira só aponta para eles.",
   "Remove": "Remover",
-  "Double-click to open, drag to take out.": "Clique duas vezes para abrir, arraste para tirar.",
-  "Reading the calendar": "Lendo o calendário",
-  "macOS may ask for permission.": "O macOS pode pedir permissão.",
   "No access to the calendar": "Sem acesso ao calendário",
   "Allow it in System Settings, under Privacy & Security.": "Permita em Ajustes do Sistema, em Privacidade e Segurança.",
   "Calendar unavailable": "Calendário indisponível",
-  "No events in the next 7 days": "Nenhum evento nos próximos 7 dias",
   "Join": "Entrar",
   "Timer": "Timer",
   "Stopwatch": "Cronômetro",
@@ -65,10 +56,6 @@ const portuguese: Readonly<Record<string, string>> = {
   "Time for a break": "Hora da pausa",
   "Back to focus": "De volta ao foco",
   "Nothing copied yet": "Nada copiado ainda",
-  "Text you copy from now on appears here. Click to copy it again.": "O texto copiado a partir de agora aparece aqui. Clique para copiar de novo.",
-  "Delete all": "Apagar tudo",
-  "No shortcuts yet": "Nenhum atalho ainda",
-  "Add apps, folders and links you open often.": "Adicione apps, pastas e links que você abre sempre.",
   "Add app…": "Adicionar app…",
   "Add folder…": "Adicionar pasta…",
   "Add copied link": "Adicionar link copiado",
@@ -351,9 +338,44 @@ const portuguese: Readonly<Record<string, string>> = {
   'Music takes its color from the cover': 'A música usa a cor da capa',
   'Starts at': 'Começa às',
   'Reminder failed': 'Lembrete falhou',
-  'The task stopped with an error': 'A tarefa parou com um erro'
+  'The task stopped with an error': 'A tarefa parou com um erro',
+  'Needs your permission': 'Precisa da sua permissão',
+  'Needs your input': 'Precisa da sua resposta',
+  'Asked you a question': 'Fez uma pergunta para você',
+  'Has a question for you': 'Tem uma pergunta para você',
+  'Plan ready for review': 'Plano pronto para revisão',
+  'No recent signal': 'Sem sinal recente',
+  'Usage limit reached': 'Limite de uso atingido',
+  'Authentication failed': 'Falha na autenticação',
+  'Billing problem on the account': 'Problema de cobrança na conta',
+  'Server overloaded or unavailable': 'Servidor sobrecarregado ou indisponível',
+  'The reply went over the maximum size': 'A resposta passou do tamanho máximo',
+  'Model not found': 'Modelo não encontrado',
+  'Usage unavailable': 'Uso indisponível',
+  'No usage today': 'Sem uso hoje',
+  'Weekly': 'Semanal',
+  'now': 'agora',
+  'Copy a link first, then add it.': 'Copie um link antes de adicioná-lo.',
+  'No Apple Shortcuts found.': 'Nenhum Atalho da Apple encontrado.',
+  'Choose a shortcut': 'Escolha um atalho',
+  'Could not save the local task history.': 'Não foi possível salvar o histórico local.',
+  'Could not read the local agent logs. Hooks are still available.': 'Não foi possível ler os registros locais dos agentes. Os hooks continuam disponíveis.'
 }
 
+/** Texts with a name or a number inside. */
+const portuguesePatterns: readonly (readonly [RegExp, string])[] = [
+  [/^Permission for an action$/, 'Permissão para uma ação'],
+  [/^Permission for (.+)$/, 'Permissão para $1'],
+  [/^(\S+) tokens today$/, '$1 tokens hoje'],
+  [/^(\d+) hour(s?)$/, '$1 hora$2'],
+  [/^(\d+) day(s?)$/, '$1 dia$2'],
+  [/^Could not start the (\w+) log reader\.$/, 'Não foi possível iniciar a leitura dos registros de $1.'],
+  [/^Hooks cannot reach Knotch: (.*)$/, 'Os hooks não conseguem acessar o Knotch: $1']
+]
+
 export function translate(language: Prefs['language'], label: string): string {
-  return language === 'pt-BR' && Object.hasOwn(portuguese, label) ? portuguese[label]! : label
+  if (language !== 'pt-BR') return label
+  if (Object.hasOwn(portuguese, label)) return portuguese[label]!
+  const pattern = portuguesePatterns.find(([text]) => text.test(label))
+  return pattern ? label.replace(...pattern) : label
 }

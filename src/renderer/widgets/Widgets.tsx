@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Menu, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
 import { clock } from '@shared/format'
 import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
@@ -203,7 +203,7 @@ const System = memo(function System() {
 // MARK: Files
 
 const Files = memo(function Files() {
-  const files = useKnotch(s => s.widgets!.files), t = useText()
+  const files = useKnotch(s => s.widgets!.files), mac = useKnotch(s => s.platform === 'darwin'), t = useText()
   const [picked, setPicked] = useState<string[]>([]), [dropping, setDropping] = useState(false)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -225,8 +225,8 @@ const Files = memo(function Files() {
   ) : <>
     <div className="flex shrink-0 items-center gap-1.5">
       <span className="flex-1 text-[12px] font-semibold text-secondary">{chosen.length ? `${chosen.length} ${t('selected')}` : `${files.length} ${t(files.length === 1 ? 'file' : 'files')}`}</span>
-      <Pill symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
-      <Pill symbol="eye" onClick={() => act({ kind: 'files.quicklook', paths: targets })}>Quick Look</Pill>
+      {mac && <><Pill symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
+      <Pill symbol="eye" onClick={() => act({ kind: 'files.quicklook', paths: targets })}>Quick Look</Pill></>}
       <Pill symbol="link" onClick={() => act({ kind: 'files.copy', paths: targets })}>Copy paths</Pill>
       <Pill symbol="xmark" onClick={() => act(chosen.length ? { kind: 'files.discard', paths: chosen } : { kind: 'files.clear' })}>{chosen.length ? 'Remove' : 'Clear'}</Pill>
     </div>
@@ -249,9 +249,10 @@ function Cell({ file, on, toggle }: { file: ShelfFile; on: boolean; toggle: () =
 
 // MARK: Calendar
 
+const eventKey = (e: { start: number; end: number; title: string }) => `${e.start} ${e.end} ${e.title}`
 const Calendar = memo(function Calendar() {
   const calendar = useKnotch(s => s.widgets!.calendar), language = useKnotch(s => s.prefs.language), t = useText(), now = useNow(30000)
-  const list = useFlow<HTMLDivElement>([...calendar.events.map(e => `${e.start}${e.title}`), ...calendar.reminders.map(r => r.id)], 0.96)
+  const list = useFlow<HTMLDivElement>([...calendar.events.map(e => eventKey(e)), ...calendar.reminders.map(r => r.id)], 0.96)
   if (calendar.status === 'loading') return <Hint symbol="calendar" title="Connect your calendar" note="Knotch reads events straight from the Calendar app, on this Mac." />
   if (calendar.status === 'denied') return <Hint symbol="calendar" title="No access to the calendar" note="Allow it in System Settings, under Privacy & Security." />
   if (calendar.status === 'unavailable') return <Hint symbol="calendar" title="Calendar unavailable" />
@@ -266,7 +267,7 @@ const Calendar = memo(function Calendar() {
     {!calendar.events.length && !calendar.reminders.length ? <div className="flex h-full flex-1"><Hint symbol="checkmark.circle" title="Nothing scheduled" note="You are free until tomorrow." /></div>
       : <div ref={list} className="scroll relative flex h-full min-w-0 flex-1 flex-col gap-1">
         {calendar.events.map((e, i) => (
-          <div key={`${e.start}${e.title}`} data-flow={`${e.start}${e.title}`} data-wide="" className="flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-fill px-2">
+          <div key={eventKey(e)} data-flow={eventKey(e)} data-wide="" className="flex h-10 shrink-0 items-center gap-2.5 rounded-[10px] bg-fill px-2">
             <span className="h-7 w-[3px] rounded-full" style={{ background: e.color }} />
             <span className="min-w-0 flex-1"><strong className="block truncate text-[12.5px] font-semibold">{e.title}</strong><span className="block truncate text-[11px] text-secondary tabular-nums">
               {new Date(e.start).toDateString() === today || e.start < now ? '' : `${part({ weekday: 'short', day: 'numeric' }).format(e.start)}, `}{e.allDay ? t('all day') : `${time.format(e.start)} – ${time.format(e.end)}`}</span></span>
@@ -361,6 +362,17 @@ const Time = memo(function Time() {
   </div>
 })
 
+/**
+ * A text field. The panel does not take the keyboard when clicked, so the field asks for it, and gives it back when left.
+ * Without the keyboard, the page is told about the click but not about the focus.
+ */
+function Field(props: ComponentProps<'input'>) {
+  const used = useRef(false)
+  const use = (on: boolean) => { if (on || used.current) send({ type: 'typing', on }); used.current = on }
+  useEffect(() => () => use(false), [])
+  return <input {...props} onClick={() => use(true)} onFocus={() => use(true)} onBlur={() => use(false)} />
+}
+
 // MARK: Clipboard
 
 const Clipboard = memo(function Clipboard() {
@@ -373,7 +385,7 @@ const Clipboard = memo(function Clipboard() {
     <div className="flex shrink-0 items-center gap-1.5">
       <label className="flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-full bg-fill px-2.5">
         <SF name="magnifyingglass" size={11} className="text-tertiary" />
-        <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search history')} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
+        <Field value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search history')} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
       </label>
       <IconButton symbol={only ? 'star.fill' : 'star'} label="Favorites only" size={12} tint={only ? 'text-yellow' : 'text-secondary'} onClick={() => setOnly(!only)} />
       <IconButton symbol="trash" label="Clear history (keeps favorites)" size={12} tint="text-secondary" onClick={() => act({ kind: 'clips.clear' })} />
@@ -436,7 +448,7 @@ const Terminal = memo(function Terminal() {
     </div>
     <form className="flex h-[30px] shrink-0 items-center gap-2 rounded-full bg-fill px-3" onSubmit={e => { e.preventDefault(); if (!command.trim() || terminal.running) return; act({ kind: 'terminal.run', command }); setCommand(''); setAt(0) }}>
       <span className="font-mono text-[13px] font-bold text-accent">%</span>
-      <input value={command} onChange={e => setCommand(e.target.value)} placeholder={t('Command')} spellCheck={false} className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] outline-none"
+      <Field value={command} onChange={e => setCommand(e.target.value)} placeholder={t('Command')} spellCheck={false} className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] outline-none"
         onKeyDown={e => {
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
           e.preventDefault()

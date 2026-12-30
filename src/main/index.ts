@@ -5,6 +5,7 @@ import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, Menu, nativeImage, Notification, screen, session, shell, Tray, type IpcMainEvent, type IpcMainInvokeEvent, systemPreferences, clipboard } from 'electron'
+import { HOTKEYS } from '@shared/hotkey'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
@@ -44,8 +45,6 @@ const helper = app.isPackaged ? join(process.resourcesPath, 'hook.cjs') : join(r
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else void app.whenReady().then(main)
-
-const HOTKEYS = ['hotkey', 'hotkeyWaiting', 'hotkeyAgents', 'hotkeyPlayPause', 'hotkeyClipboard', 'hotkeyFiles'] as const
 
 async function main(): Promise<void> {
   if (process.platform === 'darwin') app.dock?.hide()
@@ -169,6 +168,7 @@ async function main(): Promise<void> {
       case 'collapse': overlay.collapse(); break
       case 'pin': overlay.pin(c.on); break
       case 'editHome': overlay.editHome(c.on === true); break
+      case 'typing': overlay.type(c.on === true); break
       case 'resize':
         if (c.edge !== null && !['left', 'right', 'bottom'].includes(c.edge)) break
         overlay.resize(c.edge, c.block)
@@ -277,7 +277,7 @@ async function main(): Promise<void> {
     if (next.language !== old.language || next.showMenuBarIcon !== old.showMenuBarIcon) refreshTray()
     if (next.agentHistoryDays !== old.agentHistoryDays) store.pruneHistory()
     if (next.agentsOnly !== old.agentsOnly) overlay.editHome(false)
-    if (next.agentsOnly !== old.agentsOnly || String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home)) widgets.update()
+    if (next.agentsOnly !== old.agentsOnly || String(next.tabs) !== String(old.tabs) || String(next.home) !== String(old.home) || next.reminders !== old.reminders || next.meetingNotice !== old.meetingNotice) widgets.update()
     // The system asks for the permission; the keys are taken over once it is given and Knotch restarts.
     if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
     system.update()

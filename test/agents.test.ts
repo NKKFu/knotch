@@ -50,6 +50,22 @@ describe('sessions', () => {
     send({ type: 'turnStarted' }, -100); send({ type: 'turnFinished' }, 0); send({ type: 'toolFinished' }, -50)
     expect(status()).toBe('done')
   })
+  it('keep their title and folder when a removed row works again', () => {
+    const { store, hub } = setup()
+    const log = (type: 'thinking' | 'turnFinished' | 'sessionEnded', cwd?: string) => store.apply({ provider: 'claude', sessionID: 'r', kind: { type }, time: Date.now(), origin: 'passive', cwd, host: 'local_1' })
+    const title = (title: string) => store.apply({ provider: 'claude', sessionID: 'r', kind: { type: 'info', title }, time: Date.now(), origin: 'passive' })
+    const row = () => hub.state.agents.sessions.find(s => s.sessionID === 'r')
+    log('thinking', '/work/site'); title('Fix the login'); log('turnFinished')
+    store.sweep(Date.now() + 700000)
+    expect(row()).toBeUndefined()
+    // The logs say it only when it changes, so this is all that comes.
+    title('Fix the sign-in')
+    expect(row()).toBeUndefined()
+    log('thinking')
+    expect(row()).toMatchObject({ status: 'processing', title: 'Fix the sign-in', cwd: '/work/site', host: 'local_1' })
+    store.remove('claude:r'); log('sessionEnded'); log('thinking')
+    expect(row()?.title).toBeUndefined()
+  })
   it('stop trusting logs once hooks speak', () => {
     const { send, status } = setup()
     send({ type: 'waiting' }, -10); send({ type: 'thinking' }, 0, 'passive')
@@ -125,6 +141,14 @@ describe('Codex', () => {
 describe('summaries', () => {
   it('hide secrets', () => {
     for (const secret of ['ghp_abcdefghijklmnop1234', 'curl -H "Authorization: Bearer abcdefghijkl"', 'API_KEY=hunter2222', 'git clone https://me:hunter2222@host/x']) expect(redact(secret)).not.toMatch(/abcdefghijkl|hunter2222/)
+  })
+  it('hide them in options and JSON too, and nothing else', () => {
+    for (const command of ['{"password": "hunter2222"}', `curl -d '{"api_key":"hunter2222"}' x`, 'curl -d "{\\"password\\":\\"hunter2222\\"}"', 'mysql --password hunter2222 db', 'x --token "hunter2222 y"', 'TOKEN="a\\"hunter2222" x', '"token": "hunter2222\\'])
+      expect(redact(command)).not.toContain('hunter2222')
+    for (const command of ['docker login --password-stdin registry.io', 'gh auth token --verbose', 'x --token --json', 'npm test -- --max 3']) expect(redact(command)).toBe(command)
+    const start = performance.now()
+    redact('token'.repeat(400))
+    expect(performance.now() - start).toBeLessThan(200)
   })
   it('name tools and show approvals in full', () => {
     expect(toolName('mcp__github__search')).toBe('github · search')
