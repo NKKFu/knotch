@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 194" width="1000" height="194" role="img" aria-labelledby="title desc">
+  <title id="title">Knotch Desktop</title>
+  <desc id="desc">Coding agents and desktop tools in one panel.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; text-anchor: middle }
+    @media (prefers-reduced-motion: no-preference) {
+      .bars path { animation: level 1s ease-in-out infinite alternate; transform-origin: 0 28px }
+      .bars path:nth-child(2n) { animation-delay: -.7s; animation-duration: .65s }
+      .bars path:nth-child(3n) { animation-delay: -.35s; animation-duration: .85s }
+      .ring { animation: spin 5s linear infinite; transform-origin: 445px 28px }
+      .wave { animation: drift 9s ease-in-out infinite alternate }
+      .back { animation: drift 12s ease-in-out infinite alternate-reverse }
+    }
+    @keyframes level { from { transform: scaleY(.35) } to { transform: scaleY(1.15) } }
+    @keyframes spin { to { transform: rotate(360deg) } }
+    @keyframes drift { from { transform: translate(-20px, 6px) } to { transform: translate(26px, -10px) } }
+  </style>
+  <defs>
+    <radialGradient id="sky" cx=".5" cy="1" r=".88">
+      <stop stop-color="#413575"/><stop offset=".6" stop-color="#161832"/><stop offset="1" stop-color="#090b17"/>
+    </radialGradient>
+    <linearGradient id="silk">
+      <stop stop-color="#6edfff"/><stop offset=".25" stop-color="#728aff"/><stop offset=".55" stop-color="#a18aff"/><stop offset=".78" stop-color="#f39ac6"/><stop offset="1" stop-color="#ffb888"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1000" height="194" rx="24"/></clipPath>
+    <g id="threads" fill="none" stroke="url(#silk)" stroke-width="1.2">
+      <path opacity="0.16" d="M-80 90 C180 93 190 470 514 311 S838 74 1080 201"/>
+      <path opacity="0.18" d="M-80 97 C180 103 190 464 514 310 S838 85 1080 196"/>
+      <path opacity="0.20" d="M-80 104 C180 113 190 458 514 309 S838 96 1080 191"/>
+      <path opacity="0.21" d="M-80 111 C180 123 190 452 514 308 S838 107 1080 186"/>
+      <path opacity="0.23" d="M-80 118 C180 133 190 446 514 307 S838 118 1080 181"/>
+      <path opacity="0.25" d="M-80 125 C180 143 190 440 514 306 S838 129 1080 176"/>
+      <path opacity="0.27" d="M-80 132 C180 153 190 434 514 305 S838 140 1080 171"/>
+      <path opacity="0.29" d="M-80 139 C180 163 190 428 514 304 S838 151 1080 166"/>
+      <path opacity="0.30" d="M-80 146 C180 173 190 422 514 303 S838 162 1080 161"/>
+      <path opacity="0.32" d="M-80 153 C180 183 190 416 514 302 S838 173 1080 156"/>
+      <path opacity="0.34" d="M-80 160 C180 193 190 410 514 301 S838 184 1080 151"/>
+      <path opacity="0.36" d="M-80 167 C180 203 190 404 514 300 S838 195 1080 146"/>
+      <path opacity="0.38" d="M-80 174 C180 213 190 398 514 299 S838 206 1080 141"/>
+      <path opacity="0.39" d="M-80 181 C180 223 190 392 514 298 S838 217 1080 136"/>
+      <path opacity="0.41" d="M-80 188 C180 233 190 386 514 297 S838 228 1080 131"/>
+      <path opacity="0.43" d="M-80 195 C180 243 190 380 514 296 S838 239 1080 126"/>
+      <path opacity="0.45" d="M-80 202 C180 253 190 374 514 295 S838 250 1080 121"/>
+      <path opacity="0.47" d="M-80 209 C180 263 190 368 514 294 S838 261 1080 116"/>
+      <path opacity="0.48" d="M-80 216 C180 273 190 362 514 293 S838 272 1080 111"/>
+      <path opacity="0.50" d="M-80 223 C180 283 190 356 514 292 S838 283 1080 106"/>
+      <path opacity="0.52" d="M-80 230 C180 293 190 350 514 291 S838 294 1080 101"/>
+      <path opacity="0.54" d="M-80 237 C180 303 190 344 514 290 S838 305 1080 96"/>
+      <path opacity="0.56" d="M-80 244 C180 313 190 338 514 289 S838 316 1080 91"/>
+      <path opacity="0.57" d="M-80 251 C180 323 190 332 514 288 S838 327 1080 86"/>
+      <path opacity="0.59" d="M-80 258 C180 333 190 326 514 287 S838 338 1080 81"/>
+      <path opacity="0.61" d="M-80 265 C180 343 190 320 514 286 S838 349 1080 76"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1000" height="194" fill="url(#sky)"/>
+    <g class="back" opacity=".35"><use xlink:href="#threads" transform="translate(1000 24) scale(-1 .69)"/></g>
+    <g class="wave"><use transform="scale(1 .69)" xlink:href="#threads"/></g>
+    <path d="M376 -1 Q390 0 390 14 V25 Q390 56 421 56 H579 Q610 56 610 25 V14 Q610 0 624 -1" fill="#030408" stroke="#35374e"/>
+    <circle cx="445" cy="28" r="12" fill="none" stroke="#243156" stroke-width="4"/>
+    <circle class="ring" cx="445" cy="28" r="12" fill="none" stroke="#90baff" stroke-width="4" stroke-linecap="round" stroke-dasharray="48 28"/>
+    <circle cx="445" cy="28" r="4" fill="#9eaaff"/>
+    <circle cx="500" cy="28" r="6" fill="#10111c"/>
+    <g class="bars" fill="none" stroke="#ffae8f" stroke-width="4" stroke-linecap="round">
+      <path d="M541 25v6"/><path d="M548 20v16"/><path d="M555 16v24"/><path d="M562 21v14"/><path d="M569 24v8"/>
+    </g>
+    <text x="500" y="123" fill="#fafaff" font-size="66" font-weight="700" letter-spacing="-2">Knotch<tspan dx="18">Desktop</tspan></text>
+    <text x="500" y="164" fill="#dadaf5" font-size="23">Coding agents and desktop tools in one panel.</text>
+  </g>
+</svg>
