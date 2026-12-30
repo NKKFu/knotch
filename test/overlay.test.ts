@@ -9,9 +9,9 @@ import { EventEmitter } from 'node:events'
 
 const env = vi.hoisted(() => ({ cursor: { x: 0, y: 500 }, ignoring: true, forwarding: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }))
 vi.mock('electron', () => ({
-  screen: {
-    on() {}, getDisplayNearestPoint: (p: { x: number }) => p.x < display.bounds.x ? left : display, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display, left]
-  },
+  screen: Object.assign(new EventEmitter(), {
+    getDisplayNearestPoint: (p: { x: number }) => p.x < display.bounds.x ? left : display, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display, left]
+  }),
   BrowserWindow: class {
     webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
     setAlwaysOnTop = vi.fn()
@@ -61,6 +61,44 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     expect(hub.state.phase).toBe('expanded')
     move(0, 800, 500)
     expect(env.ignoring).toBe(true)
+  })
+
+  it('restores the native window after horizontal displacement on wake', () => {
+    const original = { ...env.bounds }
+    overlay.setSleeping(true)
+    env.bounds = { ...original, x: original.x + 400 }
+    overlay.setSleeping(false)
+    expect(env.bounds).toEqual(original)
+    move(0, 5)
+    expect(env.ignoring).toBe(false)
+  })
+
+  it('rechecks a stationary pointer when the display origin changes', async () => {
+    const { screen } = await import('electron')
+    const original = display.bounds
+    try {
+      hub.set({ prefs: { ...hub.state.prefs, peekBehind: false } })
+      move(400, 5, 500)
+      expect(env.ignoring).toBe(true)
+      display.bounds = { ...original, x: original.x + 400 }
+      screen.emit('display-metrics-changed')
+      await vi.advanceTimersByTimeAsync(400)
+      expect(env.ignoring).toBe(false)
+    } finally { display.bounds = original }
+  })
+
+  it('ends an interrupted resize on sleep so the next click reaches the handle', () => {
+    move(0, 5)
+    overlay.resize('bottom')
+    overlay.setSleeping(true)
+    overlay.setSleeping(false)
+    move(0, 800, 500)
+    expect(hub.state.resizing).toBe(false)
+    expect(env.ignoring).toBe(true)
+    move(0, 5)
+    overlay.move({ x: 0, y: 5 })
+    overlay.move(null)
+    expect(hub.state.locked).toBe(true)
   })
 
   it('locks the panel closed until a second click without changing Keep open', () => {

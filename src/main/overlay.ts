@@ -159,7 +159,11 @@ export class Overlay {
     }
     const floating = a ? { x: a.x - next.x, y: a.y - next.y, width: next.width, height: next.height, dockTarget: display.id === dockDisplay } : null
     if (JSON.stringify(floating) !== JSON.stringify(this.hub.state.floating ?? null)) this.hub.set({ floating })
-    if (JSON.stringify(next) !== JSON.stringify(this.bounds) || this.window.getBounds().y !== next.y) this.window.setBounds(next)
+    // The OS can move or resize the window independently during display changes.
+    const actual = this.window.getBounds()
+    if (actual.x !== next.x || actual.y !== next.y || actual.width !== next.width || actual.height !== next.height) this.window.setBounds(next)
+    // A screen origin change can move the notch under a stationary cursor without a state patch.
+    this.lastSample = undefined
     this.bounds = next
     this.refresh()
   }
@@ -370,11 +374,15 @@ export class Overlay {
   setSleeping(on: boolean): void {
     if (on === this.sleeping) return
     if (on && this.grab) this.move(null, true)
+    if (on && this.drag) this.resize(null)
     if (on && this.mac) panelCursor()
     this.sleeping = on
     clearTimeout(this.timer)
     this.timer = undefined
-    if (!on) this.tick()
+    if (!on) {
+      this.place()
+      this.tick()
+    }
   }
 
   private tick(): void {

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.12](https://github.com/NKKFu/knotch/releases/tag/v0.4.12) — 2026-12-30
+
+- Knotch realigns its clickable area with the window after waking or changing displays, even when the pointer stays still.
+- If the computer sleeps during a resize, Knotch ends the resize so you can click the handle again.
+
 ## [0.4.11](https://github.com/NKKFu/knotch/releases/tag/v0.4.11) — 2026-12-30
 
 - Drag Knotch anywhere on your displays, dock it at the top center, or lock it closed while keeping it movable. Knotch remembers its position across restarts.
