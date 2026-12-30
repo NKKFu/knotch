@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.13](https://github.com/NKKFu/knotch/releases/tag/v0.4.13) — 2026-12-30
+
+- On Windows, Knotch keeps responding to clicks after the display turns off or the session is locked. Previously, it could ignore every click until restarted.
+
 ## [0.4.12](https://github.com/NKKFu/knotch/releases/tag/v0.4.12) — 2026-12-30
 
 - Knotch realigns its clickable area with the window after waking or changing displays, even when the pointer stays still.

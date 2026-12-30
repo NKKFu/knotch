@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
     getDisplayNearestPoint: (p: { x: number }) => p.x < display.bounds.x ? left : display, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display, left]
   }),
   BrowserWindow: class {
+    constructor(readonly options: { webPreferences: { backgroundThrottling: boolean } }) {}
     webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
     setAlwaysOnTop = vi.fn()
     setVisibleOnAllWorkspaces() {} showInactive() {} isDestroyed() { return false }
@@ -61,6 +62,12 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     expect(hub.state.phase).toBe('expanded')
     move(0, 800, 500)
     expect(env.ignoring).toBe(true)
+  })
+
+  // Unthrottled, a Windows page that was hidden by the lock screen no longer receives mouse presses.
+  it('lets Windows throttle the hidden page so clicks survive the lock screen', () => {
+    const { options } = overlay.window as unknown as { options: { webPreferences: { backgroundThrottling: boolean } } }
+    expect(options.webPreferences.backgroundThrottling).toBe(process.platform === 'win32')
   })
 
   it('restores the native window after horizontal displacement on wake', () => {

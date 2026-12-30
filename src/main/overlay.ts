@@ -63,7 +63,8 @@ export class Overlay {
       // A panel takes clicks without taking focus from the app in front. Elsewhere, only refusing focus does that.
       // `keepInPlace` sets the final behavior; the option keeps it out of Mission Control if that ever fails.
       ...(this.mac ? { type: 'panel', hiddenInMissionControl: true } : { focusable: false }),
-      webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' }
+      // On Windows, locking the screen hides the page. With throttling off, Electron then loses every mouse press after unlocking.
+      webPreferences: { preload: join(__dirname, '../preload/index.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: process.platform === 'win32', autoplayPolicy: 'no-user-gesture-required' }
     })
     this.keyboard = new Keyboard(this.window)
     this.window.setAlwaysOnTop(true, 'screen-saver')
