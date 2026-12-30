@@ -308,7 +308,7 @@ export class Overlay {
     } else if (inside) {
       const arrived = !this.wasInside
       if (arrived && this.shouldPeek(s)) { this.beginPeek(); this.wasInside = false; return true }
-      if (s.notice) this.hoverSince = 0 // A notice waits for a click.
+      if (s.notice && s.notice.style !== 'track') this.hoverSince = 0 // Music banners also allow hover opening.
       else {
         if (!this.hoverSince) this.hoverSince = now
         if (s.prefs.trigger === 'hover' && now - this.hoverSince >= s.prefs.hoverDelay * 1000) { this.expand(); this.cursorEntered = true }

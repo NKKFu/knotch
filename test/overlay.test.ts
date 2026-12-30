@@ -213,6 +213,18 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     expect(hub.state).toMatchObject({ peeking: false, phase: 'expanded' })
   })
 
+  it.each(['music.note', 'pause.fill'])('opens on hover while a track notice (%s) is still visible', symbol => {
+    working()
+    const notice = { id: 1, key: 'music', kind: 'done', style: 'track', title: 'Track', detail: '', duration: 1.8, tab: 'music', symbol } as const
+    hub.set({ notice, phase: 'notification', prefs: { ...hub.state.prefs, hoverDelay: 0.14 } })
+    // Use the visible end of the notice, outside the ordinary agent strip.
+    move(185, 200, 200)
+    move(185, 20, 100)
+    expect(hub.state.phase).toBe('notification')
+    move(185, 20, 150)
+    expect(hub.state).toMatchObject({ notice, phase: 'expanded' })
+  })
+
   it('waits for a click when hover opening is disabled', () => {
     hub.set({ prefs: { ...hub.state.prefs, trigger: 'click', hoverDelay: 0 } })
     move(0, 2, 500)
