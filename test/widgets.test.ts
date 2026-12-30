@@ -1,19 +1,26 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { contentHeight, HOME_GAP, INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
 import { homeTray, liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
-import { applyLine, compareMedia, flip, mainOf, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
+import { applyLine, compareMedia, flip, mainOf, Media, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
 import { parseBattery, parseMemory, parseNetwork } from '../src/main/widgets/system'
 import { Clocks } from '../src/main/widgets/time'
 import { merge, PrefsFile } from '../src/main/prefs'
 import { parseNotice } from '../src/main/system-events'
 import { defaults } from '../src/shared/defaults'
-import { emptyWidgets, homeRest, homeTabs } from '../src/shared/widgets'
+import { emptyWidgets, homeRest, homeTabs, type MediaState } from '../src/shared/widgets'
 
 vi.mock('electron', () => ({ shell: {} }))
+const processes = vi.hoisted(() => ({
+  spawn: vi.fn(),
+  execFile: vi.fn<(file: string, args: string[], options: { timeout: number }, reply: (error: Error | null, stdout: string, stderr: string) => void) => void>()
+}))
+vi.mock('node:child_process', async importOriginal => ({ ...await importOriginal<object>(), ...processes }))
 
 describe('system readings', () => {
   it('parses memory, network and battery', () => {
@@ -73,6 +80,39 @@ describe('media of every app', () => {
     expect(scriptFor('com.spotify.client', 'toggle')).toBe('if application id "com.spotify.client" is running then tell application id "com.spotify.client" to playpause')
     expect(scriptFor('com.apple.Music', 12.7)).toContain('set player position to 12')
     expect(scriptFor('com.brave.Browser', 'toggle')).toBeNull()
+  })
+  it('opens Spotify after an Automation denial and restores controls when it gets the media keys', () => {
+    const root = mkdtempSync(join(tmpdir(), 'knotch-media-'))
+    const resources = join(root, 'Resources')
+    mkdirSync(resources)
+    mkdirSync(join(root, 'Frameworks', 'MediaRemoteAdapter.framework'), { recursive: true })
+    writeFileSync(join(resources, 'knotch-media.pl'), '')
+    writeFileSync(join(resources, 'mediaremote-adapter.pl'), '')
+    const stdout = new PassThrough()
+    processes.spawn.mockReturnValueOnce(Object.assign(new EventEmitter(), { stdout, kill: vi.fn() }))
+    processes.execFile.mockClear()
+    let state: MediaState = { available: true, sources: [] }
+    const media = new Media(resources, next => { state = next })
+    const publish = (spotifyElected: boolean) => stdout.write(JSON.stringify({ type: 'sources', list: [
+      item('1', { bundleIdentifier: 'com.spotify.client', path: '/Applications/Spotify.app', elected: spotifyElected }),
+      item('2', { bundleIdentifier: 'com.brave.Browser', elected: !spotifyElected })
+    ] }) + '\n')
+    try {
+      media.start()
+      publish(false)
+      media.send('toggle', '1')
+      expect(processes.execFile.mock.calls[0]?.[0]).toBe('/usr/bin/osascript')
+      processes.execFile.mock.calls[0]?.[3](new Error('Denied'), '', 'Not authorized to send Apple events to Spotify. (-1743)')
+      expect(state.sources.map(s => [s.control, s.playing])).toEqual([[false, false], [true, false]])
+      expect(processes.execFile.mock.calls[1]?.slice(0, 2)).toEqual(['/usr/bin/open', ['-a', '/Applications/Spotify.app']])
+      publish(true)
+      expect(state.sources.map(s => s.control)).toEqual([true, false])
+      media.send('toggle', '1')
+      expect(processes.execFile.mock.calls[2]?.slice(0, 2)).toEqual(['/usr/bin/perl', [join(resources, 'knotch-media.pl'), join(root, 'Frameworks', 'MediaRemoteAdapter.framework', 'MediaRemoteAdapter'), 'send', '1', '2']])
+    } finally {
+      media.stop()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 describe('clocks', () => {

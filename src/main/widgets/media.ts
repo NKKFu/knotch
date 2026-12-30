@@ -1,7 +1,6 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { shell } from 'electron'
 import type { MediaSource, MediaState, NowPlaying } from '@shared/widgets'
 
 /** Full or partial (`diff`) updates from the stream, accumulated. */
@@ -88,6 +87,10 @@ export class Media {
   private retry?: NodeJS.Timeout
   private wanted = false
   private single = false
+  private panelAvailable = false
+  private probeAfter = 0
+  private panelQueue = Promise.resolve()
+  private automationDenied = new Set<string>()
   private state: MediaState = { available: true, sources: [] }
   /** What macOS last said, and what a button asked for until macOS agrees. */
   private actual: MediaSource[] = []
@@ -96,10 +99,12 @@ export class Media {
   private script: string
   private adapter: string
   private framework: string
+  private controls: string
   constructor(resources: string, private change: (media: MediaState) => void) {
     this.script = join(resources, 'knotch-media.pl')
     this.adapter = join(resources, 'mediaremote-adapter.pl')
     this.framework = join(resources, '../Frameworks/MediaRemoteAdapter.framework')
+    this.controls = join(resources, 'knotch-media-controls')
   }
   start(): void {
     if (this.wanted) return
@@ -108,11 +113,30 @@ export class Media {
   }
   private show(sources: MediaSource[], available = true): void {
     this.actual = sources
+    if (sources.length) this.checkPanel()
+    sources = sources.map(s => {
+      if (s.elected) return s
+      const direct = s.control && !this.automationDenied.has(s.bundle)
+      return { ...s, control: direct || this.panelAvailable, panelOnly: this.panelAvailable && !direct }
+    })
     const asked = this.asked
-    if (asked && sources.find(s => s.id === asked.id)?.playing === asked.playing) this.settle()
+    if (asked) {
+      const source = sources.find(s => s.id === asked.id)
+      if (!source?.control || source.playing === asked.playing) this.settle()
+    }
     if (this.asked) sources = sources.map(s => s.id === this.asked!.id ? flip(s, this.asked!.playing) : s)
     this.state = { available, sources, main: mainOf(sources) }
     this.change(this.state)
+  }
+  private checkPanel(): void {
+    if (!this.wanted || Date.now() < this.probeAfter) return
+    this.probeAfter = Date.now() + 15000
+    if (!existsSync(this.controls)) return
+    execFile(this.controls, ['available'], { timeout: 2000 }, error => {
+      if (!this.wanted || this.panelAvailable === !error) return
+      this.panelAvailable = !error
+      this.show(this.actual, this.state.available)
+    })
   }
   private settle(): void { clearTimeout(this.patience); this.asked = undefined }
   private launch(): void {
@@ -153,14 +177,48 @@ export class Media {
       execFile('/usr/bin/perl', [this.adapter, this.framework, ...(typeof own === 'number' ? ['seek', String(Math.floor(own * 1e6))] : ['send', String(code)])], { timeout: 5000 }, () => {})
       return
     }
+    if (this.panelAvailable && this.state.sources.length > 1 && (own === 'toggle' || own === 'next')) {
+      this.sendViaPanel(source, own)
+      return
+    }
     const direct = () => {
-      const script = scriptFor(source.bundle, own)
+      if (this.panelAvailable && (own === 'toggle' || own === 'next')) {
+        this.sendViaPanel(source, own)
+        return
+      }
+      const script = this.automationDenied.has(source.bundle) ? null : scriptFor(source.bundle, own)
       if (!script) this.open(source.id)
       // Refused in System Settings, or no answer: the app is one click away.
-      else execFile('/usr/bin/osascript', ['-e', script], { timeout: 60000 }, error => { if (error) this.open(source.id) })
+      else execFile('/usr/bin/osascript', ['-e', script], { timeout: 60000 }, (error, _stdout, stderr) => {
+        if (!error || !this.wanted) return
+        // macOS includes the Apple Events error number even in localized messages.
+        if (stderr.includes('(-1743)')) {
+          this.automationDenied.add(source.bundle)
+          this.show(this.actual, this.state.available)
+        }
+        this.open(source.id)
+      })
     }
     if (!source.elected) { direct(); return }
     execFile('/usr/bin/perl', [this.script, this.library, 'send', source.id, String(code), ...(typeof own === 'number' ? [String(own)] : [])], { timeout: 5000 }, error => { if (error?.code === NOT_ELECTED) direct() })
+  }
+  private sendViaPanel(source: MediaSource, command: 'toggle' | 'next'): void {
+    const action = command === 'next' ? command : source.playing ? 'pause' : 'play'
+    this.panelQueue = this.panelQueue.then(() => {
+      if (!this.wanted || !this.actual.some(s => s.id === source.id && s.title === source.title && s.artist === source.artist)) return
+      return new Promise<void>(resolve => {
+        const child = execFile(this.controls, [], { timeout: 4000 }, error => {
+          if (error && this.wanted) {
+            if (this.asked?.id === source.id) this.settle()
+            this.probeAfter = 0
+            this.show(this.actual, this.state.available)
+          }
+          resolve()
+        })
+        child.stdin?.on('error', () => {})
+        child.stdin?.end(JSON.stringify({ title: source.title, artist: source.artist, action }) + '\n')
+      })
+    })
   }
   /** A play or pause shows at once. Without an answer from macOS, what it last said comes back. */
   send(command: Command, id = this.state.main): void {
@@ -173,6 +231,10 @@ export class Media {
     this.show(this.actual)
   }
   seek(seconds: number, id?: string): void { if (Number.isFinite(seconds) && seconds >= 0) this.command(id, SEEK, seconds) }
-  open(id: string): void { const path = this.state.sources.find(s => s.id === id)?.path; if (path) void shell.openPath(path) }
+  open(id: string): void {
+    const path = this.state.sources.find(s => s.id === id)?.path
+    // Ask Launch Services to activate the app explicitly, including after an Automation denial.
+    if (path) execFile('/usr/bin/open', ['-a', path], { timeout: 5000 }, () => {})
+  }
   stop(): void { this.wanted = false; this.settle(); clearTimeout(this.retry); this.child?.kill(); this.child = undefined; this.actual = []; this.state = { available: true, sources: [] } }
 }

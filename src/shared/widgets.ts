@@ -18,7 +18,7 @@ export const homeTabs = ({ home, tabs }: { home: TabId[]; tabs: string[] }): Tab
 
 export interface NowPlaying { title: string; artist: string; album: string; playing: boolean; duration: number; elapsed: number; at: number; rate: number; artwork?: string }
 /** What one app has to play. `control`: its buttons can work from here; without it, the app has to be opened. */
-export interface MediaSource extends NowPlaying { id: string; app: string; bundle: string; path?: string; icon?: string; elected: boolean; control: boolean; skips: boolean }
+export interface MediaSource extends NowPlaying { id: string; app: string; bundle: string; path?: string; icon?: string; elected: boolean; control: boolean; skips: boolean; panelOnly?: boolean }
 export interface MediaState { available: boolean; sources: MediaSource[]; /** The one to show first. */ main?: string }
 export const mainSource = (media?: MediaState): MediaSource | undefined => media?.sources.find(s => s.id === media.main)
 export interface SystemSample {

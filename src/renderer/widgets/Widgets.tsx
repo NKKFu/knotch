@@ -77,7 +77,7 @@ function Sources({ sources, chosen, choose }: { sources: MediaSource[]; chosen: 
         <div key={s.id} data-flow={s.id} className={`tint flex h-[42px] shrink-0 items-center rounded-xl pr-1 ${s.id === chosen ? 'bg-white/12' : 'hover:bg-white/6'}`}>
           <button type="button" aria-pressed={s.id === chosen} title={[s.title, s.app].filter(Boolean).join(' · ')} onClick={() => choose(s.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left">
             {s.icon ? <img src={s.icon} alt="" draggable={false} className="size-[24px] shrink-0" /> : <span className="grid size-[24px] shrink-0 place-items-center text-secondary"><SF name="music.note" size={14} /></span>}
-            <span className="min-w-0 flex-1"><span className={`tint block truncate text-[12px] font-medium ${s.playing ? '' : 'text-secondary'}`}>{s.title}</span><span className="block truncate text-[10.5px] text-tertiary">{s.app}</span></span>
+            <span className="min-w-0 flex-1"><span className={`tint block truncate text-[12px] font-medium ${s.playing ? '' : 'text-secondary'}`}>{s.title}</span><span className="block truncate text-[10.5px] text-tertiary">{s.elected ? `${s.app} · ${t('Media keys')}` : s.app}</span></span>
           </button>
           {s.control ? <IconButton symbol={s.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={12} onClick={() => act({ kind: 'media', command: 'toggle', id: s.id })} />
             : <IconButton symbol="arrow.up.right" label="Open the app" size={11} onClick={() => act({ kind: 'media.open', id: s.id })} />}
@@ -108,14 +108,14 @@ const Music = memo(function Music() {
           <span className="pt-[3px]" style={{ color: accent, transition: 'color .4s' }}><Cross id={track.playing ? 'on' : 'off'} className="pop grid place-items-center"><SF name={track.playing ? 'waveform' : 'pause.fill'} size={18} /></Cross></span>
         </div>
         <div>
-          <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1) || !track.control}
+          <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1) || !track.control || track.panelOnly}
             onChange={e => setDragging(Number(e.target.value))} onPointerUp={() => { if (dragging !== null) { choose(track.id); act({ kind: 'media.seek', seconds: dragging, id: track.id }) } setDragging(null) }}
             className="scrubber block w-full" style={{ '--fill': `${track.duration ? position / track.duration * 100 : 0}%`, '--accent': accent } as React.CSSProperties} />
           <div className="flex justify-between text-[10.5px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
         </div>
         <div className="flex h-[46px] items-center justify-center gap-[18px]">
           {track.control ? <>
-            <IconButton symbol="backward.fill" label="Previous" size={17} disabled={!track.skips} onClick={() => press('previous')} />
+            <IconButton symbol="backward.fill" label="Previous" size={17} disabled={!track.skips || track.panelOnly} onClick={() => press('previous')} />
             <IconButton symbol={track.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={22} onClick={() => press('toggle')} />
             <IconButton symbol="forward.fill" label="Next" size={17} disabled={!track.skips} onClick={() => press('next')} />
           </> : <Pill onClick={() => act({ kind: 'media.open', id: track.id })}>{`${t('Go to')} ${track.app}`}</Pill>}

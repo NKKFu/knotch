@@ -149,13 +149,14 @@ void knotch_send(void) {
     NSArray<NSString *> *args = [@(getenv("KNOTCH_MEDIA") ?: "") componentsSeparatedByString:@" "];
     if (args.count < 2) exit(1);
     int pid = args[0].intValue;
-    if (elected() != pid) exit(NOT_ELECTED);
     for (id client in clients()) {
         if (g_mediaRemote.nowPlayingClientGetProcessIdentifier(client) != pid) continue;
+        id path = pathOf(client);
         NSDictionary *options = args.count > 2 ? @{@"kMRMediaRemoteOptionPlaybackPosition" : @(args[2].doubleValue)} : nil;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block unsigned int failure = 0;
-        sender()(args[1].intValue, options, pathOf(client), 0, g_serialdispatchQueue, ^(unsigned int error, NSArray *statuses) { failure = error; dispatch_semaphore_signal(done); });
+        if (elected() != pid) exit(NOT_ELECTED);
+        sender()(args[1].intValue, options, path, 0, g_serialdispatchQueue, ^(unsigned int error, NSArray *statuses) { failure = error; dispatch_semaphore_signal(done); });
         if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, WAIT)) || failure) exit(1);
         return;
     }

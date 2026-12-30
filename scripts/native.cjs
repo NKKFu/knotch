@@ -13,7 +13,7 @@ module.exports = function build(resources, frameworks, arch = process.arch) {
     '-install_name', '@rpath/MediaRemoteAdapter.framework/MediaRemoteAdapter', '-o', join(framework, 'MediaRemoteAdapter')], { stdio: 'inherit' })
   copyFileSync('src/native/media.pl', join(resources, 'knotch-media.pl'))
   copyFileSync(join(vendor, 'bin/mediaremote-adapter.pl'), join(resources, 'mediaremote-adapter.pl'))
-  for (const name of ['calendar', 'events']) execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-swift-version', '5', '-suppress-warnings', '-target', target + '-apple-macos14.0',
+  for (const name of ['calendar', 'events', 'media-controls']) execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-swift-version', '5', '-suppress-warnings', '-target', target + '-apple-macos14.0',
     'src/native/' + name + '.swift', '-o', join(resources, 'knotch-' + name)], { stdio: 'inherit' })
 }
 if (require.main === module) module.exports('build/native', 'build/Frameworks')

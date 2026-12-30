@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.10](https://github.com/NKKFu/knotch/releases/tag/v0.4.10) — 2026-12-29
+
+- With macOS Accessibility permission and Now Playing in the menu bar, play or pause the selected source without bringing its app forward.
+- The music source list shows which app receives the Mac’s media keys. Opening Spotify from Knotch uses the normal macOS app launcher.
+- Hover can open the notch while a track banner is animating.
+- T3 Code sessions open their associated thread.
+- Text fields in the panel accept keyboard input on Windows and Linux.
+
 ## [0.4.9](https://github.com/NKKFu/knotch/releases/tag/v0.4.9) — 2026-12-29
 
 - Agents Only keeps the panel focused on coding sessions and stops unused widgets.

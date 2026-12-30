@@ -143,7 +143,7 @@ function General() {
   )
 }
 function Permissions() {
-  const panes = [['Accessibility', 'Volume and brightness keys'], ['Calendars', 'Calendar tab'], ['Reminders', 'Reminders']] as const
+  const panes = [['Accessibility', 'Volume and brightness keys, background playback'], ['Calendars', 'Calendar tab'], ['Reminders', 'Reminders']] as const
   return <Group title="Permissions">{panes.map(([pane, label]) => <Item key={pane} label={label}><Pill onClick={() => window.knotch.send({ type: 'permission', pane })}>Open System Settings</Pill></Item>)}</Group>
 }
 function Diagnostics() {
