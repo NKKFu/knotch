@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.16](https://github.com/NKKFu/knotch/releases/tag/v0.4.16) — 2026-12-31
+
+- Knotch stays where you let it go. It could show up in another place for one frame when you released it, docked it or grabbed it again.
+- Docking is cleaner: the corners stay round until the edge, nothing hangs below the strip, and the landing starts once Knotch arrives.
+- When you drag the open panel away, its content fades instead of vanishing at once.
+- Dragging and docking need much less graphics work, and moving the pointer near Knotch does less in the background.
+- Knotch opens and closes faster. On macOS, it prepares its graphics while you are not using it, so the first openings after an update do not freeze.
+- After you leave a full-screen app, clicks beside Knotch work right away, without moving the pointer first.
+- Pressing Esc during a drag returns Knotch straight to where it was. **Restore all settings** also brings it back to the top.
+
 ## [0.4.15](https://github.com/NKKFu/knotch/releases/tag/v0.4.15) — 2026-12-30
 
 - Knotch does less in the background. On macOS, the Clipboard, System and Calendar tabs no longer start other programs over and over, and agent checks slow down when nothing changes.
