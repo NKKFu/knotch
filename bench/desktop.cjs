@@ -51,6 +51,11 @@ if (!process.versions.electron) {
     }
     await until(() => request({ ctl: ['status'] }).catch(() => ''))
     const panel = BrowserWindow.getAllWindows()[0]
+    const execute = async (window, js) => {
+      try { return await window.webContents.executeJavaScript(js) }
+      catch (cause) { throw new Error(`Desktop check script failed: ${js}`, { cause }) }
+    }
+    const inspect = js => execute(panel, js)
     const pointer = screen.getCursorScreenPoint.bind(screen)
     screen.getCursorScreenPoint = () => ({ x: 0, y: 800 })
     const action = (provider, project, command) => request({ provider, payload: { session_id: project, hook_event_name: 'PreToolUse',
@@ -58,7 +63,22 @@ if (!process.versions.electron) {
     await action('codex', 'knotch', 'npm run check')
     await action('claude', 'design-system', 'npm run build')
     await action('codex', 'api', 'npm test')
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
+      // The hosted VM can simulate entering the strip and observe its response.
+      const { bounds } = screen.getDisplayMatching(panel.getBounds())
+      const outside = screen.getCursorScreenPoint
+      const inside = () => ({ x: Math.round(bounds.x + bounds.width / 2), y: bounds.y + 12 })
+      const resting = value => inspect(`document.querySelector('.notch-handle')?.hasAttribute('data-resting') === ${value}`)
+      await until(() => resting(true))
+      for (let pass = 0; pass < 2; pass++) {
+        screen.getCursorScreenPoint = inside
+        await until(() => resting(false))
+        assert.equal(panel.isFocused(), false)
+        screen.getCursorScreenPoint = outside
+        await until(() => resting(true))
+      }
+      console.log('Verified strip hover feedback and re-entry without panel focus')
+    } else if (process.platform === 'darwin') {
       // Check the native cursor before the first click, without moving the real pointer.
       const objc = require('koffi').load('/usr/lib/libobjc.A.dylib')
       const cls = objc.func('void *objc_getClass(const char *)')('NSCursor')
@@ -69,8 +89,6 @@ if (!process.versions.electron) {
       const image = name => get(get(cursor(name), sel('image')), sel('TIFFRepresentation'))
       const equal = objc.func('objc_msgSend', 'bool', ['void *', 'void *', 'void *'])
       const systemHand = () => equal(image('pointingHandCursor'), sel('isEqualToData:'), image('currentSystemCursor'))
-      // Hosted desktops have a separate WindowServer cursor outside this test's control.
-      const verifySystemCursor = process.env.GITHUB_ACTIONS !== 'true'
       // The docked hit area starts at the display edge. AppKit can report the
       // native window origin below the menu bar on a display without a notch.
       const { bounds } = screen.getDisplayMatching(panel.getBounds())
@@ -78,16 +96,14 @@ if (!process.versions.electron) {
       const x = Math.round(bounds.x + bounds.width / 2)
       const hover = async () => {
         // The real pointer may rest on a link in another app, which shows a hand as well.
-        const already = verifySystemCursor && systemHand()
+        const already = systemHand()
         screen.getCursorScreenPoint = () => ({ x, y: bounds.y + 12 })
         await until(() => cursor('currentCursor') === cursor('pointingHandCursor'), 60)
-        if (verifySystemCursor) {
-          await wait(100)
-          await until(systemHand, 60)
-        }
+        await wait(100)
+        await until(systemHand, 60)
         assert.equal(panel.isFocused(), false)
         screen.getCursorScreenPoint = outside
-        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && (!verifySystemCursor || already || !systemHand()), 60)
+        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && (already || !systemHand()), 60)
       }
       for (let pass = 0, retries = 0; pass < 2; pass++) {
         const before = pointer()
@@ -105,11 +121,6 @@ if (!process.versions.electron) {
     }
     await capture(panel, 'strip')
     await request({ ctl: ['expand'] })
-    const execute = async (window, js) => {
-      try { return await window.webContents.executeJavaScript(js) }
-      catch (cause) { throw new Error(`Desktop check script failed: ${js}`, { cause }) }
-    }
-    const inspect = js => execute(panel, js)
     await until(() => inspect("document.body.innerText.includes('design-system')"))
     await capture(panel, 'sessions')
     await inspect("document.querySelector('button[aria-label=Settings]').click()")
@@ -236,8 +247,14 @@ if (!process.versions.electron) {
       if (!reducedMotion) await until(() => inspect('window.sawFillTransition'))
     }
     await changeShellColor('expand', 'rgb(255, 255, 255)')
+    const pinButton = '.panel-layer:not([inert]) footer button[role="switch"]'
+    await until(() => inspect(`Boolean(document.querySelector('${pinButton}'))`))
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer header')).color`), 'rgb(0, 0, 0)')
-    assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer .text-white')).color`), 'rgb(0, 0, 0)')
+    await inspect(`document.querySelector('${pinButton}').click()`)
+    await until(() => inspect(`document.querySelector('${pinButton}')?.getAttribute('aria-checked') === 'true'`))
+    assert.equal(await inspect(`getComputedStyle(document.querySelector('${pinButton}.text-white')).color`), 'rgb(0, 0, 0)')
+    await inspect(`document.querySelector('${pinButton}').click()`)
+    await until(() => inspect(`document.querySelector('${pinButton}')?.getAttribute('aria-checked') === 'false'`))
     await changeShellColor('collapse', 'rgb(25, 53, 73)')
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.notch-theme')).color`), 'rgb(255, 255, 255)')
     const toggleColors = () => evaluate(`document.querySelector('[aria-label="Use a different color when open"]').click()`)
