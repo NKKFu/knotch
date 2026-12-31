@@ -1,19 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { shell } from 'electron'
+import { isActive } from '@shared/phase'
 import { PROVIDERS, type AgentSession, type Decision, type Provider } from '@shared/types'
 import type { Hub } from '../hub'
-import { Accounts, loginRevision } from './accounts'
+import { Accounts, loginRevision, retryDelay } from './accounts'
 import { ADAPTERS } from './adapters'
 import { ANTIGRAVITY_CLOUD } from './antigravity-cloud'
 import { CLAUDE_CLOUD, ClaudeCloudSessions } from './claude-cloud'
 import { ClaudeRemoteSessions } from './claude-remote'
 import { KNOTCH_HOME } from './hooks'
 import { Monitor } from './monitor'
-import { agentPid, fetchClaudeCloud, fetchUsage, focusProcess, insideApp, openApp, queryFolder, runningTools } from './processes'
+import { agentPid, fetchClaudeCloud, fetchUsage, focusProcess, insideApp, openApp, queryFolder, runningTools, windowsOf } from './processes'
 import { HookServer, type HookMessage, type Reply } from './server'
-import { USAGE_TTL, type AgentStore } from './store'
+import type { AgentStore } from './store'
 import { asObject } from './summary'
 import { t3ThreadLink } from './t3'
+
+const WATCH = 15 * 60_000
 
 /** The decision in each tool's own format. An empty answer hands the question back to it. */
 export function replyText(decision: Decision, provider: Provider = 'claude'): string {
@@ -40,8 +43,10 @@ export class AgentService {
   private generation = 0
   private limitsVisible = false
   private usageTimer?: NodeJS.Timeout
+  private watching?: NodeJS.Timeout
   private revisions = new Map<Provider, number>()
   private attempts = new Map<Provider, number>()
+  private failures = new Map<Provider, number>()
   private monitor: Monitor
   private claudeRemote: ClaudeRemoteSessions
   private claudeCloud: ClaudeCloudSessions
@@ -73,6 +78,7 @@ export class AgentService {
   }
   async start(): Promise<void> {
     this.update()
+    this.watching = setInterval(() => void this.watchClaude(), 60_000)
     await this.server.start().then(() => this.store.setProblem(null), (error: Error) => {
       this.store.setProblem(`Hooks cannot reach Knotch: ${error.message}`)
       throw error
@@ -81,6 +87,7 @@ export class AgentService {
   stop(): void {
     this.stopped = true
     clearTimeout(this.usageTimer)
+    clearInterval(this.watching)
     clearTimeout(this.opening)
     clearInterval(this.looking)
     this.monitor.stop()
@@ -92,16 +99,29 @@ export class AgentService {
 
   /** Follows the settings: starts what was turned on, clears what was turned off. */
   update(): void {
-    const { agentProviders: wanted, agentPassive, agentCloud, agentsOnly } = this.hub.state.prefs
+    const { agentProviders: wanted, agentPassive, agentCloud, agentsOnly, agentUsage } = this.hub.state.prefs
     this.generation++
     this.publishAccounts()
     this.monitor.update(agentPassive ? wanted : [], agentsOnly || this.sleeping)
     if (agentsOnly || !agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
     if (!this.sleeping) this.claudeCloud.update(!agentsOnly && agentPassive && agentCloud && wanted.includes('claude'))
-    for (const p of PROVIDERS) if (!wanted.includes(p)) this.store.removeAll(p)
+    for (const p of PROVIDERS) if (!wanted.includes(p)) {
+      this.store.removeAll(p)
+      this.attempts.delete(p)
+      this.failures.delete(p)
+    }
+    for (const { id, provider } of this.accounts.list()) if (!agentUsage || !wanted.includes(provider)) {
+      this.store.dropNotices(id)
+      this.accounts.retry(id)
+    }
+    if (!agentUsage) for (const p of wanted) this.store.dropNotices(p)
     this.lastCheck = 0
     void this.look()
     this.scheduleUsage()
+  }
+  removeAccount(id: string): void {
+    this.accounts.remove(id)
+    this.store.forgetLimits(id)
   }
   accountsChanged(): void {
     this.generation++
@@ -184,7 +204,12 @@ export class AgentService {
     if (!on) {
       this.store.markSeen()
       // Opening a session collapses the panel before looking the row up.
-      setImmediate(() => { if (this.hub.state.phase !== 'expanded') this.claudeRemote.clear() })
+      setImmediate(() => {
+        if (this.stopped || this.hub.state.phase === 'expanded') return
+        this.claudeRemote.clear()
+        this.checkLogins()
+        this.store.tellLimits()
+      })
       return
     }
     // Keep process checks, disk writes and provider launches out of the first frames.
@@ -203,15 +228,72 @@ export class AgentService {
     }, 500)
     this.looking = setInterval(check, 30000)
   }
+  private checkLogins(): void {
+    const changed = this.accounts.invalidateChangedProfiles()
+    for (const id of changed) this.store.forgetLimits(id)
+    if (changed.length) this.publishAccounts()
+    for (const p of this.hub.state.agents.tools) this.checkLogin(p)
+  }
   private checkLogin(provider: Provider): number {
     const revision = loginRevision(provider)
     if (this.revisions.has(provider) && this.revisions.get(provider) !== revision) {
       this.store.clearUsage(provider)
+      this.store.forgetLimits(provider)
       this.store.setNote(provider, [])
       this.attempts.delete(provider)
+      this.failures.delete(provider)
     }
     this.revisions.set(provider, revision)
     return revision
+  }
+  private async readLimits(p: Provider, current: () => boolean): Promise<void> {
+    const wanted = () => current() && this.hub.state.prefs.agentUsage && this.hub.state.prefs.agentProviders.includes(p)
+    const started = Date.now()
+    if (p === 'opencode') {
+      const note = await this.monitor.openCodeUsage()
+      if (wanted()) {
+        this.attempts.set(p, started)
+        this.store.setNote(p, note ?? ['Usage unavailable'])
+      }
+      return
+    }
+    const revision = this.checkLogin(p)
+    const usage = await fetchUsage(p, this.folder).catch(() => null)
+    if (!wanted() || revision !== this.checkLogin(p)) return
+    this.attempts.set(p, started)
+    const windows = windowsOf(usage)
+    if (windows) {
+      this.failures.delete(p)
+      this.store.setUsage(p, windows, started)
+      this.store.setNote(p, usage && typeof usage === 'object' && 'notes' in usage ? usage.notes : [])
+      return
+    }
+    // Each try starts a whole CLI. Antigravity answers as soon as it is opened, and a login can come at any time.
+    if (!usage && p !== 'antigravity') this.failures.set(p, (this.failures.get(p) ?? 0) + 1)
+    const shown = this.store.markStale(p, started)
+    if (usage === 'claude-signed-out' || usage === 'claude-cli-missing') this.store.clearUsage(p)
+    else if (shown) return // The card marks what is old by itself, and its credits stay with it.
+    if (usage === 'claude-signed-out') this.store.forgetLimits(p)
+    const notes = usage === 'claude-signed-out' ? ['Sign in to see limits', 'Run claude auth login']
+      : usage === 'claude-cli-missing' ? ['Claude Code CLI not found']
+      : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable']
+    this.store.setNote(p, notes)
+  }
+  /** Claude's logs say nothing about its limits. While it works with the panel closed, its CLI is asked now and then, for the notices. */
+  async watchClaude(now = Date.now()): Promise<void> {
+    const { prefs, agents, phase } = this.hub.state
+    if (this.stopped || this.sleeping || phase === 'expanded' || agents.fetchingUsage || !prefs.agentUsage || !prefs.agentNotifyLimits ||
+      !prefs.agentProviders.includes('claude') || !agents.sessions.some(s => s.provider === 'claude' && isActive(s) && s.status !== 'waiting')) return
+    this.checkLogin('claude')
+    if (now - (this.attempts.get('claude') ?? -Infinity) < Math.max(WATCH, retryDelay(this.failures.get('claude') ?? 0))) return
+    const generation = this.generation
+    this.store.setFetching(true)
+    try { await this.readLimits('claude', () => !this.stopped && generation === this.generation) }
+    finally {
+      this.store.setFetching(false)
+      // The panel may have opened meanwhile, and still needs the other tools.
+      if (!this.stopped) this.scheduleUsage()
+    }
   }
   async refreshUsage(automatic = false): Promise<void> {
     const { prefs, agents } = this.hub.state
@@ -219,11 +301,10 @@ export class AgentService {
     if (this.stopped || this.sleeping || !prefs.agentUsage || agents.fetchingUsage || (automatic && !visible())) return
     const now = Date.now(), generation = this.generation
     const current = () => !this.stopped && generation === this.generation
-    if (this.accounts.invalidateChangedProfiles()) this.publishAccounts()
-    for (const p of agents.tools) this.checkLogin(p)
+    this.checkLogins()
     const due = (p: Provider) => {
       const at = this.attempts.get(p) ?? -Infinity
-      return !this.store.hasRecentUsage(p, now) && (now - at >= USAGE_TTL ||
+      return !this.store.hasRecentUsage(p, now) && (now - at >= retryDelay(this.failures.get(p) ?? 0) ||
         agents.usage[p]?.some(w => w.resetsAt && w.resetsAt > at && w.resetsAt <= now))
     }
     const extra = this.accounts.list().filter(a => prefs.agentProviders.includes(a.provider) && (!automatic || this.accounts.due(a.id, now)))
@@ -232,35 +313,15 @@ export class AgentService {
     if (!tools.length && !extra.length) return
     this.store.setFetching(true)
     try {
-      const jobs = tools.map(p => async () => {
-        const wanted = () => current() && this.hub.state.prefs.agentUsage && this.hub.state.prefs.agentProviders.includes(p)
-        const started = Date.now()
-        if (p === 'opencode') {
-          const note = await this.monitor.openCodeUsage()
-          if (wanted()) {
-            this.attempts.set(p, started)
-            this.store.setNote(p, note ?? ['Usage unavailable'])
-          }
-          return
-        }
-        const revision = this.checkLogin(p)
-        const usage = await fetchUsage(p, this.folder).catch(() => null)
-        if (!wanted() || revision !== this.checkLogin(p)) return
-        this.attempts.set(p, started)
-        if (Array.isArray(usage)) {
-          this.store.setUsage(p, usage, started)
-          this.store.setNote(p, [])
-          return
-        }
-        if (usage === 'claude-signed-out' || usage === 'claude-cli-missing') this.store.clearUsage(p)
-        const notes = usage === 'claude-signed-out' ? ['Sign in to see limits', 'Run claude auth login']
-          : usage === 'claude-cli-missing' ? ['Claude Code CLI not found']
-          : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable']
-        this.store.setNote(p, notes)
-      })
+      const jobs = tools.map(p => () => this.readLimits(p, current))
       for (const account of extra) jobs.push(async () => {
-        await this.accounts.refresh(account, current)
-        if (current()) this.publishAccounts()
+        const otherLogin = await this.accounts.refresh(account, current)
+        if (!this.stopped) this.publishAccounts()
+        if (!current()) return
+        if (otherLogin) this.store.forgetLimits(account.id)
+        const reading = this.accounts.readings([account.provider]).find(a => a.id === account.id)
+        if (reading) this.store.dropNotices(account.id, reading.windows)
+        if (reading && !reading.failed) this.store.warn(account.id, reading.label, account.provider, reading.windows)
       })
       // Bound simultaneous CLI launches, even with many profiles.
       const run = async () => {

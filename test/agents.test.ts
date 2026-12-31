@@ -133,7 +133,7 @@ describe('Codex', () => {
     expect(event({ type: 'task_started' })).toEqual([{ type: 'turnStarted' }])
     expect(event({ type: 'agent_message', message: 'private' })).toEqual([])
     expect(event({ type: 'token_count', rate_limits: { primary: { used_percent: 12, window_minutes: 300, resets_at: 100 } }, info: { model_context_window: 200, last_token_usage: { total_tokens: 50 } } }))
-      .toEqual([{ type: 'usage', windows: [{ label: '5 hours', usedPercent: 12, resetsAt: 100000 }] }, { type: 'context', percent: 25 }])
+      .toEqual([{ type: 'usage', windows: [{ label: '5 hours', usedPercent: 12, resetsAt: 100000 }], main: true }, { type: 'context', percent: 25 }])
   })
   it('reads limits', () => expect(parseCodexUsage('{"id":1}\n{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":3,"windowDurationMins":10080}}}}\n')).toEqual([{ label: 'Weekly', usedPercent: 3, resetsAt: undefined }]))
 })

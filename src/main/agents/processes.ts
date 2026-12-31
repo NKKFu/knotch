@@ -7,7 +7,7 @@ import { writeSecure } from '../files'
 import { antigravityAppUsage, parseAntigravityUsage } from './antigravity'
 import { parseClaudeCloud, type CloudSession } from './claude-cloud'
 import { parseClaudeUsage } from './claude'
-import { parseCodexUsage } from './codex'
+import { parseCodexExtras, parseCodexUsage } from './codex'
 
 const text = (file: string, args: string[], timeout = 3000) =>
   new Promise<string>(resolve => execFile(file, args, { timeout, windowsHide: true, maxBuffer: 8_000_000 }, (e, out) => resolve(e ? '' : out)))
@@ -160,12 +160,16 @@ export function findTool(name: string): string | undefined {
 
 export const queryFolder = (folder: string) => join(folder, 'query')
 
-type UsageResult = UsageWindow[] | 'claude-signed-out' | 'claude-cli-missing' | null
+/** `notes`: lines beside the windows, such as credits. */
+type UsageResult = UsageWindow[] | { windows: UsageWindow[]; notes: string[] } | 'claude-signed-out' | 'claude-cli-missing' | null
 
 export function claudeSignedOut(output: string): boolean {
   try { return (JSON.parse(output) as { loggedIn?: boolean } | null)?.loggedIn === false }
   catch { return false }
 }
+
+/** The windows of a result, or none when the tool did not answer. */
+export const windowsOf = (result: UsageResult): UsageWindow[] | null => Array.isArray(result) ? result : result && typeof result === 'object' ? result.windows : null
 
 /** Asks the tool itself for its limits: Antigravity's open app, or the tool's official command with its own login. No model is called. */
 export async function fetchUsage(provider: Provider, folder: string, profile?: string): Promise<UsageResult> {
@@ -179,7 +183,9 @@ export async function fetchUsage(provider: Provider, folder: string, profile?: s
     converse(tool, args, cwd, input, until, timeout, profile ? { [provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: profile } : {})
   if (provider === 'codex') {
     const input = [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'knotch', title: 'Knotch', version: '1' } } }, { method: 'initialized' }, { id: 2, method: 'account/rateLimits/read' }]
-    return parseCodexUsage(await run(['app-server'], input.map(m => JSON.stringify(m)).join('\n') + '\n', /"id":2\b.*\n/))
+    const reply = await run(['app-server'], input.map(m => JSON.stringify(m)).join('\n') + '\n', /"id":2\b.*\n/)
+    const windows = parseCodexUsage(reply)
+    return windows && { windows, notes: parseCodexExtras(reply) }
   }
   const usage = parseClaudeUsage(await run(['-p', '/usage', ...claudeQuery(cwd)]))
   if (usage) return usage

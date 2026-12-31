@@ -221,10 +221,11 @@ function Agents() {
         <Toggle k="agentApprovals" label="Approve from the notch" note="For Claude Code, Codex and OpenCode, once connected. Nothing is ever approved without your click." />
         <Range k="agentApprovalTimeout" label="Give the question back after" min={15} max={300} step={15} show={v => `${v} s`} />
       </Group>
-      <Group title="Notices" keys={['agentNotifyWaiting', 'agentNotifyDone', 'agentNotifyError', 'agentMinimumDuration', 'sounds', 'soundWaiting', 'soundDone', 'soundError']}>
+      <Group title="Notices" keys={['agentNotifyWaiting', 'agentNotifyDone', 'agentNotifyError', 'agentNotifyLimits', 'agentMinimumDuration', 'sounds', 'soundWaiting', 'soundDone', 'soundError']}>
         <Toggle k="agentNotifyWaiting" label="Waiting for you" />
         <Toggle k="agentNotifyDone" label="Finished" />
         <Toggle k="agentNotifyError" label="Errors" />
+        {usage && <Toggle k="agentNotifyLimits" label="Plan limits almost used up" note="At 90% and when a limit is reached. While Claude Code works, its CLI is asked every 15 minutes, which contacts its service. No model is called." />}
         <Range k="agentMinimumDuration" label="Skip tasks shorter than" min={0} max={120} step={5} show={v => `${v} s`} />
         <Toggle k="sounds" label="Sounds" />
         {sounds && <><SoundChoice k="soundWaiting" label="Sound when waiting for you" names={names} /><SoundChoice k="soundDone" label="Sound when finished" names={names} /><SoundChoice k="soundError" label="Sound on errors" names={names} /></>}

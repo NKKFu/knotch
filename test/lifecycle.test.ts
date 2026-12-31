@@ -183,10 +183,10 @@ it('skips repeated metadata and usage readings while updating freshness and acce
   const hub = new Hub(fakeHub().state), patches: StatePatch[] = []
   const store = new AgentStore(hub, folder, () => {}, () => {}, () => {})
   const time = Date.now(), base = { sessionID: 's', provider: 'codex', time, origin: 'passive' } as const
-  const update = (at: number) => {
+  const update = (at: number, log = false) => {
     store.apply({ ...base, kind: { type: 'info', title: 'Example' } })
     store.apply({ ...base, kind: { type: 'context', percent: 10 } })
-    store.setUsage('codex', [{ label: 'Weekly', usedPercent: 25 }], at)
+    store.setUsage('codex', [{ label: 'Weekly', usedPercent: 25 }], at, false, log)
     store.setNote('codex', ['Ready'])
   }
   try {
@@ -194,7 +194,7 @@ it('skips repeated metadata and usage readings while updating freshness and acce
     update(time)
     await tick()
     hub.onPatch(patch => patches.push(patch))
-    update(time + 90000)
+    update(time + 90000, true)
     store.setUsage('codex', [{ label: 'Weekly', usedPercent: 10 }], time + 1)
     await tick()
     expect(patches).toHaveLength(0)

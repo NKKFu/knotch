@@ -62,6 +62,8 @@ export interface Prefs {
   agentNotifyDone: boolean
   agentNotifyWaiting: boolean
   agentNotifyError: boolean
+  /** When a plan limit is almost used up, and when it is. */
+  agentNotifyLimits: boolean
   agentShowCommands: boolean
   agentMinimumDuration: number
   agentHistoryDays: number
@@ -101,6 +103,8 @@ export interface Notice {
   style?: 'indicator' | 'track'
   /** What fits next to the agents, when the title does not. */
   short?: string
+  /** Where there is no room for the detail, the account and its usage take the place of `short`. */
+  account?: { name: string; used: string }
   /** The agent it is about: its icon takes the place of the symbol. */
   provider?: Provider
   /** A picture in place of the symbol, such as an album cover. */
@@ -140,10 +144,10 @@ export interface PermissionRequest {
 export const ACCOUNT_PROVIDERS = ['codex', 'claude', 'cursor', 'opencode'] as const
 export type AccountProvider = typeof ACCOUNT_PROVIDERS[number]
 export interface Account { id: string; provider: AccountProvider; label: string }
-export interface AccountReading extends Account { windows: UsageWindow[]; checkedAt?: number; failed?: boolean }
+export interface AccountReading extends Account { windows: UsageWindow[]; notes?: string[]; checkedAt?: number; failed?: boolean }
 export type AccountAction = { kind: 'list' } | { kind: 'remove'; id: string }
   | { kind: 'add'; provider: AccountProvider; label: string; key?: string }
-export interface UsageWindow { label: string; group?: string; usedPercent: number; resetsAt?: number }
+export interface UsageWindow { label: string; group?: string; usedPercent: number; resetsAt?: number; /** When it was read, for the forecast. */ readAt?: number }
 export interface HistoryEntry { id: string; provider: Provider; project: string; outcome: AgentStatus; startedAt: number; endedAt: number; message?: string }
 export interface AgentsState {
   sessions: AgentSession[]
@@ -151,6 +155,8 @@ export interface AgentsState {
   history: HistoryEntry[]
   accounts?: AccountReading[]
   usage: Partial<Record<Provider, UsageWindow[]>>
+  /** Limits whose last check failed, with the time of the reading still on screen. */
+  staleUsage: Partial<Record<Provider, number>>
   /** Short text for tools without a limit of their own, one line per item. */
   notes: Partial<Record<Provider, string[]>>
   /** Installed or open tools; each one gets a card. */
