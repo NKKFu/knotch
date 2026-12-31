@@ -41,6 +41,11 @@ export function usagePercent(w: UsageWindow, remaining: boolean): number {
   const used = Math.round(Math.min(100, Math.max(0, w.usedPercent)))
   return remaining ? 100 - used : used
 }
+/** The color of a limit's bar, from what is left of it as shown on screen. */
+export function usageTint(w: UsageWindow, yellow: number, red: number): 'red' | 'yellow' | 'green' {
+  const left = usagePercent(w, true)
+  return left <= red ? 'red' : left < yellow ? 'yellow' : 'green'
+}
 /** How long a window lasts, from its label. A month has no fixed length. */
 export function windowLength(label: string): number | undefined {
   if (label === 'Weekly') return 7 * 86400000

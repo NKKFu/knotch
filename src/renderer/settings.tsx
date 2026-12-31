@@ -223,13 +223,17 @@ function Agents() {
       {problem && <p role="alert" className="mb-3 text-yellow">{t(problem)}</p>}
       <p className="mb-4 text-secondary">{t('Knotch only changes a tool’s configuration when you confirm. Approval requests always require a decision.')}</p>
       {tools.map(t => <ToolSettings key={t.provider} info={t} reload={reload} />)}
-      <Group title="Tracking" keys={['agentPassive', 'agentCloud', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining']}>
+      <Group title="Tracking" keys={['agentPassive', 'agentCloud', 'agentCompact', 'agentShowCommands', 'agentUsage', 'agentUsageRemaining', 'agentUsageYellow', 'agentUsageRed']}>
         <Toggle k="agentPassive" label="Detect sessions without any setup" note="Reads local session activity. On Windows, it also checks the visible Claude Desktop view for Remote Control." />
         {passive && <Toggle k="agentCloud" label="Claude Code cloud sessions" note="Asks the Claude Code CLI, which contacts its service every minute, or more often while one runs. No model is called." />}
         <Toggle k="agentCompact" label="Show agents beside the notch" />
         <Toggle k="agentShowCommands" label="Show commands and files in use" note="Knotch masks common secret formats. Approval cards show the full request." />
         <Toggle k="agentUsage" label="Plan limits" note="Runs each tool's own command, which may contact its service. No model is called." />
-        {usage && <Toggle k="agentUsageRemaining" label="Show limits as what is left" />}
+        {usage && <>
+          <Toggle k="agentUsageRemaining" label="Show limits as what is left" />
+          <Range k="agentUsageYellow" label="Yellow bar when less than this is left" min={5} max={100} step={5} show={v => `${v}%`} />
+          <Range k="agentUsageRed" label="Red bar when this or less is left" min={0} max={95} step={5} show={v => `${v}%`} />
+        </>}
       </Group>
       <Subscriptions enabled={usage} />
       <Group title="Approvals" keys={['agentApprovals', 'agentApprovalTimeout']}>

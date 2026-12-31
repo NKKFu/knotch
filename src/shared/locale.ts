@@ -120,6 +120,8 @@ const portuguese: Readonly<Record<string, string>> = {
   "Asks the Claude Code CLI, which contacts its service every minute, or more often while one runs. No model is called.": "Consulta o CLI do Claude Code, que acessa o serviço a cada minuto, ou mais vezes enquanto uma sessão roda. Nenhum modelo é acionado.",
   "Runs each tool's own command, which may contact its service. No model is called.": "Executa o comando da ferramenta, que pode consultar o serviço. Nenhum modelo é acionado.",
   "Show limits as what is left": "Mostrar o saldo restante",
+  "Yellow bar when less than this is left": "Barra amarela quando restar menos de",
+  "Red bar when this or less is left": "Barra vermelha quando restar até",
   "Approvals": "Aprovações",
   "Approve from the notch": "Aprovar pelo painel",
   "For Claude Code, Codex and OpenCode, once connected. Nothing is ever approved without your click.": "Disponível ao conectar Claude Code, Codex e OpenCode. Toda aprovação exige seu clique.",
