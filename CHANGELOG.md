@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.15](https://github.com/NKKFu/knotch/releases/tag/v0.4.15) — 2026-12-30
+
+- Knotch does less in the background. On macOS, the Clipboard, System and Calendar tabs no longer start other programs over and over, and agent checks slow down when nothing changes.
+- The Mac app is smaller, without the updater that only Windows and Linux use.
+- Settings has six panes: General, Tabs & notices, AI agents, Appearance, Keyboard and Updates.
+- Limit bars stay readable with many accounts or monthly limits, and limit notices show the reset time first.
+- Home has a compact layout for narrow panels. Calendar shows when it is loading, has no access or needs to be connected.
+- Clearing the clipboard history asks for a second click and keeps your favorites.
+- Text, switches and buttons have more contrast on light, dark and colored notches.
+- Cloud conversations stay in the list after sleep or a reconnection, without repeated notices.
+- The panel no longer closes under a still pointer when its content shrinks. Dates stay right after a time zone or daylight saving change.
+
 ## [0.4.14](https://github.com/NKKFu/knotch/releases/tag/v0.4.14) — 2026-12-30
 
 - A yellow time on a card shows how long a plan limit will last at the current pace, if it runs out before the reset.
