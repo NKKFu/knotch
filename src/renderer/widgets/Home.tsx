@@ -130,7 +130,7 @@ export const Home = memo(function Home({ view, editing }: { view: (id: View) => 
         className={`relative shrink-0 ${held === id ? 'z-20' : ''}`} style={{ order: i, height: heights[id], marginTop: i ? HOME_GAP : 0 }}>
         {editing && <span className={`tint absolute -inset-x-2 -inset-y-1.5 rounded-[18px] ${held === id ? 'bg-[color-mix(in_srgb,var(--notch-background),var(--color-white)_8%)]' : 'bg-(--notch-background)'}`} />}
         {i > 0 && <span className={`tint absolute inset-x-0 -top-[9px] h-px ${editing ? '' : 'bg-white/10'}`} />}
-        <div inert={editing} className={`fade relative flex h-full flex-col gap-2 [container-type:size] ${editing ? 'opacity-30' : ''}`}>{view(id)}</div>
+        <div inert={editing} data-compact={heights[id]! <= 70 ? '' : undefined} className={`fade relative flex h-full flex-col gap-2 ${editing ? 'opacity-30' : ''}`}>{view(id)}</div>
         {editing && <Controls id={id} place={i} shown={shown} held={held === id} />}
       </section> })}
     </div></div>

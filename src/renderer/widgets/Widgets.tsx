@@ -46,13 +46,19 @@ function Hint({ symbol, title, note, children }: { symbol: string; title: string
 
 // MARK: Music
 
+/** The last covers and their colors. Every opening asks again, and reading one takes longer than a frame. */
+const tints = new Map<string, string>()
 /** The cover's dominant tint. */
 export function useAccent(artwork: string | undefined): string {
-  const [accent, setAccent] = useState('#ffffff')
+  const [accent, setAccent] = useState('#ffffff'), known = artwork && tints.get(artwork)
   useEffect(() => {
-    if (!artwork) { setAccent('#ffffff'); return }
+    if (!artwork || tints.has(artwork)) { setAccent(artwork ? tints.get(artwork)! : '#ffffff'); return }
     const image = new Image()
-    image.onload = () => {
+    let idle = 0
+    const read = () => {
+      // Two places can ask for the same cover before the first answer.
+      const ready = tints.get(artwork)
+      if (ready) { setAccent(ready); return }
       const canvas = document.createElement('canvas'), context = canvas.getContext('2d', { willReadFrequently: true })
       if (!context) return
       canvas.width = canvas.height = 12
@@ -64,11 +70,16 @@ export function useAccent(artwork: string | undefined): string {
         r += data[i]! * weight; g += data[i + 1]! * weight; b += data[i + 2]! * weight; sum += weight
       }
       const lift = Math.max(1, 200 * sum / Math.max(1, r, g, b))
-      setAccent('#' + [r, g, b].map(v => Math.min(255, Math.round(v / sum * lift)).toString(16).padStart(2, '0')).join(''))
+      const tint = '#' + [r, g, b].map(v => Math.min(255, Math.round(v / sum * lift)).toString(16).padStart(2, '0')).join('')
+      if (tints.size >= 2) tints.delete(tints.keys().next().value!)
+      tints.set(artwork, tint)
+      setAccent(tint)
     }
+    image.onload = () => { idle = requestIdleCallback(read, { timeout: 1000 }) }
     image.src = artwork
+    return () => { image.onload = null; cancelIdleCallback(idle) }
   }, [artwork])
-  return accent
+  return known || accent
 }
 /** Every app with media: a click shows it, and its button plays or pauses it, or opens the app where that is not possible. */
 function Sources({ sources, chosen, choose }: { sources: MediaSource[]; chosen: string; choose: (id: string) => void }) {
@@ -88,15 +99,26 @@ function Sources({ sources, chosen, choose }: { sources: MediaSource[]; chosen: 
     </div>
   )
 }
+/** On its own, so that the time passing redraws just this line. */
+function Progress({ track, accent, choose }: { track: MediaSource; accent: string; choose: (id: string) => void }) {
+  const t = useText(), now = useNow(500, track.playing), [dragging, setDragging] = useState<number | null>(null)
+  const position = dragging ?? Math.min(track.duration || Infinity, track.elapsed + (track.playing ? Math.max(0, now - track.at) / 1000 * track.rate : 0))
+  return (
+    <div>
+      <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1) || !track.control || track.panelOnly}
+        onChange={e => setDragging(Number(e.target.value))} onPointerUp={() => { if (dragging !== null) { choose(track.id); act({ kind: 'media.seek', seconds: dragging, id: track.id }) } setDragging(null) }}
+        className="scrubber block w-full" style={{ '--fill': `${track.duration ? position / track.duration * 100 : 0}%`, '--accent': accent } as React.CSSProperties} />
+      <div className="flex justify-between text-[11px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
+    </div>
+  )
+}
 const Music = memo(function Music() {
   const media = useKnotch(s => s.widgets!.media), t = useText(), [chosen, choose] = useState<string>()
-  const track = media.sources.find(s => s.id === chosen) ?? mainSource(media), now = useNow(500, track?.playing ?? false)
-  const [dragging, setDragging] = useState<number | null>(null), [wide, setWide] = useState(0)
-  const prefs = useKnotch(s => s.prefs), cover = useAccent(track?.artwork)
+  const track = media.sources.find(s => s.id === chosen) ?? mainSource(media), [wide, setWide] = useState(0)
+  const prefs = useKnotch(s => s.prefs), cover = useAccent(prefs.artworkTint ? track?.artwork : undefined)
   const accent = prefs.artworkTint ? readableTint(cover, notchBackground(prefs, true)) : 'var(--color-accent)'
   if (!media.available) return <Hint symbol="exclamationmark.triangle" title="Media unavailable" note="macOS refused access to what is playing. Restart Knotch to try again." />
   if (!track) return <Hint symbol="music.note" title="Nothing playing" note="Play something in Spotify, Apple Music or your browser." />
-  const position = dragging ?? Math.min(track.duration || Infinity, track.elapsed + (track.playing ? Math.max(0, now - track.at) / 1000 * track.rate : 0))
   const press = (command: 'toggle' | 'next' | 'previous') => { choose(track.id); act({ kind: 'media', command, id: track.id }) }
   const ratio = track.artwork && wide > 1.25 ? Math.min(16 / 9, wide) : 0, side = ratio ? 138 * 0.82 : 138
   return (
@@ -110,12 +132,7 @@ const Music = memo(function Music() {
           <div className="min-w-0 flex-1"><Cross id={`${track.id}/${track.title}/${track.artist}`}><strong className="block truncate text-[17px] font-semibold">{track.title}</strong><span className="block truncate text-[13px] text-secondary">{track.artist || track.album}</span></Cross></div>
           <span className="pt-[3px]" style={{ color: accent, transition: 'color .4s' }}><Cross id={track.playing ? 'on' : 'off'} className="pop grid place-items-center"><SF name={track.playing ? 'waveform' : 'pause.fill'} size={18} /></Cross></span>
         </div>
-        <div>
-          <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1) || !track.control || track.panelOnly}
-            onChange={e => setDragging(Number(e.target.value))} onPointerUp={() => { if (dragging !== null) { choose(track.id); act({ kind: 'media.seek', seconds: dragging, id: track.id }) } setDragging(null) }}
-            className="scrubber block w-full" style={{ '--fill': `${track.duration ? position / track.duration * 100 : 0}%`, '--accent': accent } as React.CSSProperties} />
-          <div className="flex justify-between text-[11px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
-        </div>
+        <Progress track={track} accent={accent} choose={choose} />
         <div className="flex h-[46px] items-center justify-center gap-[18px]">
           {track.control ? <>
             <IconButton symbol="backward.fill" label="Previous" size={17} disabled={!track.skips || track.panelOnly} onClick={() => press('previous')} />

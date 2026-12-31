@@ -453,11 +453,13 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     expect(hub.state.phase).toBe('expanded')
   })
   it('prepares a return after closing but backs off after a missed approach', () => {
+    const approach = overlay.onApproach = vi.fn()
     const hint = overlay.window.webContents.send
     move(0, 2, 150)
     move(0, 650, 1000)
     move(0, 165, 150)
     expect(hint).toHaveBeenCalledExactlyOnceWith('prepare')
+    expect(approach).toHaveBeenCalledOnce()
     move(0, 650, 6000)
     move(0, 165, 150)
     expect(hint).toHaveBeenCalledTimes(1)

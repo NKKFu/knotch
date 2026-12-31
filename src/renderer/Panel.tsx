@@ -156,13 +156,13 @@ const Tools = memo(function Tools() {
   const providers = tools.filter(p => p !== 'cursor' || !accounts?.some(a => a.provider === p))
   // Up to four fit side by side, even if one has the longer line of a month; with more, the row scrolls anyway.
   const many = providers.length + (accounts?.length ?? 0) > 4
-  return <div ref={row} className="scroll edges flex shrink-0 gap-1.5 overflow-x-auto" onWheel={e => {
+  return <div className="edges shrink-0"><div ref={row} className="scroll flex gap-1.5 overflow-x-auto" onWheel={e => {
     const node = e.currentTarget
     if (!e.deltaX && node.scrollWidth > node.clientWidth) node.scrollLeft += e.deltaY
   }}>
     {providers.map(p => <ToolCard key={p} provider={p} many={many} />)}
     {accounts?.map(a => <ToolCard key={a.id} provider={a.provider} account={a} many={many} />)}
-  </div>
+  </div></div>
 })
 const ToolCard = memo(function ToolCard({ provider, account, many }: { provider: Provider; account?: AccountReading; many: boolean }) {
   const t = useText()
@@ -195,7 +195,7 @@ const ToolCard = memo(function ToolCard({ provider, account, many }: { provider:
         return (
           <div key={w.label} className="flex items-center gap-[5px] leading-[13px]">
             <span className="shrink-0">{w.label === 'Weekly' ? '7 d' : w.label === 'Monthly' ? t('Month') : t(shortWindow(w.label))}</span>
-            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 || end ? TINT.yellow : TINT.green }} /></span>
+            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-[width,background-color] duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 || end ? TINT.yellow : TINT.green }} /></span>
             <span className={`min-w-[42px] shrink-0 text-right whitespace-nowrap ${end ? 'text-yellow' : ''}`}>{end || untilReset(w, now)}</span><span className="w-[30px] text-right text-white">{percent}%</span>
           </div>
         )

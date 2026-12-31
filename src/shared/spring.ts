@@ -18,7 +18,7 @@ export function evaluate(s: Spring, x0: number, v0: number, t: number): [offset:
 }
 
 /** Time until the movement drops below `epsilon` points. */
-export function settling(s: Spring, offset: number, velocity: number, epsilon = 0.1): number {
+export function settling(s: Spring, offset: number, velocity: number, epsilon = 0.25): number {
   const w = (2 * Math.PI) / s.response
   const amplitude = Math.abs(offset) + Math.abs(velocity) / w
   if (amplitude <= epsilon) return 0
@@ -44,9 +44,9 @@ export function knots(at: (progress: number) => number[], steps: number, toleran
 /** Spring response in seconds, scaled by the user's motion preference. */
 export function opening(prefs: Pick<Prefs, 'motion' | 'animationSpeed'>): Spring {
   const s = Math.max(0.25, prefs.animationSpeed)
-  if (prefs.motion === 'calm') return { response: 0.35 / s, damping: 1 }
-  if (prefs.motion === 'lively') return { response: 0.36 / s, damping: 0.66 }
-  return { response: 0.355 / s, damping: 0.76 }
+  if (prefs.motion === 'calm') return { response: 0.3 / s, damping: 1 }
+  if (prefs.motion === 'lively') return { response: 0.3 / s, damping: 0.66 }
+  return { response: 0.3 / s, damping: 0.76 }
 }
-/** No oscillation when closing: the shape has to land exactly on the physical notch. */
-export const closing = (prefs: Pick<Prefs, 'animationSpeed'>): Spring => ({ response: 0.32 / Math.max(0.25, prefs.animationSpeed), damping: 1 })
+/** No oscillation when closing: the shape has to land exactly on the physical notch. Without one it takes longer to get there, so it starts faster than the opening. */
+export const closing = (prefs: Pick<Prefs, 'animationSpeed'>): Spring => ({ response: 0.24 / Math.max(0.25, prefs.animationSpeed), damping: 1 })

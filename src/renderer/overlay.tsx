@@ -101,6 +101,7 @@ function Overlay() {
             <div inert={locked}>
               {content}
             </div>
+            <Tint />
           </div>
           <Handle stripWidth={stripWidth} hovering={phase === 'hover'} floating={!!floating} open={open} locked={!!locked} moving={!!moving} physical={(!floating || ready) && metrics.physical} metrics={metrics} />
         </div>
@@ -261,6 +262,12 @@ const Handle = memo(function Handle({ stripWidth, hovering, floating, open, lock
   </button>
 })
 
+/** Reads the cover's color when the track changes, so the panel opens with it ready. */
+function Tint() {
+  useAccent(useKnotch(s => s.prefs.artworkTint && s.prefs.tabs.includes('music') ? mainSource(s.widgets?.media)?.artwork : undefined))
+  return null
+}
+
 // Restore subscriptions and layout on approach. The panel remains invisible and inert
 // until a real open. A missed approach goes back to sleep without an idle heartbeat.
 const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
@@ -285,10 +292,18 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
     return () => { stop(); cancelAnimationFrame(frame); clearTimeout(timer) }
   }, [open])
   if (open && preparing) setPreparing(false)
+  // Until the panel is there, its content does not fade in on its own.
+  const layer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = layer.current
+    if (!open || !node) return
+    const timer = setTimeout(() => { node.dataset['settled'] = '' }, 250 / Math.max(0.25, useKnotch.getState().prefs.animationSpeed))
+    return () => { clearTimeout(timer); delete node.dataset['settled'] }
+  }, [open])
   const active = open || preparing
   return (
     <Activity mode={active ? 'visible' : 'hidden'}>
-      <div hidden={!active} inert={!open} aria-hidden={!open} className="panel-layer absolute inset-x-0 top-0 flex justify-center"><Panel /></div>
+      <div ref={layer} hidden={!active} inert={!open} aria-hidden={!open} className="panel-layer absolute inset-x-0 top-0 flex justify-center"><Panel /></div>
     </Activity>
   )
 })
@@ -342,7 +357,7 @@ function Activity_({ wing, metrics, below, trailing, children }: { wing: number;
 /** Without agents to show: the meeting about to start, or the music playing. */
 function Ambient() {
   const metrics = useKnotch(s => s.metrics), prefs = useKnotch(s => s.prefs), meeting = useKnotch(s => s.widgets?.calendar.upcoming), track = useKnotch(s => mainSource(s.widgets?.media))
-  const cover = useAccent(track?.artwork), accent = prefs.artworkTint ? readableTint(cover, prefs.notchColor) : 'var(--color-accent)'
+  const cover = useAccent(prefs.artworkTint ? track?.artwork : undefined), accent = prefs.artworkTint ? readableTint(cover, prefs.notchColor) : 'var(--color-accent)'
   const soon = !!meeting && prefs.tabs.includes('calendar')
   const content = () => {
     if (soon) return <Activity_ wing={MEETING_WING} metrics={metrics} below={prefs.activityBelow} trailing={<Until start={meeting.start} />}><span className="text-blue"><SF name="video.fill" size={12} /></span></Activity_>

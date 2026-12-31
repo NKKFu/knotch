@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 /* A tab of Home that has nothing to show takes one row. */
-@custom-variant compact (@container (max-height: 70px));
+@custom-variant compact (&:is([data-compact] *));
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Inter, Ubuntu, Cantarell, sans-serif;
@@ -77,17 +77,22 @@ body.settings {
 .scroll { overflow-y: auto; scrollbar-width: none; }
 .scroll::-webkit-scrollbar { display: none; }
 /* A row that goes on beyond its ends fades there; one that fits stays whole. */
-@property --before { syntax: '<length>'; inherits: false; initial-value: 0px; }
-@property --after { syntax: '<length>'; inherits: false; initial-value: 0px; }
-.edges { mask-image: linear-gradient(to right, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); animation: edges linear both; }
+/* Covers over the ends, since a mask would redraw the whole row at every frame of the panel's opening. */
+.edges { position: relative; isolation: isolate; timeline-scope: --edges; }
+.edges > .scroll { scroll-timeline: --edges x; }
+.edges::before, .edges::after { content: ""; position: absolute; z-index: 1; inset-block: 0; width: 28px; opacity: 0; pointer-events: none; animation: edge linear both; }
+.edges::before { left: 0; background: linear-gradient(to right, var(--notch-background), transparent); }
+.edges::after { right: 0; background: linear-gradient(to left, var(--notch-background), transparent); animation-direction: reverse; }
 /* On its own: joined to the rule above, the build writes a shorthand that the browser ignores. */
-.scroll.edges { animation-timeline: scroll(self inline); }
-@keyframes edges { from { --before: 0px; --after: 28px; } 15% { --before: 28px; } 85% { --after: 28px; } to { --before: 28px; --after: 0px; } }
+.edges:is(*)::before, .edges:is(*)::after { animation-timeline: --edges; }
+@keyframes edge { from { opacity: 0; } 15%, to { opacity: 1; } }
 /* The original's springs: `smooth` is critically damped, sampled over 1.5 times its nominal duration. */
 :root { --smooth: linear(0, 0.06 4.2%, 0.186, 0.466, 0.682, 0.821, 0.903, 0.949, 0.973, 0.986, 0.993, 0.997, 0.999, 1); --speed: 1; }
 
 .press { transition: transform 0.2s cubic-bezier(0.34, 1.35, 0.64, 1), opacity 0.16s, background-color 0.14s ease-out, color 0.14s ease-out; }
 .press:active { transform: scale(0.88); opacity: 0.75; }
+/* The panel opens under the cursor: its rows and cards light up at once, without redrawing them along the way. */
+.press:is(.long, .group) { transition-property: transform, opacity; }
 .press.long:active { transform: scale(0.98); opacity: 0.85; }
 
 /* A part of the silhouette, placed from the center of the screen's top edge. */
@@ -96,22 +101,25 @@ body.settings {
 /* Transitions instead of keyframes: reversing one halfway continues from where it is. */
 .emerge { transform-origin: top; transition: opacity calc(0.18s / var(--speed)) var(--smooth), scale calc(0.18s / var(--speed)) var(--smooth); }
 /* Reveal the panel without a full-window blur pass. */
-.panel-layer { transform-origin: top; transition: opacity calc(.15s / var(--speed)) ease-out, scale calc(.21s / var(--speed)) var(--smooth); }
+.panel-layer { transform-origin: top; transition: opacity calc(.12s / var(--speed)) ease-out, scale calc(.18s / var(--speed)) var(--smooth); }
 .panel-layer[hidden] { display: none; }
 .panel-layer[inert] { visibility: hidden; opacity: 0; scale: .96; transition: none; pointer-events: none; }
 @starting-style { .panel-layer { opacity: 0; scale: .96; } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
 /* Content that takes the place of other content: both cross, the old one faster. */
-.fade { transition: opacity calc(0.3s / var(--speed)) var(--smooth), scale calc(0.37s / var(--speed)) var(--smooth), translate calc(0.37s / var(--speed)) var(--smooth); }
+.fade { transition: opacity calc(0.22s / var(--speed)) var(--smooth), scale calc(0.28s / var(--speed)) var(--smooth), translate calc(0.28s / var(--speed)) var(--smooth); }
 .fade.leaving { opacity: 0; transition-duration: 0.14s; pointer-events: none; }
 .fade.pop.leaving { scale: 0.6; }
 .fade.slide.leaving { translate: calc(var(--way, 0) * -14px) 0; }
+/* What is there when the panel opens comes with it. Fading on its own as well, it would stay dim for twice as long. */
+.panel-layer:not([data-settled]) .fade { transition: none; }
 @starting-style { .fade { opacity: 0; } .fade.card { scale: 0.97; } .fade.pop { scale: 0.6; } .fade.slide { translate: calc(var(--way, 0) * 14px) 0; } }
 /* Shown over a row while the cursor is on it, in place of what yields. */
-.reveal, .yield { transition: opacity 0.16s ease-out, visibility 0.16s, color 0.2s ease-out; }
-.reveal { opacity: 0; visibility: hidden; }
-.group:hover .reveal { opacity: 1; visibility: visible; }
+.reveal, .yield { transition: opacity 0.16s ease-out, color 0.2s ease-out; }
+/* It leaves at once: with visibility in the transition, the page would redraw at every frame. */
+.reveal { opacity: 0; visibility: hidden; transition: none; }
+.group:hover .reveal { opacity: 1; visibility: visible; transition: opacity 0.16s ease-out; }
 .group:hover .yield { opacity: 0; }
 .tint { transition: color 0.2s ease-out, background-color 0.2s ease-out; }
 /* The selected choice's background, which moves to the next one. */
@@ -128,7 +136,7 @@ body.settings {
 @media (prefers-reduced-motion: reduce) {
   .ring-pulse, .spokes, .comet { animation-name: none; }
   .emerge, .emerge.leaving, .fade, .fade.leaving, .panel-layer { scale: none !important; translate: none !important; filter: none; transition: none; }
-  .thumb, .reveal, .yield, .tint { transition: none; }
+  .thumb, .group:hover .reveal, .yield, .tint { transition: none; }
   .notch-theme { transition: none; }
 }
 

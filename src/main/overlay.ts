@@ -54,6 +54,8 @@ export class Overlay {
   private readonly mac = process.platform === 'darwin'
   private keyboard: Keyboard
 
+  /** The pointer comes closer and may open the panel. */
+  onApproach?: () => void
   /** Replaced only by the visual checks, which cannot move the real cursor. */
   cursor = () => screen.getCursorScreenPoint()
 
@@ -429,6 +431,7 @@ export class Overlay {
           Math.abs(point.x - this.bounds.x - this.bounds.width / 2 - offset.x) < shape.width / 2 + 100) {
         this.prepareAfter = now + PREPARE_COOLDOWN
         this.window.webContents.send('prepare')
+        this.onApproach?.()
       }
     }
     this.lastPoint = point

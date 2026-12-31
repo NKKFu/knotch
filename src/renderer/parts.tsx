@@ -56,13 +56,16 @@ function Comet({ size, line, color, dash, seconds }: { size: number; line: numbe
     cometImages.set(key, url)
     return url
   }, [size, line, color, dash, frames])
-  // Expanded rings loop in CSS. Let the collapsed compositor sleep between laps.
+  // Expanded rings loop in CSS. Let the collapsed compositor sleep between laps, which all rings start together:
+  // taking turns, a few of them would keep it awake the whole time.
   const [lap, setLap] = useState(0)
   const timer = useRef<number | undefined>(undefined)
   useLayoutEffect(() => () => window.clearTimeout(timer.current), [])
   const repeat = () => {
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setLap(n => n + 1), 8000 - frames * beat)
+    const left = 8000 - Date.now() % 8000
+    // Right before the mark it would turn twice in a row: it waits for the next one.
+    timer.current = window.setTimeout(() => setLap(n => n + 1), left < 2000 ? left + 8000 : left)
   }
   return <span className="absolute inset-0 overflow-hidden"><span key={lap} className="comet block h-full" onAnimationStart={e => align(e.currentTarget, beat)} onAnimationEnd={repeat} style={{
     width: frames * size, backgroundImage: image, animationDuration: frames * beat + 'ms', animationTimingFunction: `steps(${frames})`
@@ -125,10 +128,15 @@ export function useFlow<T extends HTMLElement>(order: string[], from: number, re
     const host = box.current, old = before.current
     if (!host) { before.current = null; return }
     const at = new Map<string, Spot>()
-    for (const node of host.children) if (node instanceof HTMLElement && node.dataset['flow'] && !node.inert) at.set(node.dataset['flow'], { node, left: node.offsetLeft, top: node.offsetTop })
-    before.current = { all: new Set(order), at }
+    const measure = () => {
+      for (const node of host.children) if (node instanceof HTMLElement && node.dataset['flow'] && !node.inert) at.set(node.dataset['flow'], { node, left: node.offsetLeft, top: node.offsetTop })
+      before.current = { all: new Set(order), at }
+    }
+    // Nothing to compare with yet. Asked now, in the middle of the change that opens the panel, the browser would lay it all out twice.
+    if (!old) { const frame = requestAnimationFrame(measure); return () => cancelAnimationFrame(frame) }
+    measure()
     // Under a drag, everything follows the cursor at once.
-    if (!old || still() || useKnotch.getState().resizing) return
+    if (still() || useKnotch.getState().resizing) return
     const timing = { duration: 320 / Math.max(0.25, useKnotch.getState().prefs.animationSpeed), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     const hidden = { opacity: 0, scale: String(from) }
     for (const [id, { node, left, top }] of at) {
@@ -140,7 +148,7 @@ export function useFlow<T extends HTMLElement>(order: string[], from: number, re
       // Added to a move still under way, which goes on from where it is.
       if (x || y) node.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'translate(0, 0)' }], { ...timing, composite: 'add' })
     }
-    const all = before.current.all
+    const all = new Set(order)
     for (const [id, { node, left, top }] of old.at) {
       if (all.has(id)) continue
       const ghost = node.cloneNode(true) as HTMLElement
@@ -162,8 +170,12 @@ export function useFlow<T extends HTMLElement>(order: string[], from: number, re
 export function Segments<T extends string>({ items, value, onChange }: { items: readonly (readonly [T, string])[]; value: T; onChange: (value: T) => void }) {
   const t = useText(), box = useRef<HTMLDivElement>(null), thumb = useRef<HTMLSpanElement>(null), language = useKnotch(s => s.prefs.language)
   useLayoutEffect(() => {
-    const on = box.current!.querySelector<HTMLElement>('[aria-selected=true]')
-    if (on) Object.assign(thumb.current!.style, { left: on.offsetLeft + 'px', width: on.offsetWidth + 'px' })
+    // Still before anything is drawn, but not in the middle of the change that opens the panel.
+    const frame = requestAnimationFrame(() => {
+      const on = box.current?.querySelector<HTMLElement>('[aria-selected=true]')
+      if (on) Object.assign(thumb.current!.style, { left: on.offsetLeft + 'px', width: on.offsetWidth + 'px' })
+    })
+    return () => cancelAnimationFrame(frame)
   }, [value, language])
   return (
     <div ref={box} role="tablist" className="relative flex shrink-0 gap-0.5">

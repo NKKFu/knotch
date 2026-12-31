@@ -9,14 +9,14 @@ import { HOTKEYS } from '@shared/hotkey'
 import { translate } from '@shared/locale'
 import { REPOSITORY, Updates } from './updates'
 import { metricsFrom } from '@shared/geometry'
-import { ACCOUNT_PROVIDERS, type AccountAction, PROVIDERS, type Command, type HookInfo, type Prefs, type Provider, type SoundName } from '@shared/types'
+import { ACCOUNT_PROVIDERS, type AccountAction, PROVIDERS, type Command, type HookInfo, type Prefs, type Provider, type SoundName, type StatePatch } from '@shared/types'
 import { ADAPTERS } from './agents/adapters'
 import { deployHelper, describe, KNOTCH_HOME, setHooks } from './agents/hooks'
 import { NO_ART, readArt } from './art'
 import { AgentService } from './agents/service'
 import { AgentStore, emptyAgents } from './agents/store'
 import { listDisplays } from './displays'
-import { writeSecure } from './files'
+import { readJSON, writeSecure } from './files'
 import { Hub, settingsPatch } from './hub'
 import { NoticeCenter } from './notices'
 import { watchDisplaySleep } from './mac'
@@ -24,6 +24,7 @@ import { Overlay } from './overlay'
 import { merge, PrefsFile } from './prefs'
 import { Widgets } from './widgets'
 import { parseNotice, SystemEvents } from './system-events'
+import { WarmUp } from './warmup'
 
 app.setName('Knotch Desktop')
 if (process.env['KNOTCH_DATA']) app.setPath('userData', process.env['KNOTCH_DATA']) // Separate data, for development.
@@ -116,7 +117,10 @@ async function main(): Promise<void> {
 
   // MARK: Windows
 
+  const warmUp = new WarmUp(), inUse = ({ phase, moving }: StatePatch) => moving || !!phase && phase !== 'idle' && phase !== 'live'
+  overlay.onApproach = () => warmUp.pause()
   hub.onPatch(patch => {
+    if (inUse(patch)) warmUp.pause()
     if (!overlay.window.isDestroyed()) overlay.window.webContents.send('patch', patch)
     if (settings && !settings.isDestroyed()) {
       const changes = settingsPatch(patch)
@@ -217,6 +221,8 @@ async function main(): Promise<void> {
   const answer = <A extends unknown[], R>(channel: string, action: (...args: A) => R) =>
     ipcMain.handle(channel, (e, ...args) => { if (!trusted(e)) throw new Error('Not allowed'); return action(...(args as A)) })
   ipcMain.handle('snapshot', e => {
+    const sample = warmUp.answer(e.sender)
+    if (sample) return sample
     if (!trusted(e)) throw new Error('Not allowed')
     if (e.sender !== settings?.webContents) return hub.state
     const { agents } = hub.state
@@ -324,6 +330,7 @@ async function main(): Promise<void> {
     else pauses.delete(reason)
     const asleep = pauses.size > 0
     if (before === asleep) return
+    if (asleep) warmUp.pause()
     overlay.setSleeping(asleep)
     widgets.setSleeping(asleep)
     agents.setSleeping(asleep)
@@ -342,6 +349,13 @@ async function main(): Promise<void> {
     })
     const stop = await watchDisplaySleep(on => pause('display', on))
     app.once('will-quit', stop)
+  }
+
+  // Only after an update of the app or the system: macOS keeps what it compiled.
+  const compiled = join(folder, 'compiled.json'), versions = [app.getVersion(), process.versions.electron, process.getSystemVersion()].join(' ')
+  if (process.platform === 'darwin' && (packaged || process.env['KNOTCH_WARM_UP']) && readJSON<{ versions?: string } | null>(compiled, null)?.versions !== versions) {
+    void art.then(() => warmUp.run(() => hub.state, () => overlay.window.getBounds(), window => { secure(window); return load(window, 'overlay') }, () => inUse(hub.state) || pauses.size > 0))
+      .then(done => { if (done) writeSecure(compiled, JSON.stringify({ versions })) }).catch(console.error)
   }
 
   // MARK: Menu bar or system tray

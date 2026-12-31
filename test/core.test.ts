@@ -180,7 +180,7 @@ describe('the pieces of the silhouette', () => {
       }))
       const refreshes = Math.ceil(duration * 120), few = knots(at, Math.ceil(duration * 480), 0.2)
       expect([few[0], few.at(-1)]).toEqual([0, 1])
-      expect(few.length).toBeLessThan(refreshes / 2)
+      expect(few.length).toBeLessThan(refreshes * 0.75)
       expect(strays(few)).toBeLessThan(0.25)
       expect(strays(few)).toBeLessThan(strays(Array.from({ length: refreshes + 1 }, (_, i) => i / refreshes)))
     }

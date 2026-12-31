@@ -10,7 +10,7 @@ function sample(m: Morph, t: number): { values: number[]; speeds: number[] } {
   return { values: pairs.map(([offset], i) => m.to[i]! + offset), speeds: pairs.map(([, v]) => v) }
 }
 
-// Frames are chosen for the curve, not the display: closer to it than one per 120 Hz refresh, with a third of them.
+// Frames are chosen for the curve, not the display: closer to it than one per 120 Hz refresh, with fewer of them.
 const STEP = 1 / 480, TOLERANCE = 0.2, SHADOW_FADE = 145
 type Part = [keyof Pieces, HTMLElement]
 const durationOf = (spring: Spring, from: number[], to: number[], speeds: number[]) =>
@@ -43,7 +43,9 @@ function keyframes(m: Morph) {
 
 function buildRuns(parts: Part[], m: Morph) {
   const tracks = keyframes(m)
-  return parts.map(([name, node]) => new Animation(new KeyframeEffect(node, tracks[name], { duration: m.duration * 1000 })))
+  // Docked, nothing moves sideways: an animation that stays in place would still give everything inside another layer.
+  const moves = parts.filter(([name]) => tracks[name].some(k => k.transform !== tracks[name][0]!.transform))
+  return (moves.length ? moves : parts.slice(0, 1)).map(([name, node]) => new Animation(new KeyframeEffect(node, tracks[name], { duration: m.duration * 1000 })))
 }
 
 /** Only the transforms move. Interruptions preserve position and velocity. */

@@ -207,8 +207,18 @@ if (!process.versions.electron) {
         }
         const verifyLanding = async () => {
           if (await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")) return
-          await until("document.querySelector('.notch-shell').getAnimations().some(a => a.animationName === 'dock-land')")
-          await until("new DOMMatrix(getComputedStyle(document.querySelector('.notch-shell')).transform).m22 > 1.1")
+          // Look at its highest point. It passes in a tenth of a second, which a busy computer can miss.
+          await until(`(() => {
+            const shell = document.querySelector('.notch-shell'), land = shell.getAnimations().find(a => a.animationName === 'dock-land')
+            if (!land) return false
+            const now = land.currentTime
+            land.currentTime = land.effect.getComputedTiming().duration * .39
+            const { m22 } = new DOMMatrix(getComputedStyle(shell).transform)
+            land.currentTime = now
+            window.landed = land.finished.then(() => true, () => false)
+            return m22 > 1.1
+          })()`)
+          assert.ok(await evaluate('window.landed'), 'The landing was cut short')
           // The expanded shoulders and extra depth recede into the resting strip.
           await until("!document.querySelector('.notch-shell').getAnimations({subtree:true}).length")
           assert.ok(await evaluate(shellHeight) < attachedHeight - 4)
@@ -306,6 +316,8 @@ if (!process.versions.electron) {
         if (!reduced) await until(running('.comet'))
         await wait(3000)
         await until(`!${running('.comet')}`)
+        // All rings start a lap together, every eight seconds. In between, an event about the same work does not start another.
+        await wait((11500 - Date.now() % 8000) % 8000)
         await startSession(1)
         await wait(200)
         assert.equal(await evaluate(running('.comet')), false)
