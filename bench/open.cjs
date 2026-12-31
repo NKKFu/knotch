@@ -179,8 +179,8 @@ if (!process.versions.electron) {
           })()`)
         }
         const steady = async () => {
+          await until('window.middles.length > 5')
           const middles = await evaluate('cancelAnimationFrame(window.following), window.middles')
-          assert.ok(middles.length > 5, 'No frame of the release was seen')
           const jump = Math.max(...edges.flatMap(edge => middles.map(middle => Math.abs(edge + middle - x))))
           assert.ok(jump < 20, `The strip can jump ${Math.round(jump)} px aside for a frame`)
         }
