@@ -69,18 +69,25 @@ if (!process.versions.electron) {
       const image = name => get(get(cursor(name), sel('image')), sel('TIFFRepresentation'))
       const equal = objc.func('objc_msgSend', 'bool', ['void *', 'void *', 'void *'])
       const systemHand = () => equal(image('pointingHandCursor'), sel('isEqualToData:'), image('currentSystemCursor'))
-      const bounds = panel.getBounds(), outside = screen.getCursorScreenPoint
+      // Hosted desktops have a separate WindowServer cursor outside this test's control.
+      const verifySystemCursor = process.env.GITHUB_ACTIONS !== 'true'
+      // The docked hit area starts at the display edge. AppKit can report the
+      // native window origin below the menu bar on a display without a notch.
+      const { bounds } = screen.getDisplayMatching(panel.getBounds())
+      const outside = screen.getCursorScreenPoint
       const x = Math.round(bounds.x + bounds.width / 2)
       const hover = async () => {
         // The real pointer may rest on a link in another app, which shows a hand as well.
-        const already = systemHand()
+        const already = verifySystemCursor && systemHand()
         screen.getCursorScreenPoint = () => ({ x, y: bounds.y + 12 })
         await until(() => cursor('currentCursor') === cursor('pointingHandCursor'), 60)
-        await wait(100)
-        await until(systemHand, 60)
+        if (verifySystemCursor) {
+          await wait(100)
+          await until(systemHand, 60)
+        }
         assert.equal(panel.isFocused(), false)
         screen.getCursorScreenPoint = outside
-        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && (already || !systemHand()), 60)
+        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && (!verifySystemCursor || already || !systemHand()), 60)
       }
       for (let pass = 0, retries = 0; pass < 2; pass++) {
         const before = pointer()
@@ -202,19 +209,31 @@ if (!process.versions.electron) {
     assert.equal(await openRowOpacity(), '1')
     assert.deepEqual(await appearanceLayout(), originalLayout)
     await pickColor('Open notch color', '#ffffff')
+    await until(() => evaluate("window.knotch.snapshot().then(state => state.prefs.openNotchColor === '#ffffff')"))
     await capture(settings, 'appearance')
     assert.equal(await notchHasColor('rgb(25, 53, 73)'), true)
 
-    const colorTransitionRunning = () => inspect(`document.querySelector('.notch-shell').getAnimations()
-      .some(animation => animation.transitionProperty === 'fill' && animation.playState === 'running')`)
-    await request({ ctl: ['expand'] })
-    await until(colorTransitionRunning)
-    await until(() => notchHasColor('rgb(255, 255, 255)'))
+    const changeShellColor = async (command, color) => {
+      const reducedMotion = await inspect(`(() => {
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return true
+        const shell = document.querySelector('.notch-shell')
+        window.sawFillTransition = false
+        function onTransition(event) {
+          if (event.target !== shell || event.propertyName !== 'fill') return
+          window.sawFillTransition = true
+          shell.removeEventListener('transitionrun', onTransition)
+        }
+        shell.addEventListener('transitionrun', onTransition)
+        return false
+      })()`)
+      await request({ ctl: [command] })
+      await until(() => notchHasColor(color))
+      if (!reducedMotion) await until(() => inspect('window.sawFillTransition'))
+    }
+    await changeShellColor('expand', 'rgb(255, 255, 255)')
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer header')).color`), 'rgb(0, 0, 0)')
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer .text-white')).color`), 'rgb(0, 0, 0)')
-    await request({ ctl: ['collapse'] })
-    await until(colorTransitionRunning)
-    await until(() => notchHasColor('rgb(25, 53, 73)'))
+    await changeShellColor('collapse', 'rgb(25, 53, 73)')
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.notch-theme')).color`), 'rgb(255, 255, 255)')
     const toggleColors = () => evaluate(`document.querySelector('[aria-label="Use a different color when open"]').click()`)
     await toggleColors()
