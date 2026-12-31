@@ -21,6 +21,21 @@ export function timeUntil(at: number | undefined, now: number): string {
   if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d${Math.floor((minutes % 1440) / 60)}h`
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h${two(minutes % 60)}m` : `${minutes}m`
 }
+const formats = new Map<string, Intl.DateTimeFormat>()
+/** Making a formatter costs far more than using one. */
+export function dateFormat(language: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  // One without a zone keeps the computer's from when it was made, and people travel.
+  const key = `${language} ${JSON.stringify(options)} ${options.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone}`
+  let format = formats.get(key)
+  if (!format) formats.set(key, format = new Intl.DateTimeFormat(language, options))
+  return format
+}
+/** Minutes between the clocks of a zone and UTC at a given moment, daylight saving included. */
+export function zoneOffset(at: number, timeZone: string): number {
+  const parts = dateFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(at)
+  const [y, mo, d, h, m] = (['year', 'month', 'day', 'hour', 'minute'] as const).map(type => Number(parts.find(p => p.type === type)?.value))
+  return Math.round((Date.UTC(y!, mo! - 1, d, h, m) - Math.floor(at / 60000) * 60000) / 60000)
+}
 /** Rounds usage so that left + used always add up to 100. */
 export function usagePercent(w: UsageWindow, remaining: boolean): number {
   const used = Math.round(Math.min(100, Math.max(0, w.usedPercent)))

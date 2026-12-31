@@ -1,4 +1,4 @@
-// System notices, temperature and full screen for the Electron app.
+// System notices, readings for the System tab and full screen for the Electron app.
 // Reads one JSON command per line on stdin and writes one JSON event per line on stdout.
 // Ported from the Swift app (NotificationManager and SystemMonitor).
 import AppKit
@@ -498,7 +498,78 @@ final class IndicatorCenter: NSObject {
 
 let center = IndicatorCenter()
 let thermal = ThermalReader()
-var watchFullscreen = false, wantTemperature = false
+var watchFullscreen = false
+
+/// One reading of everything the System tab shows, without starting a program for each.
+enum SystemReader {
+    static let queue = DispatchQueue(label: "system", qos: .utility)
+
+    /// Same math as Activity Monitor: app memory + wired + compressed.
+    static func memory() -> UInt64? {
+        var stats = vm_statistics64(), count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size), page = vm_size_t()
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        let read = withUnsafeMutablePointer(to: &stats) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics64(host, HOST_VM_INFO64, $0, &count) } }
+        guard read == KERN_SUCCESS, host_page_size(host, &page) == KERN_SUCCESS else { return nil }
+        let used = Int64(stats.internal_page_count) - Int64(stats.purgeable_count) + Int64(stats.wire_count) + Int64(stats.compressor_page_count)
+        return used > 0 ? UInt64(used) * UInt64(page) : nil
+    }
+    /// Bytes received and sent by physical interfaces; tunnels would count the same traffic twice.
+    static func network() -> (received: UInt64, sent: UInt64)? {
+        var name: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0], size = 0
+        guard sysctl(&name, 6, nil, &size, nil, 0) == 0 else { return nil }
+        size += 4096 // An interface may appear between the two calls.
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 6, &buffer, &size, nil, 0) == 0 else { return nil }
+        var received: UInt64 = 0, sent: UInt64 = 0
+        buffer.withUnsafeBytes { bytes in
+            var at = 0
+            while at + MemoryLayout<if_msghdr>.size <= size {
+                let length = Int(bytes.loadUnaligned(fromByteOffset: at, as: UInt16.self))
+                guard length > 0 else { break }
+                if bytes[at + 3] == UInt8(RTM_IFINFO2), at + MemoryLayout<if_msghdr2>.size <= size {
+                    let message = bytes.loadUnaligned(fromByteOffset: at, as: if_msghdr2.self)
+                    var label = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
+                    if if_indextoname(UInt32(message.ifm_index), &label) != nil, String(cString: label).range(of: "^en[0-9]+$", options: .regularExpression) != nil {
+                        received += message.ifm_data.ifi_ibytes; sent += message.ifm_data.ifi_obytes
+                    }
+                }
+                at += length
+            }
+        }
+        return (received, sent)
+    }
+    static func battery() -> [String: Any]? {
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef],
+              let d = list.lazy.compactMap({ IOPSGetPowerSourceDescription(blob, $0)?.takeUnretainedValue() as? [String: Any] }).first(where: { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }),
+              let current = d[kIOPSCurrentCapacityKey] as? Int, let maximum = d[kIOPSMaxCapacityKey] as? Int, maximum > 0 else { return nil }
+        let plugged = d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue, charging = d[kIOPSIsChargingKey] as? Bool ?? false
+        var found: [String: Any] = ["level": Double(current) / Double(maximum), "plugged": plugged, "charging": charging]
+        if let left = d[plugged ? kIOPSTimeToFullChargeKey : kIOPSTimeToEmptyKey] as? Int, left > 0 { found["remaining"] = String(format: "%d:%02d", left / 60, left % 60) }
+        if plugged, let watts = (IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any])?[kIOPSPowerAdapterWattsKey] as? Int, watts > 0 { found["watts"] = watts }
+        return found
+    }
+    static func graphics() -> Double? {
+        var services = io_iterator_t()
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &services) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(services) }
+        while case let service = IOIteratorNext(services), service != 0 {
+            defer { IOObjectRelease(service) }
+            let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+            if let used = stats?["Device Utilization %"] as? Int { return Double(used) / 100 }
+        }
+        return nil
+    }
+    static func sample() -> [String: Any] {
+        var found: [String: Any] = ["type": "sample"]
+        if let used = memory() { found["memoryUsed"] = used }
+        if let (received, sent) = network() { found["received"] = received; found["sent"] = sent }
+        if let state = battery() { found["battery"] = state }
+        if let used = graphics() { found["gpu"] = used }
+        if let value = thermal.read() { found["temperature"] = value }
+        return found
+    }
+}
 
 /// A window of another app covering a whole screen, menu bar included.
 /// Type of the visible space on each screen, according to the window server (4 = full screen). Private interface,
@@ -532,7 +603,11 @@ func checkFullscreen() {
 }
 
 func handle(_ command: [String: Any]) {
-    if command["temperature"] != nil { if let value = thermal.read() { emit(["type": "temperature", "value": value]) }; return }
+    if let id = command["sample"] {
+        // Away from the notices, which a slow sensor would hold up.
+        SystemReader.queue.async { var found = SystemReader.sample(); found["id"] = id; let answer = found; DispatchQueue.main.async { emit(answer) } }
+        return
+    }
     center.indicators = Set(command["indicators"] as? [String] ?? [])
     center.replaceHUD = command["replaceHUD"] as? Bool ?? false
     center.lowBattery = command["lowBattery"] as? Int ?? 20
@@ -543,11 +618,6 @@ func handle(_ command: [String: Any]) {
 
 // One-off modes, for what does not need the process to stay.
 let arguments = Array(CommandLine.arguments.dropFirst())
-if arguments.first == "temperature" {
-    if let value = thermal.read() { print(value) }
-    exit(0)
-}
-
 let app = NSApplication.shared
 if arguments.first == "airdrop" {
     app.setActivationPolicy(.accessory)

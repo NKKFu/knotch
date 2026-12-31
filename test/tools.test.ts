@@ -12,7 +12,7 @@ import { reduce } from '../src/main/agents/reducer'
 import { ADAPTERS } from '../src/main/agents/adapters'
 import { createServer } from 'node:http'
 import { antigravityAppUsage, antigravityEvent, antigravityState, AntigravityWatcher, parseAntigravityUsage } from '../src/main/agents/antigravity'
-import { AntigravityCloud, AntigravityTasks, cloudChat } from '../src/main/agents/antigravity-cloud'
+import { AntigravityCloud, AntigravityTasks, cloudChat, type CloudChats } from '../src/main/agents/antigravity-cloud'
 import { cleaned, commandFor, merged, setPlugin } from '../src/main/agents/hooks'
 import { openCodeToday, OpenCodeWatcher } from '../src/main/agents/opencode'
 import { CodexRemoteWatcher, parseCloudThread, parseSignal } from '../src/main/agents/codex-remote'
@@ -429,6 +429,23 @@ describe('Antigravity', () => {
     seen.length = 0
     write(99999999); reply!.end()
     await until(() => kinds().includes('a sessionEnded'))
+  })
+  it('tells what finished in the cloud during a pause', async () => {
+    const home = temp(), folder = join(home, 'antigravity/daemon'), seen: AgentEvent[] = [], chats: CloudChats = new Map()
+    const frame = (o: object) => { const body = Buffer.from(JSON.stringify(o)), head = Buffer.alloc(5); head.writeUInt32BE(body.length, 1); return Buffer.concat([head, body]) }
+    let status = 'RUNNING'
+    const server = createServer((_, r) => { r.writeHead(200).write(frame({ updates: { a: { status: 'CASCADE_RUN_STATUS_' + status, cloud: true, lastModifiedTime: '2026-01-01T00:01:00Z' } } })) })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'hub.json'), JSON.stringify({ pid: process.pid, httpPort: (server.address() as { port: number }).port, csrfToken: 'key' }))
+    let cloud = new AntigravityCloud(home, e => seen.push(e), 20, chats)
+    stop = () => { cloud.stop(); server.closeAllConnections(); server.close() }
+    cloud.start()
+    await until(() => seen.length > 0)
+    cloud.stop(); seen.length = 0; status = 'IDLE'
+    cloud = new AntigravityCloud(home, e => seen.push(e), 20, chats)
+    cloud.start()
+    await until(() => seen.some(e => e.kind.type === 'turnFinished'))
   })
   it('knows which conversations on this computer reply or left something running', async () => {
     const home = temp(), folder = join(home, 'antigravity/daemon'), told: string[] = [], asked: string[] = []

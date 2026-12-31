@@ -450,14 +450,14 @@ it('names the account in its notice, and leaves 100% for a limit that is reached
     store.warn('a', 'Work', 'opencode', [{ label: 'Monthly', usedPercent: 99.6 }])
     store.setUsage('codex', [{ label: 'Weekly', usedPercent: 100 }], Date.now())
     store.warn('a', 'Work', 'opencode', [{ label: 'Monthly', usedPercent: 100 }])
-    expect(posted).toMatchObject([{ kind: 'waiting', short: '99% usado', detail: 'Work · Mensal', account: { name: 'Work', used: '99%' } }, { kind: 'error', detail: 'Semanal' },
+    expect(posted).toMatchObject([{ kind: 'waiting', short: '99% usado', detail: 'Mês', account: { name: 'Work', used: '99%' } }, { kind: 'error', detail: '7 d' },
       { kind: 'error', account: { name: 'Work', used: '100%' } }])
     expect(posted[1]!.account).toBeUndefined()
     // Named like its tool, it is still not the main account.
     hub.state.prefs.language = 'en'
     store.warn('b', 'Cursor', 'cursor', [{ label: 'Monthly', usedPercent: 92 }])
-    expect(posted[3]).toMatchObject({ detail: 'Cursor · Monthly', account: { name: 'Cursor', used: '92%' } })
-    expect([posted[1]!, posted[3]!].map(n => spoken(n as Notice))).toEqual(['Codex · Limite atingido, Semanal', 'Cursor · 92% used, Monthly'])
+    expect(posted[3]).toMatchObject({ detail: 'Month', account: { name: 'Cursor', used: '92%' } })
+    expect([posted[1]!, posted[3]!].map(n => spoken(n as Notice))).toEqual(['Codex · Limite atingido, 7 d', 'Cursor · 92% used, Month'])
   } finally { store.stop() }
 })
 
@@ -534,5 +534,18 @@ it('remembers a failed check until a newer reading, also with nothing on screen'
     expect(s.hub.state.agents.notes.codex).toEqual(['Limits unavailable'])
     log(now + 3000)
     expect(s.hub.state.agents.notes.codex).toEqual([])
+  } finally { s.stop() }
+})
+
+it('looks at the login once for many logged readings, and not at all with usage off', () => {
+  const s = limitsSetup(), agents = s.agents as unknown as { checkLogin(p: string): number; monitor: { receive(events: unknown[]): void } }
+  try {
+    const check = vi.spyOn(agents, 'checkLogin'), now = Date.now()
+    const events = Array.from({ length: 50 }, (_, i) => ({ provider: 'codex', sessionID: 's', origin: 'passive', time: now + i, kind: { type: 'usage', windows: [{ label: 'Weekly', usedPercent: 5 }], main: true, startedAt: now } }))
+    agents.monitor.receive(events)
+    expect(check).toHaveBeenCalledTimes(1)
+    s.hub.state.prefs.agentUsage = false
+    agents.monitor.receive(events)
+    expect(check).toHaveBeenCalledTimes(1)
   } finally { s.stop() }
 })

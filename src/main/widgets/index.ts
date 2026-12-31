@@ -7,22 +7,18 @@ import { app, clipboard, dialog, nativeImage, shell, type WebContents } from 'el
 import { emptyWidgets, homeTabs, TABS, type Clip, type Launcher, type TabId, type WidgetAction, type WidgetsState } from '@shared/widgets'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
+import { pasteboard, type Pasteboard } from '../pasteboard'
 import { appIcon } from '../icons'
 import { compareMedia, Media } from './media'
-import { Sampler } from './system'
+import { Sampler, type NativeSample } from './system'
 import { Clocks } from './time'
 import type { Notice } from '@shared/types'
 import { translate } from '@shared/locale'
 
 const CLIP_LIMIT = 60, CLIP_DAYS = 7, CLIP_LENGTH = 20000, SHELF_LIMIT = 40
 
-/** Password managers mark what must not be kept. Asked only when the text changes. If the answer fails, nothing is kept. */
-function concealed(): Promise<boolean> {
-  if (process.platform !== 'darwin') return Promise.resolve(false)
-  const script = "ObjC.import('AppKit'); $.NSPasteboard.generalPasteboard.types.js.map(t => t.js).join(' ')"
-  return new Promise(done => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 3000 },
-    (error, out) => done(!!error || /org\.nspasteboard\.(ConcealedType|TransientType)/.test(out))))
-}
+/** Opening Home again within this time shows the calendar already read. */
+const CALENDAR_FRESH = 30000
 
 /** The same event in two calendars is shown once, with the link that either of them has. */
 export function onceEach(events: WidgetsState['calendar']['events']): WidgetsState['calendar']['events'] {
@@ -46,6 +42,10 @@ export class Widgets {
   private sampling?: NodeJS.Timeout
   private watching?: NodeJS.Timeout
   private lastCopy = ''
+  /** The Mac's clipboard and the last copy looked at in it. */
+  private board?: Pasteboard
+  private lastCount = 0
+  private readingCopy = false
   private shell?: ChildProcess
   /** What each source was playing when it was last announced; none before the first reading. */
   private heard?: Map<string, string>
@@ -57,8 +57,13 @@ export class Widgets {
   private meeting?: NodeJS.Timeout
   private announced = new Set<string>()
   private calendarWanted = ''
+  /** The reading under way, and which answer is the latest one asked for. */
+  private asking?: { reminders: boolean; quiet: boolean }
+  private calendarTurn = 0
+  private calendarRead = { at: 0, reminders: false, quiet: true }
 
-  constructor(private hub: Hub, private folder: string, private resources: string, ring: (title: string) => void, private collapse: () => void, private post: (notice: Omit<Notice, 'id'>) => void) {
+  constructor(private hub: Hub, private folder: string, private resources: string, ring: (title: string) => void, private collapse: () => void, private post: (notice: Omit<Notice, 'id'>) => void,
+    private native: { watch(on: boolean): void; sample(): Promise<NativeSample | undefined> } = { watch: () => {}, sample: async () => undefined }) {
     this.media = new Media(resources, media => { this.set({ media }); void this.sourceIcons(); this.announce() })
     this.clocks = new Clocks(() => this.state.time, time => this.set({ time }), ring)
     this.set({ tab: this.enabled('home') ? 'home' : 'agents' })
@@ -92,6 +97,8 @@ export class Widgets {
   }
   setSleeping(on: boolean): void {
     this.sleeping = on
+    // An answer from before the pause describes another moment.
+    if (on) { this.calendarTurn++; this.asking = undefined }
     this.update()
   }
   update(): void {
@@ -120,7 +127,8 @@ export class Widgets {
       this.calendarWanted = wanted
       // Drops at once what was turned off. The reading never asks for a permission: only the tab does.
       this.plan()
-      if (wanted) this.readCalendar(true)
+      // Open in its own tab, the refresh below reads it.
+      if (wanted && !(this.state.tab === 'calendar' && this.showing('calendar'))) this.readCalendar(true)
     }
     if (this.state.tab !== 'agents' && !this.enabled(this.state.tab)) this.set({ tab: 'agents' })
     this.refresh()
@@ -133,31 +141,47 @@ export class Widgets {
   }
   private refresh(): void {
     if (this.showing('system') && !this.sampling) {
-      const helper = join(this.resources, 'knotch-events')
-      const sampler = this.sampler ??= new Sampler(existsSync(helper) ? helper : undefined)
+      const sampler = this.sampler ??= new Sampler(() => this.native.sample())
       sampler.reset()
+      this.native.watch(true)
       const read = async () => {
         const timer = this.sampling
         const system = await sampler.sample()
         if (timer && timer === this.sampling) { this.set({ system }); this.sampling = setTimeout(read, 2000) }
       }
       this.sampling = setTimeout(read, 0)
-    } else if (!this.showing('system')) { clearTimeout(this.sampling); this.sampling = undefined }
+    } else if (this.sampling && !this.showing('system')) { clearTimeout(this.sampling); this.sampling = undefined; this.native.watch(false) }
     // Only the tab itself may ask for the permission.
-    if (this.showing('calendar')) this.readCalendar(this.state.tab !== 'calendar')
+    if (this.showing('calendar')) this.readCalendar(this.state.tab !== 'calendar', false)
   }
 
-  private readCalendar(quiet = false): void {
+  /** `quiet` never asks for a permission. Without `renew`, a recent answer or one on its way is enough. */
+  private readCalendar(quiet = false, renew = true): void {
+    const { reminders } = this.hub.state.prefs, { asking } = this
+    if (!renew) {
+      if (asking && asking.reminders === reminders && (quiet || !asking.quiet)) return
+      const { calendarRead: read } = this
+      if ((quiet || !read.quiet) && this.state.calendar.status === 'ready' && read.reminders === reminders && Date.now() - read.at < CALENDAR_FRESH) return
+    }
     const helper = join(this.resources, 'knotch-calendar')
     const empty = (status: 'denied' | 'unavailable') => this.set({ calendar: { status, events: [], reminders: [] } })
     if (!existsSync(helper)) { empty('unavailable'); return }
-    const args = [...(this.hub.state.prefs.reminders ? ['reminders'] : []), ...(quiet ? ['quiet'] : [])]
+    const args = [...(reminders ? ['reminders'] : []), ...(quiet ? ['quiet'] : [])], turn = ++this.calendarTurn
+    this.asking = { reminders, quiet }
     // The first call waits for the person to answer the system's permission prompt.
     execFile(helper, args, { timeout: 120000, maxBuffer: 1 << 20 }, (error, out) => {
-      if (this.sleeping || !this.enabled('calendar')) return
+      const enabled = !this.sleeping && this.enabled('calendar')
+      if (turn !== this.calendarTurn) {
+        // Someone may have just answered the permission prompt: what was read meanwhile did not know.
+        if (!quiet && enabled) this.readCalendar(true)
+        return
+      }
+      this.asking = undefined
+      if (!enabled) return
       try {
         const answer = JSON.parse(out) as WidgetsState['calendar']
         this.set({ calendar: { status: answer.status, events: onceEach(answer.events ?? []), reminders: answer.reminders ?? [], upcoming: this.state.calendar.upcoming } })
+        this.calendarRead = { at: Date.now(), reminders, quiet }
         this.plan()
       } catch { empty(error ? 'unavailable' : 'denied') }
     })
@@ -260,14 +284,33 @@ export class Widgets {
       // Never record text copied while history was suspended, including API keys.
       const timer = this.watching = setInterval(() => void this.watchClipboard(), 700)
       void clipboard.readText().then(text => { if (timer === this.watching) this.lastCopy = text })
+      this.lastCount = this.board?.count() ?? 0
+      if (process.platform === 'darwin' && !this.board) void pasteboard().then(board => {
+        if (!board) return
+        // Counted before it is used, so what is there now is never taken for a new copy.
+        this.lastCount = board.count()
+        this.board = board
+      })
     }
   }
   private async watchClipboard(): Promise<void> {
-    const timer = this.watching
-    const text = await clipboard.readText()
-    if (!timer || timer !== this.watching || !text || text === this.lastCopy) return
+    const timer = this.watching, { board } = this
+    if (this.readingCopy || (process.platform === 'darwin' && !board)) return
+    const count = board?.count() ?? 0
+    if (board && count === this.lastCount) return
+    // Password managers mark what must not be kept.
+    if (board?.concealed()) { if (board.count() === count) this.lastCount = count; return }
+    this.readingCopy = true
+    const text = await clipboard.readText().catch(() => '').finally(() => { this.readingCopy = false })
+    if (!timer || timer !== this.watching) return
+    // Something else was copied meanwhile, and the mark above may not be about this text: the next look reads both again.
+    if (board && board.count() !== count) return
+    this.lastCount = count
+    // The mark can also be added after the text, which does not count as another copy.
+    if (board?.concealed()) return
+    if (!text || text === this.lastCopy) return
     this.lastCopy = text
-    if (!text.trim() || text.length > CLIP_LENGTH || await concealed() || timer !== this.watching) return
+    if (!text.trim() || text.length > CLIP_LENGTH) return
     this.saveClips([{ id: Date.now(), text, at: Date.now(), favorite: this.state.clips.some(c => c.text === text && c.favorite) }, ...this.state.clips.filter(c => c.text !== text)].filter((c, n) => c.favorite || n < CLIP_LIMIT))
   }
   /** Also while the app stays open, and with the history turned off. */
@@ -383,5 +426,5 @@ export class Widgets {
     if (path && statSync(path, { throwIfNoEntry: false })) await add(basename(path, extname(path) === '.app' ? '.app' : ''), path)
   }
 
-  stop(): void { clearInterval(this.expiry); this.stopShell(); clearTimeout(this.peek); clearTimeout(this.meeting); clearInterval(this.reading); this.media.stop(); this.clocks.stop(); clearTimeout(this.sampling); this.sampling = undefined; clearInterval(this.watching) }
+  stop(): void { clearInterval(this.expiry); this.stopShell(); clearTimeout(this.peek); clearTimeout(this.meeting); clearInterval(this.reading); this.media.stop(); this.clocks.stop(); clearTimeout(this.sampling); this.sampling = undefined; clearInterval(this.watching); this.watching = undefined }
 }

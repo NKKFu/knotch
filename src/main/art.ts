@@ -27,8 +27,8 @@ for (const k in apps) {
   const full = 128 * 1024 / 824, m = (full - 128) / 2;
   out.apps[k] = png(128, 128, () => icon.drawInRectFromRectOperationFraction($.NSMakeRect(-m, -m, full, full), $.NSZeroRect, 2, 1));
 }
-const symbols = { agents: ['sparkles', .3], sparkles: ['sparkles', 0], history: ['clock.arrow.circlepath', 0], gear: ['gearshape.fill', .3], refresh: ['arrow.clockwise', .3],
-  close: ['xmark', .3], open: ['arrow.up.forward', .4], check: ['checkmark', .4], hand: ['hand.raised.fill', .4], alert: ['exclamationmark', .4], next: ['chevron.right', .4], link: ['link', .4] };
+const symbols = { sparkles: ['sparkles', 0], history: ['clock.arrow.circlepath', 0], gear: ['gearshape.fill', .3], refresh: ['arrow.clockwise', .3],
+  close: ['xmark', .3], open: ['arrow.up.forward', .4], check: ['checkmark', .4], hand: ['hand.raised.fill', .4], alert: ['exclamationmark', .4], link: ['link', .4] };
 for (const n of ['music.note', 'gauge.with.dots.needle.50percent', 'tray', 'calendar', 'timer', 'square.grid.2x2', 'doc.on.clipboard']) symbols[n] = [n, .23];
 for (const n of ['backward.fill', 'forward.fill', 'pause.fill', 'play.fill', 'waveform', 'arrow.down', 'arrow.up', 'arrow.up.right', 'xmark', 'arrow.counterclockwise', 'forward.end.fill', 'plus', 'video.fill', 'magnifyingglass', 'star', 'star.fill', 'trash', 'link', 'dot.radiowaves.left.and.right', 'eye']) symbols[n] = [n, .3];
 for (const n of ['battery.100percent.bolt', 'battery.0percent', 'battery.25percent', 'battery.50percent', 'battery.75percent', 'battery.100percent', 'internaldrive', 'checkmark.circle', 'text.alignleft', 'globe', 'wand.and.stars', 'arrow.down.to.line', 'xmark.circle.fill', 'lock', 'exclamationmark.triangle']) symbols[n] = [n, .23];

@@ -5,7 +5,7 @@ import { PROVIDERS, type AgentSession, type Decision, type Provider } from '@sha
 import type { Hub } from '../hub'
 import { Accounts, loginRevision, retryDelay } from './accounts'
 import { ADAPTERS } from './adapters'
-import { ANTIGRAVITY_CLOUD } from './antigravity-cloud'
+import { CLOUD_HOST } from './reducer'
 import { CLAUDE_CLOUD, ClaudeCloudSessions } from './claude-cloud'
 import { ClaudeRemoteSessions } from './claude-remote'
 import { KNOTCH_HOME } from './hooks'
@@ -62,16 +62,19 @@ export class AgentService {
   private searched = new Map<string, number>()
   constructor(private hub: Hub, private store: AgentStore, private folder: string, private control: (args: string[]) => string) {
     this.accounts = new Accounts(folder)
-    this.monitor = new Monitor(queryFolder(folder), events => this.store.applyBatch(events.filter(e => {
+    this.monitor = new Monitor(queryFolder(folder), events => { const logins = new Map<Provider, number>(); this.store.applyBatch(events.filter(e => {
       if (e.kind.type !== 'usage') return true
-      const revision = this.checkLogin(e.provider)
+      if (!this.hub.state.prefs.agentUsage) return false
+      // A log can bring a thousand readings at once: the login is looked at once for all of them.
+      const revision = logins.get(e.provider) ?? this.checkLogin(e.provider)
+      logins.set(e.provider, revision)
       // A session already running through a login change can keep its old allowance.
       if (revision) return (e.kind.startedAt ?? 0) >= revision && e.time >= revision
       // A keychain-only login has no revision. Show a standalone provisional
       // reading until the CLI answers, without merging it or delaying the probe.
       e.kind.provisional = true
       return !this.store.hasRecentUsage(e.provider)
-    })), message => this.store.setProblem(message))
+    })) }, message => this.store.setProblem(message))
     this.claudeRemote = new ClaudeRemoteSessions(events => this.store.applyBatch(events))
     this.claudeCloud = new ClaudeCloudSessions(() => fetchClaudeCloud(folder), events => this.store.applyBatch(events))
     this.server = new HookServer(KNOTCH_HOME, (m, r) => this.receive(m, r))
@@ -102,7 +105,9 @@ export class AgentService {
     const { agentProviders: wanted, agentPassive, agentCloud, agentsOnly, agentUsage } = this.hub.state.prefs
     this.generation++
     this.publishAccounts()
-    this.monitor.update(agentPassive ? wanted : [], agentsOnly || this.sleeping)
+    this.monitor.update(agentPassive ? wanted : [], agentsOnly ? 'off' : this.sleeping ? 'paused' : 'on')
+    // The thread that would tell is gone too.
+    if (!agentPassive) this.store.loseCloud('antigravity')
     if (agentsOnly || !agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
     if (!this.sleeping) this.claudeCloud.update(!agentsOnly && agentPassive && agentCloud && wanted.includes('claude'))
     for (const p of PROVIDERS) if (!wanted.includes(p)) {
@@ -189,7 +194,7 @@ export class AgentService {
     if (on) {
       this.claudeCloud.pause()
       const { agentProviders, agentPassive } = this.hub.state.prefs
-      if (agentPassive) this.monitor.update(agentProviders, true)
+      if (agentPassive) this.monitor.update(agentProviders, this.hub.state.prefs.agentsOnly ? 'off' : 'paused')
     }
     else this.update()
     this.setVisible(this.visible)
@@ -345,7 +350,7 @@ export class AgentService {
       try { await shell.openExternal(t3Link); return } catch { /* An unavailable T3 app leaves the usual routing in place. */ }
     }
     // Antigravity has no link to a conversation, and one in the cloud belongs to the app, whichever process told of it.
-    if (session.provider === 'antigravity' && session.host === ANTIGRAVITY_CLOUD && await openApp('antigravity')) return
+    if (session.provider === 'antigravity' && session.host === CLOUD_HOST && await openApp('antigravity')) return
     const link = chatLink(session)
     // A session in a terminal or an editor goes to that window; one in the tool's app, straight to its chat.
     if (link && (session.provider === 'claude' || session.host || await insideApp(session.provider, session.pid))) {

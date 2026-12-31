@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ADAPTERS } from '../src/main/agents/adapters'
+import { AntigravityWatcher } from '../src/main/agents/antigravity'
+import { AntigravityCloud, cloudEnded, type CloudChats } from '../src/main/agents/antigravity-cloud'
 import { CodexWatcher } from '../src/main/agents/codex'
 import * as owners from '../src/main/agents/owners'
 import { hookEvents, transcriptEvents } from '../src/main/agents/claude'
@@ -324,4 +326,87 @@ it.runIf(process.platform !== 'win32')('looks up new log owners together without
     await tick()
     expect(seen).toHaveLength(3)
   } finally { watcher.stop(); lookup.mockRestore() }
+})
+
+it.runIf(process.platform !== 'win32')('asks known apps first, and searches every process less and less for files nobody owns', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+  const root = join(folder, 'antigravity/presence')
+  mkdirSync(root, { recursive: true })
+  writeFileSync(join(root, 'old.lock'), '')
+  const all: number[] = [], start = Date.now()
+  let found: Map<string, number> | null = new Map()
+  const search = vi.spyOn(owners, 'searchOwners').mockImplementation(async (_paths, among = []) => { if (!among.length) all.push((Date.now() - start) / 1000); return found })
+  const seen: string[] = [], watcher = new AntigravityWatcher(folder, e => seen.push(e.sessionID + ' ' + e.kind.type)), inner = watcher as unknown as { roots: string[]; presence(): Promise<void> }
+  try {
+    inner.roots = [join(folder, 'antigravity')]
+    for (let s = 0; s <= 600; s += 3) { vi.setSystemTime(start + s * 1000); await inner.presence() }
+    expect(all.length).toBeLessThan(7)
+    // A new file is looked up at once.
+    const path = join(root, 'new.lock')
+    writeFileSync(path, ''); all.length = 0; found = new Map([[path, 42]])
+    await inner.presence()
+    expect(all).toHaveLength(1)
+    expect(seen).toEqual(['new sessionStarted'])
+    // Once known apps had every file, one that goes to an unknown app is looked for at once.
+    rmSync(join(root, 'old.lock')); await inner.presence(); all.length = 0
+    search.mockImplementation(async (_paths, among = []) => { if (among.length) return new Map(); all.push(1); return new Map([[path, 43]]) })
+    await inner.presence()
+    expect(all).toHaveLength(1)
+    expect(seen).toEqual(['new sessionStarted'])
+    search.mockImplementation(async () => found)
+    // A search that failed says nothing about who left.
+    found = null
+    await inner.presence()
+    expect(seen).toHaveLength(1)
+    found = new Map()
+    await inner.presence()
+    expect(seen.at(-1)).toBe('new sessionEnded')
+  } finally { watcher.stop(); search.mockRestore() }
+})
+
+it('takes a cloud conversation out and back without ending it, and moves it to the server that shows it', () => {
+  vi.useFakeTimers({ now: Date.now() })
+  let noise = 0
+  const hub = fakeHub(), store = new AgentStore(hub, folder, () => { noise++ }, () => {}, () => {}), chats: CloudChats = new Map()
+  const connect = () => { const cloud = new AntigravityCloud(folder, e => store.apply(e), 1000, chats) as unknown as { receive(m: object, s: object, first: boolean): boolean }; return (updates: object, pid: number) => cloud.receive(updates, { pid, port: 1, key: '' }, true) }
+  const changed = new Date(Date.now() - 9000).toISOString()
+  const list = { updates: { a: { status: 'CASCADE_RUN_STATUS_IDLE', cloud: true, lastModifiedTime: changed, lastUserInputTime: changed, waitingSteps: [{ step: {} }], annotations: { title: 'Fix it' } } } }
+  const row = () => store.get('antigravity:a')
+  try {
+    connect()(list, process.pid)
+    expect(row()).toMatchObject({ status: 'waiting', pid: process.pid })
+    // Agents only turned on and off.
+    store.apply(cloudEnded('a', true)); chats.clear()
+    expect(row()).toBeUndefined()
+    connect()(list, process.pid)
+    expect(row()?.status).toBe('waiting')
+    noise = 1
+    // The app opened again while the computer slept.
+    connect()(list, process.ppid)
+    expect(row()?.pid).toBe(process.ppid)
+    store.sweep()
+    expect(row()?.status).toBe('waiting')
+    // Told again as it was, it makes no noise.
+    expect(noise).toBe(1)
+    // The question became a request for permission meanwhile.
+    const step = { step: { requestedInteraction: { permission: {} } } }
+    connect()({ updates: { a: { ...list.updates.a, waitingSteps: [step] } } }, process.ppid)
+    expect(row()?.activity).toBe('Needs your permission')
+    // More empty messages do not put off the end.
+    const send = connect()
+    send({}, process.ppid)
+    expect(row()).toBeDefined()
+    vi.advanceTimersByTime(600)
+    send({}, process.ppid)
+    vi.advanceTimersByTime(400)
+    expect(row()).toBeUndefined()
+    connect()(list, process.ppid)
+    expect(row()?.status).toBe('waiting')
+    connect()({ updates: { b: { status: 'CASCADE_RUN_STATUS_IDLE', cloud: true } } }, process.ppid)
+    expect(row()).toBeUndefined()
+    // Detection turned off.
+    connect()({ updates: { c: list.updates.a } }, process.ppid)
+    store.loseCloud('antigravity')
+    expect(store.get('antigravity:c')).toBeUndefined()
+  } finally { store.stop() }
 })

@@ -1,11 +1,11 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowUpRight, Check, ChevronRight, Hand, History, Link, RotateCw, Sparkles, X } from 'lucide-react'
+import { ArrowUpRight, Check, Hand, History, Link, RotateCw, Sparkles, X } from 'lucide-react'
 import { STATUS_TINT, STATUS_TITLE } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentStatus, type Provider, type SymbolName } from '@shared/types'
 import { Brand, SOLID } from './brands'
 import { useKnotch, useText } from './state'
 
-const LINES: Partial<Record<SymbolName, typeof Check>> = { sparkles: Sparkles, history: History, refresh: RotateCw, close: X, open: ArrowUpRight, check: Check, hand: Hand, next: ChevronRight, link: Link }
+const LINES: Partial<Record<SymbolName, typeof Check>> = { sparkles: Sparkles, history: History, refresh: RotateCw, close: X, open: ArrowUpRight, check: Check, hand: Hand, link: Link }
 
 /** The system's symbol on macOS, tinted by the text color; a line icon elsewhere. `size` is a font size. */
 export function Symbol({ name, size }: { name: SymbolName; size: number }) {
@@ -169,7 +169,7 @@ export function Segments<T extends string>({ items, value, onChange }: { items: 
     <div ref={box} role="tablist" className="relative flex shrink-0 gap-0.5">
       <span ref={thumb} aria-hidden className="thumb absolute inset-y-0 rounded-full bg-fill-strong" />
       {items.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}
-        className={`tint relative h-[21px] rounded-full px-[9px] text-[11.5px] font-semibold ${id === value ? '' : 'text-tertiary hover:text-secondary'}`}>{t(label)}</button>)}
+        className={`tint relative h-6 rounded-full px-[9px] text-[11.5px] font-semibold ${id === value ? '' : 'text-tertiary hover:text-secondary'}`}>{t(label)}</button>)}
     </div>
   )
 }
@@ -184,20 +184,37 @@ export function Spinner() {
   return <svg role="status" aria-label={t('Reading limits')} viewBox="-8 -8 16 16" className="spokes size-3 text-white">{Array.from({ length: 8 }, (_, i) => <path key={i} d="M0-3.6V-7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" transform={`rotate(${i * 45})`} opacity={0.15 + i * 0.09} />)}</svg>
 }
 
-export function IconButton({ label, onClick, symbol, size, tint = 'text-secondary' }: { label: string; onClick: () => void; symbol: SymbolName; size: number; tint?: string }) {
-  const t = useText()
-  return <button type="button" aria-label={t(label)} title={t(label)} onClick={e => { e.stopPropagation(); onClick() }} className={`press grid shrink-0 place-items-center rounded-full hover:bg-fill-strong ${tint}`} style={{ width: size * 2.1, height: size * 2.1 }}><Symbol name={symbol} size={size} /></button>
+/** A round button with only an icon, never too small to hit. `size` is the one of the icon. */
+export function RoundButton({ label, onClick, size, tint = '', filled, disabled, children }: { label: string; onClick: () => void; size: number; tint?: string; filled?: boolean; disabled?: boolean; children: ReactNode }) {
+  const t = useText(), side = Math.max(24, size * 2.1)
+  return <button type="button" aria-label={t(label)} title={t(label)} disabled={disabled} onClick={e => { e.stopPropagation(); onClick() }} style={{ width: side, height: side }}
+    className={`press grid shrink-0 place-items-center rounded-full hover:bg-fill-strong disabled:opacity-30 ${filled ? 'bg-white/9' : ''} ${tint}`}>{children}</button>
 }
-const PILL = { plain: 'bg-white/10 hover:bg-white/18', deny: 'bg-white/10 text-red hover:bg-white/18', allow: 'bg-green text-[color:contrast-color(var(--color-green))] hover:opacity-90' }
-export function Pill({ onClick, children, kind = 'plain', disabled }: { onClick: () => void; children: ReactNode; kind?: keyof typeof PILL; disabled?: boolean }) {
-  const t = useText()
-  return <button type="button" disabled={disabled} onClick={onClick} className={`press h-[25px] shrink-0 rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-40 ${PILL[kind]}`}>{typeof children === 'string' ? t(children) : children}</button>
+export function IconButton({ symbol, tint = 'text-secondary', ...rest }: { label: string; onClick: () => void; symbol: SymbolName; size: number; tint?: string }) {
+  return <RoundButton tint={tint} {...rest}><Symbol name={symbol} size={rest.size} /></RoundButton>
 }
-export function Switch({ on, onChange, label, small }: { on: boolean; onChange: (on: boolean) => void; label: string; small?: boolean }) {
+const PILL = { plain: 'bg-white/10 hover:bg-white/18', deny: 'bg-white/10 text-red hover:bg-red hover:text-[color:contrast-color(var(--color-red))]', allow: 'bg-green text-[color:contrast-color(var(--color-green))] hover:opacity-90' }
+/** `look` takes the place of the colors of `kind`; `label` names what shows only an icon. */
+export function Pill({ onClick, children, kind = 'plain', look = PILL[kind], disabled, label }: { onClick: () => void; children: ReactNode; kind?: keyof typeof PILL; look?: string; disabled?: boolean; label?: string }) {
+  const t = useText()
+  return <button type="button" disabled={disabled} aria-label={label && t(label)} title={label && t(label)} onClick={onClick} className={`press flex h-[25px] shrink-0 items-center gap-[5px] rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap disabled:opacity-40 ${look}`}>{typeof children === 'string' ? t(children) : children}</button>
+}
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
-      className={`relative shrink-0 rounded-full transition-colors duration-200 ${small ? 'h-3 w-5' : 'h-[22px] w-[38px]'} ${on ? 'bg-green' : 'bg-white/20'}`}>
-      <span className={`absolute top-[1.5px] aspect-square rounded-full bg-white transition-all duration-200 ${small ? 'h-[9px]' : 'h-[19px]'}`} style={{ left: on ? (small ? 9.5 : 17.5) : 1.5 }} />
+      className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors duration-200 ${on ? 'bg-(--switch-on)' : 'bg-(--switch-off)'}`}>
+      <span className="absolute top-[1.5px] size-[19px] rounded-full bg-[#fff] shadow-sm transition-all duration-200" style={{ left: on ? 17.5 : 1.5 }} />
     </button>
   )
+}
+/** What cannot be undone takes a second click, which must come within a few seconds and not right after the first. */
+export function useConfirm(act: () => void): { asking: boolean; ready: boolean; press: () => void; cancel: () => void } {
+  const [asking, setAsking] = useState(false), [ready, setReady] = useState(false)
+  useLayoutEffect(() => {
+    if (!asking) return
+    const timers = [setTimeout(() => setReady(true), 350), setTimeout(() => setAsking(false), 4000)]
+    // Also when the panel closes: a question asked before is not open when it comes back.
+    return () => { timers.forEach(clearTimeout); setReady(false); setAsking(false) }
+  }, [asking])
+  return { asking, ready, cancel: () => setAsking(false), press: () => { if (!asking) setAsking(true); else if (ready) { setAsking(false); act() } } }
 }

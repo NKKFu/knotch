@@ -1,4 +1,5 @@
 import type { Metrics, Notice, Phase, Prefs, Snapshot } from './types'
+import { TABS, type TabId } from './widgets'
 
 /** Silhouette parameters, in points. `top` is the radius of the inverted curves that join the edge of the screen. */
 export interface Shape { width: number; height: number; top: number; bottom: number; floating?: boolean; detachment?: number; dx?: number; dy?: number }
@@ -97,8 +98,15 @@ export function piecesOf(s: Shape, open: { width: number; height: number } = { w
   }
 }
 
+/** The tabs of the panel, which go around the notch: the first half on the left. */
+export const panelTabs = (prefs: Prefs): TabId[] => TABS.filter(id => id === 'agents' || (!prefs.agentsOnly && prefs.tabs.includes(id)))
+/** The least width with room for every tab, and for the settings button after the last one. */
+export function leastWidth(m: Metrics, prefs: Prefs): number {
+  const tabs = panelTabs(prefs).length
+  return m.notch.width + 2 * Math.max(130, 22 + 32 * Math.ceil(tabs / 2), 54 + 32 * Math.floor(tabs / 2))
+}
 export const expandedSize = (m: Metrics, prefs: Prefs) => ({
-  width: Math.max(prefs.expandedWidth, m.notch.width + 260),
+  width: Math.max(prefs.expandedWidth, leastWidth(m, prefs)),
   height: Math.max(prefs.expandedHeight, m.notch.height + 150) + FOOTER
 })
 

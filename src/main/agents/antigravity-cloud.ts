@@ -1,14 +1,12 @@
 import { request, type ClientRequest } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { antigravityServers, type AntigravityServer, type AntigravityWork } from './antigravity'
-import type { AgentEvent, EventKind } from './reducer'
+import { CLOUD_HOST, type AgentEvent, type EventKind } from './reducer'
 import { asObject, redact } from './summary'
 
 const SUBSCRIBE = '/exa.language_server_pb.LanguageServerService/JetboxSubscribeToSummaries'
 /** The app asks the same method for the conversations on this computer (1), in the cloud (2) and through Remote Control (4). */
 const LOCAL = 1, CLOUD = 2
-/** Marks a conversation that runs in the cloud. */
-export const ANTIGRAVITY_CLOUD = 'cloud'
 const RETRY = 10_000, MAX_RETRY = 120_000, MAX_MESSAGE = 16_000_000
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
@@ -119,69 +117,83 @@ export class AntigravityTasks {
   }
 }
 
+export type CloudChats = Map<string, CloudChat>
+export const cloudEnded = (id: string, lost = false): AgentEvent => ({ provider: 'antigravity', sessionID: id, origin: 'passive', time: Date.now(), kind: { type: 'sessionEnded', lost } })
 /**
  * Antigravity conversations that run in the cloud. Nothing about them is kept on this computer, but the open app's
  * local server passes their list on, and then each change. Knotch only talks to that server: the login stays in the app.
  */
 export class AntigravityCloud {
-  private seen = new Map<string, CloudChat>()
   private open?: ClientRequest
   private timer?: NodeJS.Timeout
+  private emptied?: NodeJS.Timeout
   private stopped = false
   private attempts = 0
   private delay: number
-  constructor(private gemini: string, private sink: (e: AgentEvent) => void, private retry = RETRY) { this.delay = retry }
+  constructor(private gemini: string, private sink: (e: AgentEvent) => void, private retry = RETRY, /** Kept by whoever starts another one after a pause. */ private seen: CloudChats = new Map()) { this.delay = retry }
 
   start(): void { this.connect() }
-  stop(): void { this.stopped = true; clearTimeout(this.timer); this.open?.destroy() }
+  stop(): void { this.stopped = true; clearTimeout(this.timer); clearTimeout(this.emptied); this.open?.destroy() }
 
   private connect(): void {
     if (this.stopped) return
     const servers = antigravityServers(this.gemini), server = servers[this.attempts % servers.length]
     if (!server) {
       // The app was closed: what goes on in the cloud can no longer be seen.
-      for (const id of this.seen.keys()) this.end(id)
+      for (const id of this.seen.keys()) this.end(id, true)
       this.again(this.retry)
       return
     }
-    this.open = summaries(server, CLOUD, (message, first) => {
-      this.receive(message, server, first)
+    let listed = false
+    this.open = summaries(server, CLOUD, message => {
+      listed = this.receive(message, server, !listed) || listed
       this.delay = this.retry
     }, () => {
+      this.listed()
       // Another version, or no access to the cloud: ask less and less often, and any other open server too.
       this.attempts++
       this.again(this.delay)
       this.delay = Math.min(this.delay * 2, MAX_RETRY)
     })
   }
+  private listed(): void { clearTimeout(this.emptied); this.emptied = undefined }
   private again(delay: number): void {
     if (this.stopped) return
     clearTimeout(this.timer)
     this.timer = setTimeout(() => this.connect(), delay)
   }
 
-  private receive(message: Record<string, unknown>, server: AntigravityServer, first: boolean): void {
+  /** Whether the message had conversations. */
+  private receive(message: Record<string, unknown>, server: AntigravityServer, first: boolean): boolean {
     const updates = Object.entries(asObject(message['updates']) ?? {}), present = new Set(updates.map(([id]) => id))
     // The first message lists every conversation; the rest, only what changed.
-    if (first && updates.length) for (const id of this.seen.keys()) if (!present.has(id)) this.end(id)
+    if (first) {
+      if (updates.length) { this.listed(); for (const id of this.seen.keys()) if (!present.has(id)) this.end(id) }
+      // An empty one may come right before the list, which tells what finished meanwhile.
+      else this.emptied ??= setTimeout(() => { for (const id of this.seen.keys()) this.end(id, true) }, this.retry)
+    }
     for (const id of Array.isArray(message['deletes']) ? message['deletes'] : []) if (this.seen.has(id)) this.end(id)
     for (const [id, value] of updates) {
       const chat = cloudChat(value), old = this.seen.get(id), rest = chat?.state === 'done' || chat?.state === 'stopped'
       if (!chat || (!old && rest)) continue
       this.seen.set(id, chat)
-      const now = Date.now(), base = { provider: 'antigravity', sessionID: id, origin: 'passive', host: ANTIGRAVITY_CLOUD, cwd: chat.cwd, pid: server.pid } as const
+      const now = Date.now(), base = { provider: 'antigravity', sessionID: id, origin: 'passive', host: CLOUD_HOST, cwd: chat.cwd, pid: server.pid } as const
+      // Found again as it was, after a pause or in another server: its row may be gone, or belong to a process that is.
+      const same = !!old && chat.state === old.state && chat.turn === old.turn && (chat.state !== 'waiting' || chat.permission === old.permission), again = first && same && !rest
       // What was already going on when Knotch arrived is old news.
-      const time = first && !old ? Math.min(now, chat.changed ?? now) : now
-      const emit = (kind: EventKind, at = time) => this.sink({ ...base, kind, time: at })
+      const time = first && (!old || again) ? Math.min(now, chat.changed ?? now) : now
+      const emit = (kind: EventKind, at = time) => this.sink({ ...base, kind, time: at, again })
+      if (first && old) this.sink({ ...base, kind: { type: 'info', title: chat.title }, time })
       if (!rest && chat.turn && chat.turn !== old?.turn) emit({ type: 'turnStarted' }, Math.min(chat.turn, time))
-      if (chat.state !== old?.state || chat.turn !== old.turn) emit(
+      if (again || !same) emit(
         chat.state === 'waiting' ? { type: 'waiting', reason: chat.permission ? 'Needs your permission' : 'Has a question for you' }
-          : { type: chat.state === 'running' ? 'thinking' : chat.state === 'background' ? 'background' : chat.state === 'done' ? 'turnFinished' : 'interrupted' })
-      if (chat.title && chat.title !== old?.title) emit({ type: 'info', title: chat.title })
+          : { type: chat.state === 'running' ? 'thinking' : chat.state === 'background' ? 'background' : chat.state === 'done' ? 'turnFinished' : 'interrupted' }, again && chat.turn ? Math.min(chat.turn, time) : time)
+      if (chat.title && (again || chat.title !== old?.title)) this.sink({ ...base, time, kind: { type: 'info', title: chat.title } })
     }
+    return updates.length > 0
   }
-  private end(id: string): void {
+  private end(id: string, lost = false): void {
     this.seen.delete(id)
-    this.sink({ provider: 'antigravity', sessionID: id, origin: 'passive', time: Date.now(), kind: { type: 'sessionEnded' } })
+    this.sink(cloudEnded(id, lost))
   }
 }

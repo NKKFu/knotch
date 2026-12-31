@@ -55,7 +55,7 @@ export function capture(overlay: Overlay, openSettings: (pane?: string) => void,
     await walk('from-right', along.map(([dx, y]) => [-dx, y]))
     await walk('from-below', Array.from({ length: 20 }, (_, i): [number, number] => [0, 400 - i * 21]))
     overlay.cursor = real
-    for (const pane of ['general', 'agents', 'motion']) {
+    for (const pane of ['general', 'tabs', 'agents', 'motion', 'shortcuts']) {
       openSettings(pane)
       await wait(1500)
       for (const [i, part] of ['top', 'bottom'].entries()) {

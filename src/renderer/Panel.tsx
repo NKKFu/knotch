@@ -1,14 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { baseName, clock, elapsed, runsOutAt, shortWindow, timeUntil, untilReset, usagePercent } from '@shared/format'
-import { expandedSize } from '@shared/geometry'
+import { expandedSize, panelTabs } from '@shared/geometry'
 import { isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AccountReading, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { Cross, IconButton, LINGER, Middle, Pill, ProviderIcon, Segments, Spinner, StatusOrb, Swap, Symbol, useFlow } from './parts'
 import { Level, NoticeIcon, said, spoken } from './notice'
 import { send, useKnotch, useNow, useText } from './state'
-import { homeTabs, TAB_TITLES, TABS, type TabId } from '@shared/widgets'
+import { homeTabs, TAB_TITLES, type TabId } from '@shared/widgets'
 import { Home } from './widgets/Home'
 import { act, SF, TAB_SYMBOLS, VIEWS } from './widgets/Widgets'
 
@@ -26,35 +26,33 @@ export const Panel = memo(function Panel() {
   const size = expandedSize(metrics, prefs), request = pending[0]
   const side = (size.width - metrics.notch.width) / 2
   // The tabs go around the notch, half on each side. A request for approval always takes the panel.
-  const tabs = TABS.filter(id => id === 'agents' || (!prefs.agentsOnly && prefs.tabs.includes(id))), tab = request ? 'agents' : selected
+  const tabs = panelTabs(prefs), half = Math.ceil(tabs.length / 2), tab = request ? 'agents' : selected
   // A tab comes from the side where its icon is.
   const [last, setLast] = useState({ tab, way: 0 })
   if (last.tab !== tab) setLast({ tab, way: Math.sign(tabs.indexOf(tab) - tabs.indexOf(last.tab)) })
   useLayoutEffect(() => () => { setLast(l => ({ ...l, way: 0 })) }, [])
-  const capacity = Math.min(Math.max(1, Math.floor((side - 22) / 32)), Math.max(1, Math.ceil(tabs.length / 2)))
   return (
     <div className="relative flex flex-col" style={{ width: size.width, height: size.height + extra }}>
       <header className="flex shrink-0 items-center pt-[3px]" style={{ height: Math.max(metrics.notch.height, 30) + 3 }}>
-        <div role="tablist" className="flex gap-0.5 pl-[14px]" style={{ width: side }}>{tabs.slice(0, capacity).map(id => <Tab key={id} id={id} on={id === tab} />)}</div>
-        <div style={{ width: metrics.notch.width }} />
-        <div className="flex items-center gap-0.5 pr-[14px] pl-1.5" style={{ width: side }}>
-          {tabs.slice(capacity).map(id => <Tab key={id} id={id} on={id === tab} />)}
-          <span className="flex-1" /><IconButton label="Settings" symbol="gear" size={12} onClick={() => send({ type: 'openSettings' })} />
+        <div role="tablist" className="flex">
+          <div className="flex gap-0.5 pl-[14px]" style={{ width: side }}>{tabs.slice(0, half).map(id => <Tab key={id} id={id} on={id === tab} />)}</div>
+          <div className="flex gap-0.5 pl-1.5" style={{ marginLeft: metrics.notch.width }}>{tabs.slice(half).map(id => <Tab key={id} id={id} on={id === tab} />)}</div>
         </div>
+        <span className="mr-[14px] ml-auto"><IconButton label="Settings" symbol="gear" size={12} onClick={() => send({ type: 'openSettings' })} /></span>
       </header>
       <main className="relative min-h-0 flex-1">
         <Swap id={tab} linger={LINGER} className="fade slide absolute inset-0 flex flex-col gap-2 px-[18px] pt-2" style={{ '--way': last.way } as CSSProperties}>
         {tab === 'home' ? <Home view={viewOf} editing={editing} /> : viewOf(tab)}
         </Swap>
       </main>
-      <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[10px] font-medium">
+      <footer className="mx-[18px] mt-1.5 flex h-7 shrink-0 items-center justify-center border-t border-white/10 text-[11px] font-medium">
         <Indicator />
         <button type="button" role="switch" aria-checked={pinned} onClick={() => send({ type: 'pin', on: !pinned })} title={t(pinned ? 'Click to let the panel collapse on its own again' : 'The panel stays open until you click here again')}
-          className={`press group flex h-5 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
-          {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/18 group-hover:bg-white/28'}`}><span className={`size-[9px] rounded-full transition-transform duration-200 ${pinned ? 'translate-x-2 bg-[contrast-color(var(--color-green))]' : 'bg-white'}`} /></span>
+          className={`press group flex h-6 items-center gap-1.5 px-2.5 hover:text-white ${pinned ? 'text-white' : 'text-secondary'}`}>
+          {t('Keep open')}<span className={`flex h-3 w-5 items-center rounded-full p-[1.5px] transition-colors duration-150 ${pinned ? 'bg-green' : 'bg-white/45 group-hover:bg-white/55'}`}><span className={`size-[9px] rounded-full transition-transform duration-200 ${pinned ? 'translate-x-2 bg-[contrast-color(var(--color-green))]' : 'bg-[#fff]'}`} /></span>
         </button>
         {tab === 'home' && homeTabs(prefs).length > 0 && <button type="button" aria-pressed={editing} onClick={() => send({ type: 'editHome', on: !editing })}
-          className={`press absolute right-[18px] flex h-5 items-center gap-1.5 ${editing ? 'rounded-full bg-accent px-2.5 font-semibold text-[color:contrast-color(var(--color-accent))]' : 'text-secondary hover:text-white'}`}>
+          className={`press absolute right-[18px] flex h-6 items-center gap-1.5 ${editing ? 'rounded-full bg-accent px-2.5 font-semibold text-[color:contrast-color(var(--color-accent))]' : 'text-secondary hover:text-white'}`}>
           {!editing && <SF name="slider.horizontal.3" size={9} />}{t(editing ? 'Done editing' : 'Customize')}</button>}
       </footer>
       <Grip edge="left" /><Grip edge="right" /><Grip edge="bottom" />
@@ -76,9 +74,9 @@ const Agents = memo(function Agents() {
   const [history, setHistory] = useState(false), usage = useKnotch(s => s.prefs.agentUsage), fetchingUsage = useKnotch(s => s.agents.fetchingUsage), pending = useKnotch(s => s.agents.pending), request = pending[0]
   useLayoutEffect(() => () => setHistory(false), [])
   return <>
-    <div className="flex h-[22px] shrink-0 items-center justify-between">
+    <div className="flex h-6 shrink-0 items-center justify-between">
       <Segments items={LISTS} value={history ? 'history' : 'sessions'} onChange={v => setHistory(v === 'history')} />
-      {usage && <Cross id={fetchingUsage ? 'busy' : 'idle'}>{fetchingUsage ? <span className="grid size-[21px] place-items-center"><Spinner /></span>
+      {usage && <Cross id={fetchingUsage ? 'busy' : 'idle'}>{fetchingUsage ? <span className="grid size-6 place-items-center"><Spinner /></span>
         : <IconButton label="Refresh limits" symbol="refresh" size={10} tint="text-tertiary" onClick={() => send({ type: 'refreshUsage' })} />}</Cross>}
     </div>
     <div className="relative min-h-0 flex-1">
@@ -109,7 +107,7 @@ function Grip({ edge }: { edge: Edge }) {
 function Tab({ id, on }: { id: TabId; on: boolean }) {
   const t = useText()
   return <button type="button" role="tab" aria-selected={on} aria-label={t(TAB_TITLES[id])} title={t(TAB_TITLES[id])} onClick={() => act({ kind: 'tab', tab: id })}
-    className={`press grid h-[23px] w-[30px] shrink-0 place-items-center rounded-full ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-white'}`}><SF name={TAB_SYMBOLS[id]} size={13} /></button>
+    className={`press grid h-6 w-[30px] shrink-0 place-items-center rounded-full ${on ? 'bg-fill-strong' : 'text-tertiary hover:text-white'}`}><SF name={TAB_SYMBOLS[id]} size={13} /></button>
 }
 
 function Empty({ symbol, title, children }: { symbol: SymbolName; title: string; children: string }) {
@@ -156,15 +154,17 @@ const Tools = memo(function Tools() {
   }, [enabled, present])
   if (!present) return null
   const providers = tools.filter(p => p !== 'cursor' || !accounts?.some(a => a.provider === p))
-  return <div ref={row} className="scroll flex shrink-0 gap-1.5 overflow-x-auto" onWheel={e => {
+  // Up to four fit side by side, even if one has the longer line of a month; with more, the row scrolls anyway.
+  const many = providers.length + (accounts?.length ?? 0) > 4
+  return <div ref={row} className="scroll edges flex shrink-0 gap-1.5 overflow-x-auto" onWheel={e => {
     const node = e.currentTarget
     if (!e.deltaX && node.scrollWidth > node.clientWidth) node.scrollLeft += e.deltaY
   }}>
-    {providers.map(p => <ToolCard key={p} provider={p} />)}
-    {accounts?.map(a => <ToolCard key={a.id} provider={a.provider} account={a} />)}
+    {providers.map(p => <ToolCard key={p} provider={p} many={many} />)}
+    {accounts?.map(a => <ToolCard key={a.id} provider={a.provider} account={a} many={many} />)}
   </div>
 })
-const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provider; account?: AccountReading }) {
+const ToolCard = memo(function ToolCard({ provider, account, many }: { provider: Provider; account?: AccountReading; many: boolean }) {
   const t = useText()
   const { windows, note, remaining, running, stale: failed } = useKnotch(useShallow(({ prefs, agents }) => ({
     windows: account ? account.windows : prefs.agentUsage ? agents.usage[provider] ?? NO_LIMITS : NO_LIMITS,
@@ -185,7 +185,7 @@ const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provi
   const ends = (w: UsageWindow) => timeUntil(runsOutAt(w, w.readAt ?? readAt ?? now), now)
   const help = valid.map(w => `${[w.group, t(w.label)].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}${ends(w) && `, ${t('at this pace, runs out in')} ${ends(w)}`}`).join('\n')
   return (
-    <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, stale && t('Limits unavailable'), readAt && `${t('Last reading')}: ${formatReset(readAt)}`, help, !stale && notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-[104px] flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
+    <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, stale && t('Limits unavailable'), readAt && `${t('Last reading')}: ${formatReset(readAt)}`, help, !stale && notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className={`press group flex h-[58px] ${many || lines.some(w => w.label === 'Monthly') ? 'min-w-[168px]' : 'min-w-[140px]'} flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[11px] font-medium text-secondary tabular-nums`}>
       <div className="mb-[3px] flex items-center gap-[5px]">
         <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{stale && '⚠ '}{name}</span>
         <span className="relative grid size-2.5 shrink-0 place-items-center">{running && <span className="yield size-[5px] rounded-full bg-green" />}<span className="reveal absolute"><Symbol name="open" size={8} /></span></span>
@@ -196,7 +196,7 @@ const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provi
           <div key={w.label} className="flex items-center gap-[5px] leading-[13px]">
             <span className="shrink-0">{w.label === 'Weekly' ? '7 d' : w.label === 'Monthly' ? t('Month') : t(shortWindow(w.label))}</span>
             <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 || end ? TINT.yellow : TINT.green }} /></span>
-            <span className={`w-[42px] text-right @max-[132px]:hidden ${end ? 'text-yellow' : ''}`}>{end || untilReset(w, now)}</span><span className="w-7 text-right text-white">{percent}%</span>
+            <span className={`min-w-[42px] shrink-0 text-right whitespace-nowrap ${end ? 'text-yellow' : ''}`}>{end || untilReset(w, now)}</span><span className="w-[30px] text-right text-white">{percent}%</span>
           </div>
         )
       })}
@@ -246,10 +246,10 @@ const Row = memo(function Row({ session: s, showActivity, index, total }: { sess
         </span>
         <span className="relative shrink-0"><span className="yield block text-right text-[11.5px] font-semibold tabular-nums" style={{ color: STATUS_TINT[s.status] }}>
           {isActive(s) && s.turnStartedAt ? <Elapsed since={s.turnStartedAt} /> : t(STATUS_TITLE[s.status])}
-          {s.contextPercent !== undefined && <span className="block text-[10.5px] font-normal text-tertiary">{t("context")} {Math.round(s.contextPercent)}%</span>}
+          {s.contextPercent !== undefined && <span className="block text-[11px] font-normal text-tertiary">{t("context")} {Math.round(s.contextPercent)}%</span>}
         </span><span className="reveal absolute inset-y-0 right-0 grid place-items-center text-secondary"><Symbol name="open" size={11} /></span></span>
       </button>
-      {!isActive(s) && <span className="absolute top-[12.5px] right-[33px]"><span className="reveal block"><IconButton label="Remove from the list" symbol="close" size={9} onClick={() => send({ type: 'removeSession', id: s.id })} /></span></span>}
+      {!isActive(s) && <span className="absolute top-[10px] right-[30px]"><span className="reveal block"><IconButton label="Remove from the list" symbol="close" size={9} onClick={() => send({ type: 'removeSession', id: s.id })} /></span></span>}
     </div>
   )
 })

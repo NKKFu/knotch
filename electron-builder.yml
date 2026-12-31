@@ -25,6 +25,12 @@ icon: resources/icon.png
 electronLanguages: [en, en-US, pt-BR]
 mac:
   target: dmg
+  # Sparkle updates the Mac app. Only the other two load electron-updater and what it needs.
+  files:
+    - out
+    - resources
+    - package.json
+    - '!node_modules/{argparse,builder-util-runtime,debug,electron-updater,fs-extra,graceful-fs,js-yaml,jsonfile,lazy-val,lodash.escaperegexp,lodash.isequal,ms,sax,semver,tiny-typed-emitter,universalify}/**'
   category: public.app-category.developer-tools
   extendInfo:
     LSUIElement: true

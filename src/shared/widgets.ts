@@ -42,7 +42,7 @@ export interface WidgetsState {
   clips: Clip[]
   launchers: Launcher[]
   time: TimeState
-  calendar: { status: 'loading' | 'ready' | 'denied' | 'unavailable'; events: CalendarEvent[]; reminders: Reminder[]; upcoming?: { title: string; start: number; link?: string } }
+  calendar: { /** `prompt`: nobody was asked for the permission yet. */ status: 'loading' | 'prompt' | 'ready' | 'denied' | 'unavailable'; events: CalendarEvent[]; reminders: Reminder[]; upcoming?: { title: string; start: number; link?: string } }
   terminal: { output: string; running: boolean; code?: number; recent: string[] }
 }
 export interface Reminder { id: string; title: string; due?: number }

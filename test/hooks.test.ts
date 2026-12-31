@@ -103,6 +103,12 @@ describe.skipIf(process.platform === 'win32')('the helper, end to end', () => {
     expect(got!.payload).toMatchObject({ tool_input: { command: 'ls' } })
     expect(JSON.stringify(got)).not.toMatch(/private|kept/)
   })
+  it('passes on which turn an event belongs to', async () => {
+    let got: HookMessage | undefined
+    const home = await start((m, r) => { got = m; r.send('') })
+    await run(home, commandFor('codex', false, 'linux'), { session_id: 's', turn_id: 't1', hook_event_name: 'Stop' })
+    expect(got!.payload).toMatchObject({ session_id: 's', turn_id: 't1' })
+  })
   it('gives an empty JSON object to the tools that expect one', async () => {
     const home = await start((_, r) => r.send(''))
     expect(await run(home, commandFor('gemini', false, 'linux'), { session_id: 's', hook_event_name: 'BeforeAgent', prompt: 'private' })).toEqual({ code: 0, out: '{}' })

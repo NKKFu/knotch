@@ -3,7 +3,9 @@ import { Worker } from 'node:worker_threads'
 import type { Provider } from '@shared/types'
 import type { AgentEvent } from './reducer'
 
-export type MonitorCommand = { type: 'watch'; providers: Provider[]; localOnly: boolean; queryFolder: string; since: number } | { type: 'usage' }
+/** Conversations that run elsewhere: followed, left as they are during sleep, or taken out of the list. */
+export type Remote = 'on' | 'paused' | 'off'
+export type MonitorCommand = { type: 'watch'; providers: Provider[]; remote: Remote; queryFolder: string; since: number } | { type: 'usage' }
 export type MonitorMessage = { type: 'events'; events: AgentEvent[] } | { type: 'usage'; note: string[] | null } | { type: 'problem'; message: string }
 
 /** One background thread shares the file watchers and read-only SQLite queries. */
@@ -16,12 +18,12 @@ export class Monitor {
 
   constructor(private queryFolder: string, private receive: (events: AgentEvent[]) => void, private problem: (message: string) => void) {}
 
-  private localOnly = false
-  update(providers: Provider[], localOnly = false): void {
-    this.localOnly = localOnly
+  private remote: Remote = 'on'
+  update(providers: Provider[], remote: Remote = 'on'): void {
+    this.remote = remote
     this.providers = providers.filter(p => p !== 'cursor' && p !== 'gemini')
     if (!this.providers.length && !this.usage) { this.stop(); return }
-    this.send({ type: 'watch', localOnly, providers: this.providers, queryFolder: this.queryFolder, since: Date.now() })
+    this.send({ type: 'watch', remote, providers: this.providers, queryFolder: this.queryFolder, since: Date.now() })
   }
 
   private send(command: MonitorCommand): void {
@@ -51,7 +53,7 @@ export class Monitor {
     this.worker = undefined
     this.usage?.(null)
     if (this.providers.length && ++this.attempts <= 2) {
-      this.retry = setTimeout(() => this.update(this.providers, this.localOnly), 2000 * this.attempts)
+      this.retry = setTimeout(() => this.update(this.providers, this.remote), 2000 * this.attempts)
     } else this.problem('Could not read the local agent logs. Hooks are still available.')
   }
 

@@ -58,24 +58,26 @@ export function stripSelector() {
     return previous = next
   }
 }
-export function wingWidth(count: number): number {
+/** Room for "2 waiting" and the like, which takes more letters in Portuguese. */
+export function wingWidth(count: number, waiting = 0, language: Prefs['language'] = 'en'): number {
   if (!count) return 0
-  return Math.max(62, Math.min(count, MAX_ICONS) * 27 + 13 + (count > MAX_ICONS ? 26 : 0))
+  return Math.max(waiting > 1 && language === 'pt-BR' ? 92 : 62, Math.min(count, MAX_ICONS) * 27 + 13 + (count > MAX_ICONS ? 26 : 0))
 }
 /** Room each side needs; zero when no session has anything to show, or the sides are turned off. */
-export function wingOf(agents: AgentsState, on = true): number {
+export function wingOf(agents: AgentsState, on = true, language?: Prefs['language']): number {
   if (!on) return 0
-  let count = 0
+  let count = 0, waiting = 0
   const pending = agents.unseen.length > MAX_ICONS ? new Set(agents.unseen) : undefined
   for (const session of agents.sessions) {
+    if (session.status === 'waiting') waiting++
     if ((isActive(session) || (pending ? pending.has(session.id) : agents.unseen.includes(session.id))) && ++count > MAX_ICONS) break
   }
-  return wingWidth(count)
+  return wingWidth(count, waiting, language)
 }
 export const MUSIC_WING = 40, MEETING_WING = 62
 /** Agents come first; without them, a meeting about to start, then the music playing. */
 export function liveWing({ agents, prefs, widgets }: { agents: AgentsState; prefs: Prefs; widgets?: WidgetsState }): number {
-  const wing = wingOf(agents, prefs.agentCompact)
+  const wing = wingOf(agents, prefs.agentCompact, prefs.language)
   if (wing || prefs.agentsOnly) return wing
   if (widgets?.calendar.upcoming && prefs.tabs.includes('calendar')) return MEETING_WING
   return prefs.musicCompact && prefs.tabs.includes('music') && mainSource(widgets?.media)?.playing ? MUSIC_WING : 0
@@ -85,10 +87,15 @@ export function extraHeight(agents: AgentsState): number {
   if (agents.pending.length || !agents.tools.length) return 0
   return agents.sessions.length < 2 ? 0 : agents.sessions.length === 2 ? 22 : 70
 }
-/** The height of one tab in Home: the one chosen for it, or what it has on its own. */
-export function homeBlock(tab: TabId, metrics: Metrics, prefs: Prefs, agents?: AgentsState): number {
+/** The height of a tab in Home that has nothing to show for now. */
+export const HOME_ROW = 52
+const quiet = (tab: TabId, { media, calendar }: WidgetsState): boolean =>
+  tab === 'music' ? media.available && !media.sources.length : tab === 'calendar' && (calendar.status !== 'ready' || !calendar.events.length && !calendar.reminders.length)
+/** The height of one tab in Home: the one chosen for it, or what it has on its own. With `widgets`, a tab among others takes one row while it is empty. */
+export function homeBlock(tab: TabId, metrics: Metrics, prefs: Prefs, agents?: AgentsState, widgets?: WidgetsState): number {
   const chosen = prefs.homeHeights[tab]
   if (chosen !== undefined) return homeLimit(tab, chosen)
+  if (widgets && quiet(tab, widgets) && homeTabs(prefs).length > 1) return HOME_ROW
   return contentHeight(metrics, prefs) + (tab === 'agents' ? agents ? extraHeight(agents) : 70 : 0)
 }
 /** How much of the screen Home can take. */
@@ -96,13 +103,13 @@ export const HOME_MOST = 0.8
 /** The row of tools to add, shown while customizing Home: a second one when they may not fit. */
 export const homeTray = (prefs: Prefs): number => { const n = homeRest(prefs).length; return n ? n > 5 ? 74 : 42 : 0 }
 /** Home holds whole tabs, one under the other: `wanted` is the height for all of them, `extra` what the panel changes for that, up to most of the screen. */
-export function homeHeight(metrics: Metrics, prefs: Prefs, agents?: AgentsState, editing = false): { wanted: number; extra: number } {
+export function homeHeight(metrics: Metrics, prefs: Prefs, agents?: AgentsState, widgets?: WidgetsState, editing = false): { wanted: number; extra: number } {
   const tabs = homeTabs(prefs), one = contentHeight(metrics, prefs), base = expandedSize(metrics, prefs).height
-  const wanted = tabs.length ? tabs.reduce((sum, tab) => sum + homeBlock(tab, metrics, prefs, agents), (tabs.length - 1) * HOME_GAP + (editing ? homeTray(prefs) : 0)) : one
+  const wanted = tabs.length ? tabs.reduce((sum, tab) => sum + homeBlock(tab, metrics, prefs, agents, editing ? undefined : widgets), (tabs.length - 1) * HOME_GAP + (editing ? homeTray(prefs) : 0)) : one
   return { wanted, extra: Math.min(wanted - one, Math.max(0, (metrics.screen ?? 800) * HOME_MOST - base)) }
 }
 /** What the panel grows over the size chosen for it. */
 export function panelExtra({ metrics, prefs, agents, widgets, editingHome }: { metrics: Metrics; prefs: Prefs; agents: AgentsState; widgets?: WidgetsState; editingHome?: boolean }): number {
   if (agents.pending.length) return 0
-  return widgets?.tab === 'home' ? homeHeight(metrics, prefs, agents, editingHome).extra : extraHeight(agents)
+  return widgets?.tab === 'home' ? homeHeight(metrics, prefs, agents, widgets, editingHome).extra : extraHeight(agents)
 }

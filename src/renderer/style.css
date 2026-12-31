@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+/* A tab of Home that has nothing to show takes one row. */
+@custom-variant compact (@container (max-height: 70px));
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Inter, Ubuntu, Cantarell, sans-serif;
@@ -23,14 +25,16 @@ body.settings {
   --settings-sidebar: light-dark(#eef1f6, #111215);
   --settings-card: light-dark(#fff, #1d1e22);
   --color-white: light-dark(#20242c, #fff);
-  --color-secondary: light-dark(#535b6a, #a9a9ad);
-  --color-tertiary: light-dark(#626c7d, #8b8b90);
+  --color-secondary: light-dark(#4b5362, #b4b4b9);
+  --color-tertiary: light-dark(#586170, #a0a0a6);
   --color-fill: color-mix(in srgb, var(--color-white) 8%, transparent);
   --color-fill-strong: color-mix(in srgb, var(--color-white) 16%, transparent);
   --color-blue: light-dark(#2459ab, #5c9cff);
   --color-yellow: light-dark(#805400, #ffc93d);
   --color-green: light-dark(#187448, #4adb82);
-  --color-red: light-dark(#b52933, #ff615c);
+  --color-red: light-dark(#b52933, #ff807a);
+  --switch-off: light-dark(#767d8a, #6c6e76);
+  --switch-on: light-dark(#187448, #249452);
   background: var(--settings-background);
   color: var(--color-white);
   font-size: 13px;
@@ -39,7 +43,6 @@ body.settings {
 .settings-tab { color: var(--color-secondary); }
 .settings-tab:hover { color: var(--color-white); background: var(--color-fill); }
 .settings-tab[aria-current='page'] { color: light-dark(#224c91, #d4e3ff); background: #5c9cff21; box-shadow: inset 0 0 0 1px #5c9cff2b; }
-.settings [role='switch'][aria-checked='true'] > span { background: contrast-color(var(--color-green)); }
 .settings-swatch::-webkit-color-swatch-wrapper { padding: 0; }
 .settings-swatch::-webkit-color-swatch { border: 1px solid var(--color-fill-strong); border-radius: 4px; }
 @layer base {
@@ -73,6 +76,13 @@ body.settings {
 
 .scroll { overflow-y: auto; scrollbar-width: none; }
 .scroll::-webkit-scrollbar { display: none; }
+/* A row that goes on beyond its ends fades there; one that fits stays whole. */
+@property --before { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --after { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.edges { mask-image: linear-gradient(to right, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); animation: edges linear both; }
+/* On its own: joined to the rule above, the build writes a shorthand that the browser ignores. */
+.scroll.edges { animation-timeline: scroll(self inline); }
+@keyframes edges { from { --before: 0px; --after: 28px; } 15% { --before: 28px; } 85% { --after: 28px; } to { --before: 28px; --after: 0px; } }
 /* The original's springs: `smooth` is critically damped, sampled over 1.5 times its nominal duration. */
 :root { --smooth: linear(0, 0.06 4.2%, 0.186, 0.466, 0.682, 0.821, 0.903, 0.949, 0.973, 0.986, 0.993, 0.997, 0.999, 1); --speed: 1; }
 

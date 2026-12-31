@@ -78,7 +78,8 @@ async function main(): Promise<void> {
     sound('done')
   }
   const resources = app.isPackaged ? process.resourcesPath : join(root, 'build/native')
-  const widgets = new Widgets(hub, folder, resources, ring, () => overlay.collapse(), n => notices.post(n))
+  const widgets = new Widgets(hub, folder, resources, ring, () => overlay.collapse(), n => notices.post(n),
+    { watch: on => system.watch(on), sample: () => system.sample() })
 
   const text = (label: string) => translate(hub.state.prefs.language, label)
   const system = new SystemEvents(join(resources, 'knotch-events'), () => hub.state.prefs, line => {

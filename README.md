@@ -77,7 +77,7 @@ macOS and Windows may warn you or block launch. You can also [build from source]
 
 ## Customize the panel
 
-On **Home**, choose **Customize** to combine up to four tools. Drag a tool to move it or drag its bottom edge to resize it. Choose which tools appear under **Settings → General → Tabs**.
+On **Home**, choose **Customize** to combine up to four tools. Drag a tool to move it or drag its bottom edge to resize it. Choose which tools appear under **Settings → Tabs & notices**.
 
 | Tool | What you can do |
 | --- | --- |
@@ -103,7 +103,7 @@ Knotch remembers its position. Choose **Reset Knotch position** from the menu ba
 
 ### General settings
 
-- **Agents only** — In **Settings → General → Tabs**, pause widgets, system indicators and cloud discovery while keeping local sessions, hooks and approvals. Knotch asks before stopping a terminal command. Your tab choices and timers return when you switch back.
+- **Agents only** — In **Settings → Tabs & notices**, pause widgets, system indicators and cloud discovery while keeping local sessions, hooks and approvals. Knotch asks before stopping a terminal command. Your tab choices and timers return when you switch back.
 - **Open at login** — Enable this in **Settings → General** to start Knotch when you sign in.
 
 ## Connect agents

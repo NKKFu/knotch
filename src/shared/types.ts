@@ -173,7 +173,7 @@ export type HookState = { state: 'missing' | 'notInstalled' | 'installed' | 'out
 export interface Features { activity: boolean; waiting: boolean; approvals: boolean; usage: boolean }
 export interface HookInfo { provider: Provider; file: string; status: HookState; addition: string; note: string; features: Features; about: string }
 
-export type SymbolName = 'agents' | 'sparkles' | 'history' | 'gear' | 'refresh' | 'close' | 'open' | 'check' | 'hand' | 'alert' | 'next' | 'link'
+export type SymbolName = 'sparkles' | 'history' | 'gear' | 'refresh' | 'close' | 'open' | 'check' | 'hand' | 'alert' | 'link'
 /** Images read from this computer. Symbol sizes are relative to the font size. */
 export interface Art { apps: Partial<Record<Provider, string>>; symbols: Partial<Record<string, { width: number; height: number; image: string }>> }
 

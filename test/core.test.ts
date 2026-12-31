@@ -67,6 +67,10 @@ describe('phase and sides', () => {
     expect(shown.map(s => s.id)).toContain('z')
     expect(hidden).toBe(2)
   })
+  it('gives the longer Portuguese words room when several sessions wait', () => {
+    const agents = { ...emptyAgents(), sessions: [session('a', 'waiting'), session('b', 'waiting')] }
+    expect([wingOf(agents), wingOf(agents, true, 'pt-BR'), wingOf({ ...agents, sessions: agents.sessions.slice(1) }, true, 'pt-BR')]).toEqual([67, 92, 62])
+  })
   it('takes no room when every session is idle', () => expect(wingOf({ ...emptyAgents(), sessions: [session('a', 'idle')] })).toBe(0))
   it('reuses an unchanged strip and updates the clock, priority, and unread counts', () => {
     const select = stripSelector(), a = { ...session('a', 'working'), turnStartedAt: 10 }
@@ -118,9 +122,17 @@ describe('preferences', () => {
 
 it('keeps readable tints and adjusts low-contrast text on light and dark notch backgrounds', () => {
   expect(readableTint('#5c9cff', '#000000')).toBe('#5c9cff')
-  expect(readableTint('#ffffff', '#ffffff')).toBe('#757575')
-  expect(readableTint('#000000', '#000000')).toBe('#757575')
-  expect(notchTextColors('#ffffff')).toEqual({ secondary: '#4d4d4d', tertiary: '#767676' })
+  // Also over a button inside a card, a sixth of the way to the color of the text.
+  const channel = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)
+  const light = (hex: string) => [1, 3, 5].reduce((sum, at, i) => sum + channel(Number.parseInt(hex.slice(at, at + 2), 16)) * [0.2126, 0.7152, 0.0722][i]!, 0)
+  const ratio = (a: string, b: string) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+  for (const [background, card] of [['#000000', '#2e2e2e'], ['#ffffff', '#d1d1d1'], ['#193549', '#405768'], ['#f2f2f7', '#c9c9cd']] as const) {
+    const { secondary, tertiary } = notchTextColors(background)
+    for (const color of [secondary, tertiary, readableTint(background, background), readableTint('#ff615c', background)])
+      for (const surface of [background, card]) expect(ratio(color, surface), `${color} on ${surface}`).toBeGreaterThanOrEqual(4.45)
+  }
+  // On a middle gray it gets as close as it can.
+  expect([readableTint('#ffffff', '#777777'), readableTint('#777777', '#777777')]).toEqual(['#ffffff', '#000000'])
 })
 
 it('notices wait in line, and the same key updates in place', () => {

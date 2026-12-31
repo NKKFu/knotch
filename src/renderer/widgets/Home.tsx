@@ -6,7 +6,7 @@ import { homeBlock, homeHeight, homeTray } from '@shared/phase'
 import { HOME_LIMIT, homeRest, homeTabs, TAB_TITLES, type TabId } from '@shared/widgets'
 import { useFlow } from '../parts'
 import { send, useKnotch, useText } from '../state'
-import { act, IconButton, SF, TAB_SYMBOLS } from './Widgets'
+import { IconButton, SF, TAB_SYMBOLS } from './Widgets'
 
 type View = Exclude<TabId, 'home'>
 
@@ -104,12 +104,12 @@ function Tray({ rest, shown }: { rest: TabId[]; shown: View[] }) {
 /** Whole tabs, one under the other, each with the room it has on its own or the one chosen for it. */
 export const Home = memo(function Home({ view, editing }: { view: (id: View) => ReactNode; editing: boolean }) {
   const t = useText()
-  const { over, tray } = useKnotch(useShallow(({ metrics, prefs, agents, floating }) => {
-    const { wanted, extra } = homeHeight(metrics, prefs, agents, editing)
+  const { over, tray } = useKnotch(useShallow(({ metrics, prefs, agents, widgets, floating }) => {
+    const { wanted, extra } = homeHeight(metrics, prefs, agents, widgets, editing)
     return { over: !!floating || wanted > contentHeight(metrics, prefs) + extra + 1, tray: homeTray(prefs) }
   }))
   const saved = useKnotch(useShallow(s => homeTabs(s.prefs))) as View[], rest = useKnotch(useShallow(s => homeRest(s.prefs)))
-  const heights: Partial<Record<View, number>> = useKnotch(useShallow(s => Object.fromEntries(homeTabs(s.prefs).map(id => [id, homeBlock(id, s.metrics, s.prefs, s.agents)])))), connect = useKnotch(s => s.widgets!.calendar.status === 'loading')
+  const heights: Partial<Record<View, number>> = useKnotch(useShallow(s => Object.fromEntries(homeTabs(s.prefs).map(id => [id, homeBlock(id, s.metrics, s.prefs, s.agents, editing ? undefined : s.widgets)]))))
   const { shown, held, grab } = useReorder(saved, heights)
   const list = useFlow<HTMLDivElement>(shown, 0.97, shown.map(id => heights[id]).join()), count = useRef(shown.length)
   useLayoutEffect(() => {
@@ -130,8 +130,7 @@ export const Home = memo(function Home({ view, editing }: { view: (id: View) => 
         className={`relative shrink-0 ${held === id ? 'z-20' : ''}`} style={{ order: i, height: heights[id], marginTop: i ? HOME_GAP : 0 }}>
         {editing && <span className={`tint absolute -inset-x-2 -inset-y-1.5 rounded-[18px] ${held === id ? 'bg-[color-mix(in_srgb,var(--notch-background),var(--color-white)_8%)]' : 'bg-(--notch-background)'}`} />}
         {i > 0 && <span className={`tint absolute inset-x-0 -top-[9px] h-px ${editing ? '' : 'bg-white/10'}`} />}
-        {/* The calendar asks for its permission only in its own tab. */}
-        <div inert={editing} onClick={id === 'calendar' && connect ? () => act({ kind: 'tab', tab: id }) : undefined} className={`fade relative flex h-full flex-col gap-2 ${editing ? 'opacity-30' : id === 'calendar' && connect ? 'cursor-pointer' : ''}`}>{view(id)}</div>
+        <div inert={editing} className={`fade relative flex h-full flex-col gap-2 [container-type:size] ${editing ? 'opacity-30' : ''}`}>{view(id)}</div>
         {editing && <Controls id={id} place={i} shown={shown} held={held === id} />}
       </section> })}
     </div></div>

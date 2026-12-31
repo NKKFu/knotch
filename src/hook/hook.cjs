@@ -40,7 +40,7 @@ function exchange(message, waiting, limit, done) {
 }
 
 // Only the necessary fields get through. Prompts, replies and tool output are left out.
-const ALLOWED = ['session_id', 'cwd', 'hook_event_name', 'tool_name', 'tool_use_id', 'tool_call_id', 'request_id', 'notification_type', 'source', 'reason', 'model', 'agent_id', 'permission_mode',
+const ALLOWED = ['session_id', 'turn_id', 'cwd', 'hook_event_name', 'tool_name', 'tool_use_id', 'tool_call_id', 'request_id', 'notification_type', 'source', 'reason', 'model', 'agent_id', 'permission_mode',
   'conversation_id', 'conversationId', 'rootConversationId', 'workspacePaths', 'workspace_roots', 'hookEventName', 'model_id', 'modelName', 'terminationReason', 'fullyIdle', 'status']
 const USEFUL = ['command', 'cmd', 'CommandLine', 'Path', 'description', 'file_path', 'notebook_path', 'path', 'pattern', 'query', 'url']
 

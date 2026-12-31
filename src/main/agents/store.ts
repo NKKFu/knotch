@@ -1,13 +1,13 @@
 import { translate } from '@shared/locale'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { baseName, elapsed, untilReset, usagePercent } from '@shared/format'
+import { baseName, elapsed, shortWindow, untilReset, usagePercent } from '@shared/format'
 import { isActive } from '@shared/phase'
 import { PROVIDERS, PROVIDER_TITLES, type AgentsState, type AgentSession, type Decision, type HistoryEntry, type Notice, type PermissionRequest, type Provider, type SoundName, type UsageWindow } from '@shared/types'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
 import { LimitAlerts, limitKey } from './limits'
-import { ordered, reduce, type AgentEvent } from './reducer'
+import { CLOUD_HOST, ordered, reduce, type AgentEvent } from './reducer'
 
 export const USAGE_TTL = 5 * 60_000
 export const emptyAgents = (): AgentsState => ({ sessions: [], pending: [], history: [], usage: {}, staleUsage: {}, notes: {}, tools: [], running: [], problem: null, unseen: [], fetchingUsage: false })
@@ -99,7 +99,9 @@ export class AgentStore {
       return false
     }
     const id = `${e.provider}:${e.sessionID}`, known = this.sessions.get(id)
-    if (!known && e.time < (this.endedAt.get(id) ?? 0)) return false
+    if ((known && e.again) || (!known && e.time < (this.endedAt.get(id) ?? 0))) return false
+    // A hook knows more than a list that is no longer read.
+    if (e.kind.type === 'sessionEnded' && e.kind.lost && (!known || known.lastHookAt)) return false
     if (e.kind.type === 'sessionEnded') { this.removed.delete(id); if (!known) this.endedAt.set(id, e.time) }
     const before = known ? undefined : this.removed.get(id)
     if (before && e.kind.type === 'info') this.removed.set(id, reduce(e, before))
@@ -122,11 +124,11 @@ export class AgentStore {
       }
     }
     if (e.kind.type === 'sessionEnded') {
-      this.endedAt.set(id, e.time)
+      if (!e.kind.lost) this.endedAt.set(id, e.time)
       this.sessions.delete(id); this.forget(id); this.dismiss('agent-' + id)
     } else this.sessions.set(id, next)
     // Old log lines update the list but trigger no notice and no history entry.
-    if (next.status !== old.status && Date.now() - e.time < 20000) {
+    if (next.status !== old.status && !e.again && Date.now() - e.time < 20000) {
       this.record(next, old)
       if (willAsk && next.status === 'waiting') this.forget(id)
       else this.transition(next, old)
@@ -305,8 +307,8 @@ export class AgentStore {
       const percent = `${out ? 100 : Math.min(99, usagePercent(window, false))}%`, used = out ? t('Limit reached') : `${percent} ${t('used')}`
       const extra = id !== provider
       this.post({ key: 'limit-' + key, kind: out ? 'error' : 'waiting', title: `${name} · ${used}`, short: used, provider, duration: 7, account: extra ? { name, used: percent } : undefined,
-        // The notch shows the short text beside the icon, so the account goes here.
-        detail: [extra && name, window.group, t(window.label), reset && `${t('resets in')} ${reset}`].filter(Boolean).join(' · ') })
+        // What does not fit is cut at the end, and when it resets matters most.
+        detail: [reset && `${t('resets in')} ${reset}`, window.group, t(window.label === 'Monthly' ? 'Month' : shortWindow(window.label))].filter(Boolean).join(' · ') })
     }
   }
   /** The notices were turned off: the ones in line go too. */
@@ -401,6 +403,11 @@ export class AgentStore {
   private dropRequests(s: AgentSession): void { for (const p of this.requestsFor(s)) this.decide(p.id, 'defer') }
   deferAll(): void { for (const p of this.state.pending) this.decide(p.id, 'defer') }
 
+  /** What runs in the cloud is no longer read. Sessions with hooks go on. */
+  loseCloud(provider: Provider): void {
+    this.applyBatch([...this.sessions.values()].filter(s => s.provider === provider && s.host === CLOUD_HOST && !s.lastHookAt)
+      .map(s => ({ provider, sessionID: s.sessionID, origin: 'passive', time: Date.now(), kind: { type: 'sessionEnded', lost: true } })))
+  }
   sweep(now = Date.now()): void {
     this.pruneHistory(now)
     for (const p of Object.keys(this.failedAt) as Provider[]) if (this.state.staleUsage[p]) this.updateStale(p, now)

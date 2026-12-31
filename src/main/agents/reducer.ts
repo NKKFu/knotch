@@ -2,7 +2,8 @@ import type { AgentSession, AgentStatus, Provider, UsageWindow } from '@shared/t
 import { isActive } from '@shared/phase'
 
 export type EventKind =
-  | { type: 'sessionStarted' | 'turnStarted' | 'thinking' | 'background' | 'toolFinished' | 'turnFinished' | 'interrupted' | 'sessionEnded' }
+  | { type: 'sessionStarted' | 'turnStarted' | 'thinking' | 'background' | 'toolFinished' | 'turnFinished' | 'interrupted' }
+  | { type: 'sessionEnded'; /** It may go on, but can no longer be seen: found again, it comes back. */ lost?: boolean }
   | { type: 'toolStarted'; name: string; summary?: string }
   | { type: 'waiting'; reason?: string }
   | { type: 'failed'; message: string }
@@ -10,8 +11,10 @@ export type EventKind =
   | { type: 'context'; percent: number }
   | { type: 'info'; title?: string; model?: string }
 
+/** The `host` of a conversation that runs in the cloud. */
+export const CLOUD_HOST = 'cloud'
 /** The vocabulary shared by all tools. */
-export interface AgentEvent { provider: Provider; sessionID: string; kind: EventKind; time: number; origin: 'hook' | 'passive'; cwd?: string; pid?: number; host?: string; externalID?: string; turn?: string }
+export interface AgentEvent { provider: Provider; sessionID: string; kind: EventKind; time: number; origin: 'hook' | 'passive'; cwd?: string; pid?: number; host?: string; externalID?: string; turn?: string; /** Nothing new: only brings back a row that is gone. */ again?: boolean }
 
 /** Applies an event to a session. Late events never revert a newer state. */
 export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
@@ -20,7 +23,8 @@ export function reduce(e: AgentEvent, old: AgentSession): AgentSession {
   const s = { ...old }
   if (e.cwd && (!s.cwd || e.kind.type === 'sessionStarted')) s.cwd = e.cwd
   if (e.host) s.host = e.host
-  if (e.pid && (!s.pid || e.origin === 'hook')) s.pid = e.pid
+  // What runs in the cloud belongs to whichever process shows it now.
+  if (e.pid && (!s.pid || e.origin === 'hook' || (e.host === CLOUD_HOST && !s.lastHookAt))) s.pid = e.pid
   if (metadata) {
     if (e.kind.type === 'info') { s.title = e.kind.title || s.title; s.model = e.kind.model || s.model }
     else if (e.kind.type === 'context') s.contextPercent = e.kind.percent

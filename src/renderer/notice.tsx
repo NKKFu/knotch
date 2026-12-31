@@ -18,5 +18,4 @@ export function Level({ notice: n }: { notice: Notice }) {
 }
 /** A level moves within the same notice; other words take the place of the old ones. */
 export const said = (n: Notice) => n.level === undefined ? [n.key, n.title, n.short, n.detail].join('/') : n.key
-/** The title already names the account. */
-export const spoken = (n: Notice) => [n.title, n.account ? n.detail.replace(`${n.account.name} · `, '') : n.detail].filter(Boolean).join(', ')
+export const spoken = (n: Notice) => [n.title, n.detail].filter(Boolean).join(', ')

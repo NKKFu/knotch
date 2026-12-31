@@ -1,9 +1,9 @@
 import { join } from 'node:path'
 import { BrowserWindow, screen, type Display, type MouseInputEvent, type Rectangle } from 'electron'
 import { merge } from './prefs'
-import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, SHADOW, surfaceLayout } from '@shared/geometry'
+import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, leastWidth, SHADOW, surfaceLayout } from '@shared/geometry'
 import { homeTabs, type TabId } from '@shared/widgets'
-import { HOME_MOST, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
+import { HOME_MOST, HOME_ROW, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
 import type { Edge, Prefs, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { Keyboard } from './keyboard'
@@ -34,6 +34,8 @@ export class Overlay {
   private outsideSince = 0
   /** Opened from the keyboard, it only closes after the cursor has been over it. */
   private cursorEntered = false
+  /** Where the cursor was last seen over the panel, and how tall it was then. */
+  private lastInside?: { x: number; y: number; height: number }
   private wasInside = false
   /** Last cursor position outside Knotch: tells which edge it came through. */
   private lastOutside: { dx: number; depth: number } | null = null
@@ -308,6 +310,8 @@ export class Overlay {
     this.endPeek()
     this.refresh()
   }
+  /** Customizing shows every tab in Home at its full height. */
+  private get homeWidgets() { return this.hub.state.editingHome ? undefined : this.hub.state.widgets }
   /** Starts or ends a drag of a border. The cursor is followed from here, as the window resizes under it. */
   resize(edge: Edge | null, block?: TabId): void {
     if (!edge) {
@@ -318,11 +322,12 @@ export class Overlay {
       this.hub.set({ resizing: false })
     } else if (this.expanded) {
       const { metrics, prefs, agents } = this.hub.state, size = expandedSize(metrics, prefs), at = this.cursor()
-      // In Home, the border of the panel is the one of its last tab.
+      // In Home, the border of the panel is the one of its last tab. An empty one, in a single row, has no height to choose.
       const home = this.hub.state.widgets?.tab === 'home' && !agents.pending.length ? homeTabs(prefs) : []
-      const target = edge === 'bottom' ? block ? home.find(t => t === block) : home.at(-1) : undefined
-      if (block && !target) return
-      this.drag = { edge, up: this.layout.up && !block, x: at.x, y: at.y, width: size.width, height: target ? homeBlock(target, metrics, prefs, agents) : size.height - FOOTER, block: target }
+      const heightOf = (tab: TabId) => homeBlock(tab, metrics, prefs, agents, this.homeWidgets)
+      const target = edge === 'bottom' ? home.findLast(t => (!block || t === block) && heightOf(t) > HOME_ROW) : undefined
+      if (!target && (block || (edge === 'bottom' && home.length))) return
+      this.drag = { edge, up: this.layout.up && !block, x: at.x, y: at.y, width: size.width, height: target ? heightOf(target) : size.height - FOOTER, block: target }
       this.hub.set({ resizing: true })
     }
   }
@@ -335,14 +340,14 @@ export class Overlay {
     if (d.block) {
       const { [d.block]: _, ...rest } = old.homeHeights, height = d.height + dy
       // Close to the height it has on its own, it goes back to that one.
-      const { metrics, agents } = this.hub.state, own = homeBlock(d.block, metrics, { ...old, homeHeights: rest }, agents)
+      const { metrics, agents } = this.hub.state, own = homeBlock(d.block, metrics, { ...old, homeHeights: rest }, agents, this.homeWidgets)
       const prefs = merge(old, { homeHeights: Math.abs(height - own) <= 6 ? rest : { ...rest, [d.block]: height } })
       if (prefs.homeHeights[d.block] !== old.homeHeights[d.block]) this.hub.set({ prefs })
       return
     }
     // Centered under the notch: both sides move by the same amount, so the dragged one stays under the cursor.
     const prefs = merge(old, d.edge === 'bottom' ? { expandedHeight: Math.round(d.height + dy) }
-      : { expandedWidth: Math.round(d.width + (d.edge === 'left' ? -2 : 2) * (p.x - d.x)) })
+      : { expandedWidth: Math.max(leastWidth(this.hub.state.metrics, old), Math.round(d.width + (d.edge === 'left' ? -2 : 2) * (p.x - d.x))) })
     if (prefs.expandedWidth !== old.expandedWidth || prefs.expandedHeight !== old.expandedHeight) this.hub.set({ prefs })
   }
   collapse(): void {
@@ -389,12 +394,14 @@ export class Overlay {
   private tick(): void {
     if (this.sleeping || this.window.isDestroyed()) return
     const point = this.cursor(), moved = this.lastPoint?.x !== point.x || this.lastPoint.y !== point.y
-    const near = this.sample(point)
+    let near = this.sample(point)
     const timing = this.outsideSince || (this.hovering && !this.expanded && this.hub.state.prefs.trigger === 'hover')
     // Back off fully only after this window has actually received pass-through moves. Without them,
     // a cursor that rests this far away is still seen moving well before it could arrive.
     // The room that Home may need below the panel is as far as anywhere else.
     const far = point.y - this.bounds.y > expandedSize(this.hub.state.metrics, this.hub.state.prefs).height + 70 + SHADOW || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
+    // Kept open, the panel has nothing to decide while the cursor is elsewhere.
+    if (far && this.hub.state.pinned && !this.interactive && !this.grab && !this.drag) near = false
     const distant = !near && !timing && far && !this.hub.state.peeking, away = this.forwarded && distant
     if (distant && !moved) this.quietTicks++
     else this.quietTicks = 0
@@ -473,7 +480,9 @@ export class Overlay {
     if (!inside) this.lastOutside = { dx, depth }
 
     if (open) {
-      if (isInside(this.layout.shape, dx, depth, 8)) { this.cursorEntered = true; this.outsideSince = 0 }
+      if (isInside(this.layout.shape, dx, depth, 8)) { this.cursorEntered = true; this.outsideSince = 0; this.lastInside = { ...p, height: this.layout.shape.height } }
+      // It was the panel that left: a tab in Home became empty under a resting cursor.
+      else if (this.lastInside && this.lastInside.height > this.layout.shape.height && Math.hypot(p.x - this.lastInside.x, p.y - this.lastInside.y) < 16) this.outsideSince = 0
       else if (this.cursorEntered && !s.pinned && !s.editingHome) {
         if (!this.outsideSince) this.outsideSince = now
         if (now - this.outsideSince >= s.prefs.collapseDelay * 1000) { this.outsideSince = 0; this.collapse() }

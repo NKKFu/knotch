@@ -1,9 +1,9 @@
-import { memo, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { memo, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AppWindow, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, AudioLines, Battery, CalendarDays, CheckCircle2, Circle, ClipboardList, Eye, Folder, Gauge, Globe, HardDrive, House, Inbox, LayoutGrid, Link2, Lock, Menu, Music2, Pause, Play, Plus, Radio, RotateCcw, Search, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Square, SquareTerminal as TerminalIcon, Star, Text, Timer, Trash2, TriangleAlert, Video, Wand2, X } from 'lucide-react'
-import { clock } from '@shared/format'
-import { notchBackground, readableTint } from '@shared/tint'
+import { clock, dateFormat, zoneOffset } from '@shared/format'
+import { notchBackground, readableTint, TINT } from '@shared/tint'
 import { mainSource, type Count, type MediaSource, type ShelfFile, type SystemSample, type TabId, type WidgetAction } from '@shared/widgets'
-import { Cross, LINGER, Segments, Swap, useFlow } from '../parts'
+import { Cross, LINGER, Pill as Button, RoundButton, Segments, Swap, useConfirm, useFlow } from '../parts'
 import { send, useKnotch, useNow, useText } from '../state'
 
 export const act = (action: WidgetAction) => send({ type: 'widget', action })
@@ -24,22 +24,23 @@ export function SF({ name, size, className = '' }: { name: string; size: number;
 }
 export const TAB_SYMBOLS: Record<TabId, string> = { home: 'house', agents: 'sparkles', music: 'music.note', system: 'gauge.with.dots.needle.50percent', files: 'tray', calendar: 'calendar', time: 'timer', clipboard: 'doc.on.clipboard', shortcuts: 'square.grid.2x2', terminal: 'terminal' }
 
-export function IconButton({ symbol, label, size = 13, onClick, tint = '', filled, disabled }: { symbol: string; label: string; size?: number; onClick: () => void; tint?: string; filled?: boolean; disabled?: boolean }) {
-  const t = useText()
-  return <button type="button" aria-label={t(label)} title={t(label)} disabled={disabled} onClick={e => { e.stopPropagation(); onClick() }} style={{ width: size * 2.1, height: size * 2.1 }}
-    className={`press grid shrink-0 place-items-center rounded-full hover:bg-white/16 disabled:opacity-30 ${filled ? 'bg-white/9' : ''} ${tint}`}><Cross id={symbol} className="pop grid place-items-center"><SF name={symbol} size={size} /></Cross></button>
+export function IconButton({ symbol, size = 13, ...rest }: { symbol: string; label: string; size?: number; onClick: () => void; tint?: string; filled?: boolean; disabled?: boolean }) {
+  return <RoundButton size={size} {...rest}><Cross id={symbol} className="pop grid place-items-center"><SF name={symbol} size={size} /></Cross></RoundButton>
 }
-export function Pill({ children, onClick, symbol, look = 'bg-white/10 hover:bg-white/18' }: { children: string; onClick: () => void; symbol?: string; look?: string }) {
+/** `brief`: in a narrow panel, only its symbol stays. */
+export function Pill({ children, onClick, symbol, look, brief }: { children: string; onClick: () => void; symbol?: string; look?: string; brief?: boolean }) {
   const t = useText()
-  return <button type="button" onClick={onClick} className={`press flex h-[25px] shrink-0 items-center gap-[5px] rounded-full px-[11px] text-[11.5px] font-semibold whitespace-nowrap ${look}`}>{symbol && <SF name={symbol} size={10} />}{t(children)}</button>
+  return <Button onClick={onClick} look={look} label={brief ? children : undefined}>{symbol && <SF name={symbol} size={10} />}<span className={brief ? '@max-[500px]:hidden' : ''}>{t(children)}</span></Button>
 }
 function Hint({ symbol, title, note, children }: { symbol: string; title: string; note?: string; children?: ReactNode }) {
   const t = useText()
-  return <div className="fade flex min-h-0 flex-1 flex-col items-center justify-center gap-[5px] text-center">
+  return <div className="fade flex min-h-0 flex-1 flex-col items-center justify-center gap-[5px] text-center compact:flex-row compact:gap-3 compact:rounded-xl compact:bg-white/6 compact:px-3.5 compact:text-left">
     <SF name={symbol} size={22} className="text-tertiary" />
-    <strong className="text-[13px] font-semibold">{t(title)}</strong>
-    {note && <span className="max-w-[380px] text-[11.5px] text-secondary">{t(note)}</span>}
-    {children && <div className="mt-[9px] flex gap-1.5">{children}</div>}
+    <div className="flex min-w-0 flex-col items-center gap-[5px] compact:flex-1 compact:items-stretch compact:gap-0">
+      <strong className="text-[13px] font-semibold">{t(title)}</strong>
+      {note && <span className="max-w-[380px] text-[11.5px] text-secondary compact:max-w-none compact:truncate">{t(note)}</span>}
+    </div>
+    {children && <div className="mt-[9px] flex flex-wrap justify-center gap-1.5 compact:mt-0 compact:shrink-0">{children}</div>}
   </div>
 }
 
@@ -78,7 +79,7 @@ function Sources({ sources, chosen, choose }: { sources: MediaSource[]; chosen: 
         <div key={s.id} data-flow={s.id} className={`tint flex h-[42px] shrink-0 items-center rounded-xl pr-1 ${s.id === chosen ? 'bg-white/12' : 'hover:bg-white/6'}`}>
           <button type="button" aria-pressed={s.id === chosen} title={[s.title, s.app].filter(Boolean).join(' · ')} onClick={() => choose(s.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left">
             {s.icon ? <img src={s.icon} alt="" draggable={false} className="size-[24px] shrink-0" /> : <span className="grid size-[24px] shrink-0 place-items-center text-secondary"><SF name="music.note" size={14} /></span>}
-            <span className="min-w-0 flex-1"><span className={`tint block truncate text-[12px] font-medium ${s.playing ? '' : 'text-secondary'}`}>{s.title}</span><span className="block truncate text-[10.5px] text-tertiary">{s.elected ? `${s.app} · ${t('Media keys')}` : s.app}</span></span>
+            <span className="min-w-0 flex-1"><span className={`tint block truncate text-[12px] font-medium ${s.playing ? '' : 'text-secondary'}`}>{s.title}</span><span className="block truncate text-[11px] text-tertiary">{s.elected ? `${s.app} · ${t('Media keys')}` : s.app}</span></span>
           </button>
           {s.control ? <IconButton symbol={s.playing ? 'pause.fill' : 'play.fill'} label="Play or pause" size={12} onClick={() => act({ kind: 'media', command: 'toggle', id: s.id })} />
             : <IconButton symbol="arrow.up.right" label="Open the app" size={11} onClick={() => act({ kind: 'media.open', id: s.id })} />}
@@ -113,7 +114,7 @@ const Music = memo(function Music() {
           <input type="range" aria-label={t('Progress')} min={0} max={track.duration || 1} step="any" value={track.duration ? position : 0} disabled={!(track.duration > 1) || !track.control || track.panelOnly}
             onChange={e => setDragging(Number(e.target.value))} onPointerUp={() => { if (dragging !== null) { choose(track.id); act({ kind: 'media.seek', seconds: dragging, id: track.id }) } setDragging(null) }}
             className="scrubber block w-full" style={{ '--fill': `${track.duration ? position / track.duration * 100 : 0}%`, '--accent': accent } as React.CSSProperties} />
-          <div className="flex justify-between text-[10.5px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
+          <div className="flex justify-between text-[11px] font-medium text-tertiary tabular-nums"><span>{clock(position)}</span><span>{track.duration > 1 ? `-${clock(track.duration - position)}` : t('Live')}</span></div>
         </div>
         <div className="flex h-[46px] items-center justify-center gap-[18px]">
           {track.control ? <>
@@ -142,11 +143,11 @@ function record(s: SystemSample | null) {
   for (const [k, v] of Object.entries(values) as [Series, number | undefined][]) if (v !== undefined) history[k] = [...history[k], v].slice(-40)
 }
 function Sparkline({ values, tint, ceiling }: { values: number[]; tint: string; ceiling?: number }) {
+  const id = useId()
   if (values.length < 2) return null
   const top = Math.max(ceiling ?? Math.max(...values) * 1.15, 0.0001), step = 100 / 39, start = 100 - step * (values.length - 1)
   const points = values.map((v, i) => [start + i * step, 98 - 96 * Math.min(1, Math.max(0, v / top))] as const)
   const line = points.map(([x, y], i) => { if (!i) return `M${x} ${y}`; const [px, py] = points[i - 1]!, mid = (px + x) / 2; return `C${mid} ${py} ${mid} ${y} ${x} ${y}` }).join(' ')
-  const id = `spark${tint.slice(1)}`
   return <svg aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" className="block size-full">
     <linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={tint} stopOpacity="0.32" /><stop offset="1" stopColor={tint} stopOpacity="0" /></linearGradient>
     <path d={`${line} L100 100 L${points[0]![0]} 100 Z`} fill={`url(#${id})`} />
@@ -186,14 +187,14 @@ const System = memo(function System() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex min-h-0 flex-1 gap-2">
-        <Chart title="CPU" value={percent(s.cpu)} values={history.cpu} tint="#5c9cff" detail={s.temperature ? `${Math.round(s.temperature)} °C` : undefined} />
-        <Chart title="GPU" value={percent(s.gpu)} values={history.gpu} tint="#b37aff" />
-        <Chart title="Memory" value={percent(s.memoryUsed / s.memoryTotal)} values={history.memory} tint="#4adb82" detail={`${Math.round(s.memoryUsed / 2 ** 30)} ${t('of')} ${Math.round(s.memoryTotal / 2 ** 30)} GB`} />
+        <Chart title="CPU" value={percent(s.cpu)} values={history.cpu} tint={TINT.blue} detail={s.temperature ? `${Math.round(s.temperature)} °C` : undefined} />
+        <Chart title="GPU" value={percent(s.gpu)} values={history.gpu} tint={TINT.purple} />
+        <Chart title="Memory" value={percent(s.memoryUsed / s.memoryTotal)} values={history.memory} tint={TINT.green} detail={`${Math.round(s.memoryUsed / 2 ** 30)} ${t('of')} ${Math.round(s.memoryTotal / 2 ** 30)} GB`} />
       </div>
       <div className="flex h-[58px] shrink-0 gap-2">
         <div className="flex min-w-0 flex-1 gap-3 rounded-xl bg-fill px-3">
-          <Traffic symbol="arrow.down" value={s.download} values={history.down} tint="#5c9cff" />
-          <Traffic symbol="arrow.up" value={s.upload} values={history.up} tint="#ff9e45" />
+          <Traffic symbol="arrow.down" value={s.download} values={history.down} tint={TINT.blue} />
+          <Traffic symbol="arrow.up" value={s.upload} values={history.up} tint={TINT.orange} />
         </div>
         {b && <Info symbol={batterySymbol} value={percent(b.level)} detail={batteryDetail} tint={b.plugged ? 'text-green' : b.level < 0.2 ? 'text-red' : ''} />}
         {s.diskFree !== undefined && <Info symbol="internaldrive" value={size(s.diskFree)} detail={t('free on disk')} />}
@@ -225,13 +226,13 @@ const Files = memo(function Files() {
       </div>
     </div>
   ) : <>
-    <div className="flex shrink-0 items-center gap-1.5">
-      <span className="flex-1 text-[12px] font-semibold text-secondary">{chosen.length ? `${chosen.length} ${t('selected')}` : `${files.length} ${t(files.length === 1 ? 'file' : 'files')}`}</span>
-      {mac && <><Pill symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
-      <Pill symbol="eye" onClick={() => act({ kind: 'files.quicklook', paths: targets })}>Quick Look</Pill></>}
-      <Pill symbol="link" onClick={() => act({ kind: 'files.copy', paths: targets })}>Copy paths</Pill>
+    <div className="@container shrink-0"><div className="flex items-center gap-1.5">
+      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-secondary">{chosen.length ? `${chosen.length} ${t('selected')}` : `${files.length} ${t(files.length === 1 ? 'file' : 'files')}`}</span>
+      {mac && <><Pill brief symbol="dot.radiowaves.left.and.right" onClick={() => act({ kind: 'files.airdrop', paths: targets })}>AirDrop</Pill>
+      <Pill brief symbol="eye" onClick={() => act({ kind: 'files.quicklook', paths: targets })}>Quick Look</Pill></>}
+      <Pill brief symbol="link" onClick={() => act({ kind: 'files.copy', paths: targets })}>Copy paths</Pill>
       <Pill symbol="xmark" onClick={() => act(chosen.length ? { kind: 'files.discard', paths: chosen } : { kind: 'files.clear' })}>{chosen.length ? 'Remove' : 'Clear'}</Pill>
-    </div>
+    </div></div>
     <div ref={cells} className="relative flex min-h-0 flex-1 items-start gap-2 overflow-x-auto [scrollbar-width:none]">
       {files.map(f => <Cell key={f.path} file={f} on={chosen.includes(f.path)} toggle={() => setPicked(chosen.includes(f.path) ? chosen.filter(p => p !== f.path) : [...chosen, f.path])} />)}
     </div>
@@ -255,13 +256,15 @@ const eventKey = (e: { start: number; end: number; title: string }) => `${e.star
 const Calendar = memo(function Calendar() {
   const calendar = useKnotch(s => s.widgets!.calendar), language = useKnotch(s => s.prefs.language), t = useText(), now = useNow(30000)
   const list = useFlow<HTMLDivElement>([...calendar.events.map(e => eventKey(e)), ...calendar.reminders.map(r => r.id)], 0.96)
-  if (calendar.status === 'loading') return <Hint symbol="calendar" title="Connect your calendar" note="Knotch reads events straight from the Calendar app, on this Mac." />
-  if (calendar.status === 'denied') return <Hint symbol="calendar" title="No access to the calendar" note="Allow it in System Settings, under Privacy & Security." />
+  if (calendar.status === 'loading') return <Hint symbol="calendar" title="Loading calendar…" />
+  // Only its own tab asks for the permission.
+  if (calendar.status === 'prompt') return <Hint symbol="calendar" title="Connect your calendar" note="Knotch reads events straight from the Calendar app, on this Mac."><Pill onClick={() => act({ kind: 'tab', tab: 'calendar' })}>Connect</Pill></Hint>
+  if (calendar.status === 'denied') return <Hint symbol="calendar" title="No access to the calendar" note="Allow it in System Settings, under Privacy & Security."><Pill onClick={() => send({ type: 'permission', pane: 'Calendars' })}>Open System Settings</Pill></Hint>
   if (calendar.status === 'unavailable') return <Hint symbol="calendar" title="Calendar unavailable" />
-  const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(language, o)
+  const part = (o: Intl.DateTimeFormatOptions) => dateFormat(language, o)
   const time = part({ timeStyle: 'short' }), today = new Date(now).toDateString()
   return <div className="flex min-h-0 flex-1 items-start gap-4">
-    <div className="w-[104px] shrink-0">
+    <div className="w-[104px] shrink-0 compact:hidden">
       <span className="block text-[12px] font-semibold text-accent">{part({ weekday: 'long' }).format(now)}</span>
       <strong className="block text-[40px] leading-[1.15] font-semibold tabular-nums">{new Date(now).getDate()}</strong>
       <span className="block text-[12px] text-secondary">{part({ month: 'long' }).format(now)}</span>
@@ -273,7 +276,7 @@ const Calendar = memo(function Calendar() {
             <span className="h-7 w-[3px] rounded-full" style={{ background: e.color }} />
             <span className="min-w-0 flex-1"><strong className="block truncate text-[12.5px] font-semibold">{e.title}</strong><span className="block truncate text-[11px] text-secondary tabular-nums">
               {new Date(e.start).toDateString() === today || e.start < now ? '' : `${part({ weekday: 'short', day: 'numeric' }).format(e.start)}, `}{e.allDay ? t('all day') : `${time.format(e.start)} – ${time.format(e.end)}`}</span></span>
-            {e.link && <Pill symbol="video.fill" look={e.start - now < 600000 ? 'bg-blue text-[color:contrast-color(var(--color-blue))]' : 'bg-white/10 text-blue hover:bg-white/18'} onClick={() => act({ kind: 'calendar.join', index: i })}>Join</Pill>}
+            {e.link && <Pill symbol="video.fill" look={e.start - now < 600000 ? 'bg-blue text-[color:contrast-color(var(--color-blue))]' : 'bg-white/10 text-blue hover:bg-blue hover:text-[color:contrast-color(var(--color-blue))]'} onClick={() => act({ kind: 'calendar.join', index: i })}>Join</Pill>}
           </div>
         ))}
         {calendar.reminders.map(r => (
@@ -343,13 +346,13 @@ function PomodoroView() {
 }
 function ClocksView() {
   const zones = useKnotch(s => s.prefs.timeZones), language = useKnotch(s => s.prefs.language), now = useNow(5000), t = useText()
-  const at = (zone?: string) => { const d = new Date(new Date(now).toLocaleString('en-US', { timeZone: zone })); return d.getTime() }
+  const here = -new Date(now).getTimezoneOffset()
   return <div className="flex size-full gap-2 py-3.5">
     {zones.slice(0, 5).map(zone => {
-      const minutes = Math.round((at(zone) - at()) / 60000), h = Math.floor(Math.abs(minutes) / 60), m = Math.abs(minutes) % 60
+      const minutes = zoneOffset(now, zone) - here, h = Math.floor(Math.abs(minutes) / 60), m = Math.abs(minutes) % 60
       return <div key={zone} className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl bg-fill px-1.5">
         <span className="max-w-full truncate text-[11.5px] font-medium text-secondary">{zone.split('/').pop()!.replace(/_/g, ' ')}</span>
-        <strong className="text-[22px] font-semibold whitespace-nowrap tabular-nums">{new Intl.DateTimeFormat(language, { timeStyle: 'short', timeZone: zone }).format(now)}</strong>
+        <strong className="text-[22px] font-semibold whitespace-nowrap tabular-nums">{dateFormat(language, { timeStyle: 'short', timeZone: zone }).format(now)}</strong>
         <span className="text-[11px] text-tertiary">{minutes ? `${minutes > 0 ? '+' : '−'}${h}h${m ? String(m).padStart(2, '0') : ''}` : t('same time')}</span>
       </div>
     })}
@@ -378,7 +381,7 @@ function Field(props: ComponentProps<'input'>) {
 // MARK: Clipboard
 
 const Clipboard = memo(function Clipboard() {
-  const clips = useKnotch(s => s.widgets!.clips), t = useText()
+  const clips = useKnotch(s => s.widgets!.clips), t = useText(), clear = useConfirm(() => act({ kind: 'clips.clear' }))
   const [query, setQuery] = useState(''), [only, setOnly] = useState(false), [shown, setShown] = useState(20)
   const needle = query.toLocaleLowerCase()
   const results = clips.filter(c => (!only || c.favorite) && (!needle || c.text.toLocaleLowerCase().includes(needle)))
@@ -390,7 +393,8 @@ const Clipboard = memo(function Clipboard() {
         <Field value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search history')} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
       </label>
       <IconButton symbol={only ? 'star.fill' : 'star'} label="Favorites only" size={12} tint={only ? 'text-yellow' : 'text-secondary'} onClick={() => setOnly(!only)} />
-      <IconButton symbol="trash" label="Clear history (keeps favorites)" size={12} tint="text-secondary" onClick={() => act({ kind: 'clips.clear' })} />
+      {clear.asking ? <Button kind="deny" disabled={!clear.ready} onClick={clear.press}>Clear?</Button>
+        : <IconButton symbol="trash" label="Clear history (keeps favorites)" size={12} tint="text-secondary" disabled={!clips.some(c => !c.favorite)} onClick={clear.press} />}
     </div>
     {!results.length ? <Hint symbol="doc.on.clipboard" title={needle ? 'No results' : 'Nothing copied yet'} note={needle ? 'Try another word.' : 'What you copy shows up here. Passwords marked as confidential are ignored.'} />
       : <div ref={list} className="scroll relative flex min-h-0 flex-1 flex-col gap-[3px]" onScroll={e => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 40 && shown < results.length) setShown(shown + 20) }}>

@@ -3,14 +3,15 @@ import { useShallow } from 'zustand/react/shallow'
 import { createRoot } from 'react-dom/client'
 import { defaults } from '@shared/defaults'
 import { acceleratorOf, HOTKEYS } from '@shared/hotkey'
-import { Bot, Check, ChevronDown, Download, LogOut, Minus, Palette, SlidersHorizontal } from 'lucide-react'
+import { Bot, Check, ChevronDown, Download, Keyboard, LayoutGrid, LogOut, Minus, Palette, SlidersHorizontal } from 'lucide-react'
 import { ACCOUNT_PROVIDERS, type Account, type AccountAction, type AccountProvider, PROVIDER_TITLES, PROVIDERS, type DisplayInfo, type HookInfo, type Prefs, INDICATORS } from '@shared/types'
+import { leastWidth } from '@shared/geometry'
 import { TAB_TITLES, tabsFor, type TabId } from '@shared/widgets'
 import './style.css'
-import { Pill, ProviderIcon, Switch } from './parts'
+import { Pill, ProviderIcon, Switch, useConfirm } from './parts'
 import { connect, send, useKnotch, useText } from './state'
 
-const PANES = { general: { title: 'General', icon: SlidersHorizontal, view: General }, agents: { title: 'AI agents', icon: Bot, view: Agents }, motion: { title: 'Appearance', icon: Palette, view: Appearance }, updates: { title: 'Updates', icon: Download, view: Updates } }
+const PANES = { general: { title: 'General', icon: SlidersHorizontal, view: General }, tabs: { title: 'Tabs & notices', icon: LayoutGrid, view: TabsAndNotices }, agents: { title: 'AI agents', icon: Bot, view: Agents }, motion: { title: 'Appearance', icon: Palette, view: Appearance }, shortcuts: { title: 'Keyboard', icon: Keyboard, view: Hotkeys }, updates: { title: 'Updates', icon: Download, view: Updates } }
 type Pane = keyof typeof PANES
 const paneFrom = (name: string): Pane => (Object.hasOwn(PANES, name) ? (name as Pane) : 'general')
 
@@ -99,7 +100,7 @@ function Indicators() {
 }
 function Range({ k, label, min, max, step, show }: { k: Keys<number>; label: string; min: number; max: number; step: number; show: (v: number) => string }) {
   const t = useText()
-  const value = useKnotch(s => s.prefs[k])
+  const value = Math.max(min, useKnotch(s => s.prefs[k]))
   return <Item label={label}><input type="range" aria-label={t(label)} aria-valuetext={show(value)} min={min} max={max} step={step} value={value} onChange={e => void save({ [k]: Number(e.target.value) })} className="w-36 min-w-16 accent-blue" /><span className="min-w-14 shrink-0 rounded-md bg-white/6 px-1.5 py-1 text-center text-[11px] text-secondary tabular-nums">{show(value)}</span></Item>
 }
 function Select({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
@@ -134,29 +135,43 @@ function General() {
         {platform === 'darwin' && <Choice k="inFullscreen" label="Over full-screen apps" options={[['show', 'Keep Knotch'], ['hide', 'Hide Knotch']]} />}
         <Toggle k="activityBelow" label="Show activity under the notch" note="Keeps the menu bar free." />
       </Group>
-      <Tabs />
-      <Indicators />
-      <Group title="Opening" keys={['trigger', 'hoverMargin', 'hoverDelay', 'collapseDelay', ...HOTKEYS]}>
+      <Group title="Opening" keys={['trigger', 'hoverMargin', 'hoverDelay', 'collapseDelay']}>
         <Choice k="trigger" label="Open with" options={[['hover', 'Hover'], ['click', 'Click'], ['swipe', 'Swipe down only']]} />
         <Range k="hoverMargin" label="Cursor margin" min={0} max={24} step={2} show={v => `${v} pt`} />
         <Range k="hoverDelay" label="Delay before opening" min={0} max={1} step={0.02} show={v => `${Math.round(v * 1000)} ms`} />
         <Range k="collapseDelay" label="Delay before closing" min={0} max={2} step={0.05} show={v => `${Math.round(v * 1000)} ms`} />
-        <Hotkey k="hotkey" label="Open or close Knotch" />
-        <Hotkey k="hotkeyWaiting" label="Go to the agent waiting for an answer" />
-        <Hotkey k="hotkeyAgents" label="Open Agents" />
-        {platform === 'darwin' && <Hotkey k="hotkeyPlayPause" label="Play or pause" />}
-        <Hotkey k="hotkeyClipboard" label="Open Clipboard" />
-        <Hotkey k="hotkeyFiles" label="Open Files" />
       </Group>
-      {platform === 'darwin' && <Group title="Music and calendar" keys={['musicCompact', 'musicTrackPeek', 'reminders', 'meetingNotice']}>
+      {platform === 'darwin' && <Permissions />}
+      <Group><Diagnostics /><RestoreAll /></Group>
+    </>
+  )
+}
+function TabsAndNotices() {
+  const mac = useKnotch(s => s.platform === 'darwin')
+  return (
+    <>
+      <Tabs />
+      {mac && <Group title="Music and calendar" keys={['musicCompact', 'musicTrackPeek', 'reminders', 'meetingNotice']}>
         <Toggle k="musicCompact" label="Show the music beside the notch" />
         <Toggle k="musicTrackPeek" label="Announce tracks, play and pause" />
         <Toggle k="reminders" label="Show reminders in the Calendar tab" />
         <Toggle k="meetingNotice" label="Warn five minutes before a meeting" />
       </Group>}
-      {platform === 'darwin' && <Permissions />}
-      <Group><Diagnostics /><RestoreAll /></Group>
+      <Indicators />
     </>
+  )
+}
+function Hotkeys() {
+  const mac = useKnotch(s => s.platform === 'darwin')
+  return (
+    <Group title="Keyboard shortcuts" keys={[...HOTKEYS]}>
+      <Hotkey k="hotkey" label="Open or close Knotch" />
+      <Hotkey k="hotkeyWaiting" label="Go to the agent waiting for an answer" />
+      <Hotkey k="hotkeyAgents" label="Open Agents" />
+      {mac && <Hotkey k="hotkeyPlayPause" label="Play or pause" />}
+      <Hotkey k="hotkeyClipboard" label="Open Clipboard" />
+      <Hotkey k="hotkeyFiles" label="Open Files" />
+    </Group>
   )
 }
 function Permissions() {
@@ -232,10 +247,17 @@ function Agents() {
       </Group>
       <Group title="History" keys={['agentHistoryDays']}>
         <Range k="agentHistoryDays" label="Keep for" min={1} max={90} step={1} show={v => `${v} ${t(v === 1 ? 'day' : 'days')}`} />
-        <Item label={entries === 1 ? '1 finished task' : `${entries} ${t('finished tasks')}`}><Pill disabled={!entries} onClick={() => send({ type: 'clearHistory' })}>Clear</Pill></Item>
+        <ClearHistory entries={entries} />
       </Group>
     </>
   )
+}
+function ClearHistory({ entries }: { entries: number }) {
+  const t = useText(), { asking, ready, press, cancel } = useConfirm(() => send({ type: 'clearHistory' }))
+  return <Item label={asking ? 'Clear the finished tasks?' : entries === 1 ? '1 finished task' : `${entries} ${t('finished tasks')}`}>
+    {asking && <Pill onClick={cancel}>Cancel</Pill>}
+    <Pill kind={asking ? 'deny' : 'plain'} disabled={asking ? !ready : !entries} onClick={press}>{asking ? 'Clear' : 'Clear…'}</Pill>
+  </Item>
 }
 function Subscriptions({ enabled }: { enabled: boolean }) {
   const t = useText(), providers = useKnotch(s => s.prefs.agentProviders)
@@ -386,7 +408,7 @@ function ColorPicker({ k, label, disabled }: { k: 'notchColor' | 'openNotchColor
 }
 function Appearance() {
   const { openNotchColor, notchColor, separateNotchColors } = useKnotch(useShallow(s => ({ openNotchColor: s.prefs.openNotchColor, notchColor: s.prefs.notchColor, separateNotchColors: s.prefs.separateNotchColors })))
-  const t = useText(), different = 'Use a different color when open'
+  const t = useText(), different = 'Use a different color when open', narrowest = useKnotch(s => Math.max(480, Math.ceil(leastWidth(s.metrics, s.prefs) / 10) * 10))
   const toggleColors = (on: boolean) => void save(on && openNotchColor === null
     ? { separateNotchColors: true, openNotchColor: notchColor }
     : { separateNotchColors: on })
@@ -400,7 +422,7 @@ function Appearance() {
         <Toggle k="artworkTint" label="Music takes its color from the cover" />
       </Group>
       <Group title="Panel size and shape" keys={['expandedWidth', 'expandedHeight', 'cornerRadius', 'topRadius']}>
-        <Range k="expandedWidth" label="Width" min={480} max={1000} step={10} show={v => `${v} pt`} />
+        <Range k="expandedWidth" label="Width" min={narrowest} max={1000} step={10} show={v => `${v} pt`} />
         <Range k="expandedHeight" label="Height" min={200} max={480} step={4} show={v => `${v} pt`} />
         <Range k="cornerRadius" label="Corner radius" min={10} max={40} step={1} show={v => `${v} pt`} />
         <Range k="topRadius" label="Top curve" min={0} max={20} step={1} show={v => `${v} pt`} />

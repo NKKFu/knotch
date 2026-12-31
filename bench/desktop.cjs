@@ -116,6 +116,10 @@ if (!process.versions.electron) {
     const evaluate = js => settings.webContents.executeJavaScript(js)
     const has = text => evaluate('document.body.innerText.includes(' + JSON.stringify(text) + ')')
     await until(() => has('Language'))
+    const pane = n => evaluate(`document.querySelectorAll('nav button')[${n}].click()`)
+    const [GENERAL, TABS, AGENTS, APPEARANCE, , UPDATES] = [0, 1, 2, 3, 4, 5]
+    await pane(TABS)
+    await until(() => has('Agents only'))
     const toggleOnly = () => evaluate(`document.querySelector('button[aria-label="Agents only"]').click()`)
     await toggleOnly()
     await request({ ctl: ['expand'] })
@@ -124,7 +128,7 @@ if (!process.versions.electron) {
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 7"))
     assert.equal(await inspect("window.knotch.accounts({kind:'list'}).then(() => true, () => false)"), false)
     await request({ ctl: ['collapse'] })
-    await evaluate("document.querySelectorAll('nav button')[2].click()")
+    await pane(APPEARANCE)
     const pickColor = (label, color) => evaluate(`{
       const picker = document.querySelector('input[aria-label="${label}"]')
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(picker, '${color}')
@@ -212,19 +216,19 @@ if (!process.versions.electron) {
     assert.deepEqual(await appearanceLayout(), originalLayout)
     console.log('Verified live system theme changes, retained open color, transitions, restoring defaults and stable Appearance layout')
     await evaluate("window.knotch.setPrefs({agentUsage:true,agentProviders:['codex','claude','cursor']})")
-    await evaluate("document.querySelectorAll('nav button')[1].click()")
+    await pane(AGENTS)
     await until(() => has('Additional accounts'))
     await evaluate("const provider=document.querySelector('select[aria-label=Provider]'); provider.value='cursor'; provider.dispatchEvent(new Event('change',{bubbles:true}))")
     await until(() => evaluate("!!document.querySelector('input[type=password]')"))
     assert.equal(await cursor(evaluate, 'input[type="password"]'), 'text')
     await capture(settings, 'accounts')
     await evaluate("window.knotch.setPrefs({agentUsage:false,agentProviders:['codex','claude']})")
-    await evaluate("document.querySelectorAll('nav button')[0].click()")
+    await pane(GENERAL)
     await until(() => has('Language'))
     console.log('Verified Agents only, tab restoration, subscription controls and account IPC isolation')
     await evaluate("const picker=document.querySelector('select[aria-label=Language]'); picker.value='pt-BR'; picker.dispatchEvent(new Event('change', { bubbles: true }))")
     await until(() => has('Idioma'))
-    await evaluate("document.querySelectorAll('nav button')[3].click()")
+    await pane(UPDATES)
     await until(() => has('Buscar atualizações'))
     // Exercise the real IPC and update logic without a network dependency.
     const original = global.fetch
@@ -261,8 +265,8 @@ if (!process.versions.electron) {
       for (const [mode, background] of [['light', '#ffffff'], ['dark', '#000000']]) {
         nativeTheme.themeSource = mode
         await evaluate(`window.knotch.setPrefs({ notchColor: '${background}' })`)
-        for (const [index, name] of ['General', 'Agents', 'Appearance', 'Updates'].entries()) {
-          await evaluate(`document.querySelectorAll('nav button')[${index}].click()`)
+        for (const [index, name] of ['General', 'Tabs', 'Agents', 'Appearance', 'Keyboard', 'Updates'].entries()) {
+          await pane(index)
           await capture(settings, `review-settings-${mode}-${name.toLowerCase()}`)
         }
         await request({ ctl: ['collapse'] })

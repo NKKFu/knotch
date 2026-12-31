@@ -15,6 +15,9 @@ vi.mock('electron', () => ({
   nativeImage: { createThumbnailFromPath: async () => { throw new Error('None') } }, shell: {}
 }))
 
+const board = vi.hoisted(() => ({ changes: 0, secret: false, missing: false }))
+vi.mock('../src/main/pasteboard', () => ({ pasteboard: async () => (board.missing ? null : { count: () => board.changes, concealed: () => board.secret }) }))
+
 const DAY = 864e5, posix = process.platform !== 'win32', path = process.env['PATH'], platform = process.platform
 let widgets: Widgets | undefined
 afterEach(() => {
@@ -22,6 +25,7 @@ afterEach(() => {
   vi.useRealTimers(); vi.restoreAllMocks()
   process.env['PATH'] = path; Object.defineProperty(process, 'platform', { value: platform })
   env.copied = ''; env.messages = []; env.icon = async () => 'icon'
+  Object.assign(board, { changes: 0, secret: false, missing: false })
 })
 const until = (ready: () => boolean) => vi.waitFor(() => { if (!ready()) throw new Error('Not yet') }, { timeout: 5000, interval: 10 })
 const script = (file: string, body: string) => { writeFileSync(file, '#!/bin/sh\n' + body); chmodSync(file, 0o755) }
@@ -83,7 +87,63 @@ it('forgets copied text after 7 days, also while the app stays open', async () =
   expect(saved()).toEqual([3])
 })
 
+describe('the clipboard history on a Mac', () => {
+  const start = async () => {
+    vi.useFakeTimers()
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    const opened = open({ tabs: ['clipboard'] })
+    await vi.advanceTimersByTimeAsync(0)
+    const copy = async (text: string, secret = false) => { env.copied = text; board.secret = secret; board.changes++; await vi.advanceTimersByTimeAsync(700); return opened.state().clips.map(c => c.text) }
+    return { ...opened, copy }
+  }
+  it('keeps new copies, and never what a password manager marked', async () => {
+    env.copied = 'before'
+    const { copy } = await start()
+    await vi.advanceTimersByTimeAsync(1400)
+    expect(await copy('a')).toEqual(['a'])
+    expect(await copy('password', true)).toEqual(['a'])
+    expect(await copy('b')).toEqual(['b', 'a'])
+  })
+  it('does not take a password copied while the text was being read', async () => {
+    const { copy } = await start()
+    const { clipboard } = await import('electron')
+    vi.spyOn(clipboard, 'readText').mockImplementationOnce(async () => { board.changes++; board.secret = true; return 'password' })
+    expect(await copy('a')).toEqual([])
+    await vi.advanceTimersByTimeAsync(1400)
+    expect(await copy('b')).toEqual(['b'])
+  })
+  it('sees a mark that a password manager adds after the text', async () => {
+    const { copy } = await start(), { clipboard } = await import('electron')
+    vi.spyOn(clipboard, 'readText').mockImplementationOnce(async () => { board.secret = true; return 'password' })
+    expect(await copy('password')).toEqual([])
+    await vi.advanceTimersByTimeAsync(1400)
+    expect(await copy('b')).toEqual(['b'])
+  })
+  it('keeps nothing when it cannot tell passwords apart', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    board.missing = true
+    const { copy } = await start()
+    expect(await copy('a')).toEqual([])
+  })
+})
+
 describe('the calendar', () => {
+  it.runIf(posix)('uses a recent reading again, and never lets an older answer win', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'knotch-')), calls = join(folder, 'calls')
+    // The first quiet reading is slow, and finishes after the one that follows.
+    script(join(folder, 'knotch-calendar'), `echo "$*" >> '${calls}'\ncase "$*" in quiet) sleep 0.4; s=prompt;; *) s=ready;; esac\necho '{"status":"'$s'","events":[],"reminders":[]}'`)
+    const asked = () => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').slice(0, -1) : [])
+    const { all, state } = open({ tabs: ['home', 'calendar'], home: ['calendar'], meetingNotice: true }, {}, folder)
+    await until(() => asked().length === 1)
+    all.handle({ kind: 'tab', tab: 'calendar' }); all.setOpen(true)
+    await until(() => state().calendar.status === 'ready')
+    await new Promise(done => setTimeout(done, 500))
+    expect(state().calendar.status).toBe('ready')
+    const before = asked().length
+    all.handle({ kind: 'tab', tab: 'home' }); all.setOpen(false); all.setOpen(true)
+    await new Promise(done => setTimeout(done, 100))
+    expect(asked()).toHaveLength(before)
+  })
   it.runIf(posix)('follows its settings at once, without waiting for the next reading', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'knotch-')), calls = join(folder, 'calls'), start = Date.now() + 180000
     const event = { title: 'Standup', start, end: start + 900000, allDay: false, color: '#fff' }

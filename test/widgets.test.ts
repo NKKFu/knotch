@@ -3,16 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { contentHeight, HOME_GAP, INDICATOR_WING, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
-import { homeTray, liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
+import { contentHeight, expandedSize, HOME_GAP, INDICATOR_WING, leastWidth, metricsFrom, NOTICE_WING, shapeFor } from '@shared/geometry'
+import { HOME_ROW, homeTray, liveWing, MUSIC_WING, panelExtra } from '../src/shared/phase'
 import { emptyAgents } from '../src/main/agents/store'
 import { describe, expect, it, vi } from 'vitest'
 import { applyLine, compareMedia, flip, mainOf, Media, nowPlaying, readSources, scriptFor } from '../src/main/widgets/media'
-import { parseBattery, parseMemory, parseNetwork } from '../src/main/widgets/system'
+import { Sampler, type NativeSample } from '../src/main/widgets/system'
 import { Clocks } from '../src/main/widgets/time'
 import { merge, PrefsFile } from '../src/main/prefs'
 import { parseNotice } from '../src/main/system-events'
 import { defaults } from '../src/shared/defaults'
+import { dateFormat, zoneOffset } from '../src/shared/format'
 import { emptyWidgets, homeRest, homeTabs, type MediaState } from '../src/shared/widgets'
 
 vi.mock('electron', () => ({ shell: {} }))
@@ -23,10 +24,37 @@ const processes = vi.hoisted(() => ({
 vi.mock('node:child_process', async importOriginal => ({ ...await importOriginal<object>(), ...processes }))
 
 describe('system readings', () => {
-  it('parses memory, network and battery', () => {
-    expect(parseMemory('(page size of 16384 bytes)\nPages wired down: 10.\nPages purgeable: 2.\nAnonymous pages: 20.\nPages occupied by compressor: 4.')).toBe(32 * 16384)
-    expect(parseNetwork('en0 1500 <Link#4> aa:bb 10 0 1000 5 0 200 0\nutun0 1380 <Link#9> 1 0 9 1 0 9 0')).toEqual([1000, 200])
-    expect(parseBattery(' -InternalBattery-0 (id=1)\t80%; discharging; 3:12 remaining')).toEqual({ level: 0.8, charging: false, plugged: false, remaining: '3:12' })
+  it('turns two readings of the helper into speeds, and starts over after a pause or a counter that went back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+    let found: NativeSample | undefined = { memoryUsed: 5, received: 1000, sent: 100, battery: { level: 0.8, charging: false, plugged: false }, gpu: 0.2, temperature: 40 }
+    const sampler = new Sampler(async () => found)
+    const next = async (received: number, sent: number) => { vi.setSystemTime(Date.now() + 2000); found = { received, sent }; const s = await sampler.sample(); return [s.download, s.upload] }
+    try {
+      expect(await sampler.sample()).toMatchObject({ memoryUsed: 5, battery: { level: 0.8 }, gpu: 0.2, temperature: 40 })
+      expect(await next(5000, 300)).toEqual([2000, 100])
+      expect(await next(10, 10)).toEqual([undefined, undefined])
+      expect(await next(2010, 10)).toEqual([1000, 0])
+      sampler.reset()
+      expect(await next(4010, 10)).toEqual([undefined, undefined])
+      // Without the helper, what Node knows is still shown.
+      found = undefined
+      const plain = await sampler.sample()
+      expect(plain.memoryUsed).toBeGreaterThan(0)
+      expect(plain.download).toBeUndefined()
+    } finally { vi.useRealTimers() }
+  })
+  it('knows how far apart two clocks are, also around a change to daylight saving time', () => {
+    const at = Date.parse('2026-03-08T06:30:00Z')
+    expect(zoneOffset(at, 'Europe/London') - zoneOffset(at, 'America/New_York')).toBe(300)
+    expect(zoneOffset(at + 3600_000, 'Europe/London') - zoneOffset(at + 3600_000, 'America/New_York')).toBe(240)
+    expect(zoneOffset(at, 'Asia/Kolkata')).toBe(330)
+    const zone = process.env['TZ'], hour = () => dateFormat('en', { hour: 'numeric', hourCycle: 'h23' }).format(at)
+    try {
+      process.env['TZ'] = 'America/New_York'
+      expect(hour()).toBe('01')
+      process.env['TZ'] = 'Asia/Tokyo'
+      expect(hour()).toBe('15')
+    } finally { if (zone === undefined) delete process.env['TZ']; else process.env['TZ'] = zone }
   })
 })
 describe('now playing', () => {
@@ -151,9 +179,32 @@ describe('tab preferences', () => {
     const extra = (home: string[], screen = 982, pending: unknown[] = []) => panelExtra({ metrics: { ...metrics, screen }, prefs: merge(defaults('darwin'), { home }), agents: { ...emptyAgents(), pending } as never, widgets: { ...emptyWidgets(), tab: 'home' } })
     expect(extra([])).toBe(0)
     expect(extra(['music'])).toBe(0)
-    expect(extra(['music', 'system'])).toBe(one + HOME_GAP)
-    expect(extra(['music', 'system', 'time', 'files'], 700)).toBeCloseTo(700 * 0.8 - 244)
+    expect(extra(['agents', 'system'])).toBe(one + HOME_GAP)
+    expect(extra(['agents', 'system', 'time', 'files'], 700)).toBeCloseTo(700 * 0.8 - 244)
     expect(extra(['music', 'system'], 982, [{}])).toBe(0)
+  })
+  it('keeps an empty tab of Home to one row, only beside others', () => {
+    const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, one = contentHeight(metrics, defaults('darwin'))
+    const extra = (home: string[], over: object = {}, prefs: object = {}, editingHome = false) => panelExtra({ metrics, prefs: merge(defaults('darwin'), { home, ...prefs }), agents: emptyAgents(), editingHome, widgets: { ...emptyWidgets(), tab: 'home', ...over } })
+    const event = { title: 'A', start: 1, end: 2, allDay: false, color: '' }, tray = homeTray(merge(defaults('darwin'), { home: ['system', 'music'] }))
+    expect(extra(['system', 'music'])).toBe(HOME_ROW + HOME_GAP)
+    expect(extra(['system', 'calendar'], { calendar: { status: 'ready', events: [], reminders: [] } })).toBe(HOME_ROW + HOME_GAP)
+    expect(extra(['music'])).toBe(0)
+    expect(extra(['system', 'calendar'], { calendar: { status: 'ready', events: [event], reminders: [] } })).toBe(one + HOME_GAP)
+    expect(extra(['system', 'music'], { media: { available: false, sources: [] } })).toBe(one + HOME_GAP)
+    expect(extra(['system', 'music'], {}, { homeHeights: { music: 200 } })).toBe(200 + HOME_GAP)
+    expect(extra(['system', 'music'], {}, {}, true)).toBe(one + HOME_GAP + tray)
+  })
+  it('is always wide enough for its tabs', () => {
+    const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, all = ['home', 'music', 'system', 'files', 'calendar', 'time', 'clipboard', 'shortcuts', 'terminal']
+    const width = (tabs: string[], over: object = {}) => expandedSize(metrics, merge(defaults('darwin'), { tabs, expandedWidth: 480, ...over })).width
+    for (let n = 0; n <= all.length; n++) {
+      const count = n + 1, side = (width(all.slice(0, n)) - 185) / 2
+      expect(side).toBeGreaterThanOrEqual(14 + 32 * Math.ceil(count / 2))
+      expect(side).toBeGreaterThanOrEqual(6 + 32 * Math.floor(count / 2) + 26 + 14)
+    }
+    expect([width([]), width(all), width(all, { agentsOnly: true }), width(all, { expandedWidth: 700 })]).toEqual([480, 613, 480, 700])
+    expect(leastWidth(metrics, merge(defaults('darwin'), {}))).toBeLessThan(660)
   })
   it('gives a tab in Home the height chosen for it, within what it needs', () => {
     const metrics = { notch: { width: 185, height: 32 }, physical: true, screen: 982 }, base = merge(defaults('darwin'), { home: ['music', 'calendar'] }), one = contentHeight(metrics, base)

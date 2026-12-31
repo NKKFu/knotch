@@ -20,24 +20,27 @@ const linear = (v: number) => v <= 10.31475 ? v / (255 * 12.92) : ((v / 255 + 0.
 const luminance = ([r, g, b]: RGB) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 
-/** Keeps the requested tint when it has enough contrast for small overlay text. */
+const foregroundOf = (base: RGB): RGB => ratio(0, luminance(base)) >= ratio(1, luminance(base)) ? [0, 0, 0] : [255, 255, 255]
+/** Keeps the requested tint when it has enough contrast for small overlay text, on the panel, on its cards and on a button inside one. */
 export function readableTint(tint: string, background: string): string {
-  const source = rgb(tint), base = luminance(rgb(background))
-  if (ratio(luminance(source), base) >= 4.5) return tint
-  const foreground = ratio(0, base) >= ratio(1, base) ? rgb('#000000') : rgb('#ffffff')
+  const source = rgb(tint), base = rgb(background), foreground = foregroundOf(base), surfaces = [base, mix(base, foreground, 0.18)].map(luminance)
+  const contrast = (color: RGB) => Math.min(...surfaces.map(surface => ratio(luminance(color), surface)))
+  // On a middle gray not even black or white has that much.
+  const wanted = Math.min(4.5, contrast(foreground))
+  if (contrast(source) >= wanted) return tint
   let low = 0, high = 100
   while (high - low > 1) {
     const step = (low + high) >>> 1
-    if (ratio(luminance(mix(source, foreground, step / 100)), base) >= 4.5) high = step
+    if (contrast(mix(source, foreground, step / 100)) >= wanted) high = step
     else low = step
   }
   return hex(mix(source, foreground, high / 100))
 }
 
 export function notchTextColors(background: string) {
-  const base = rgb(background), light = luminance(base), foreground = ratio(0, light) >= ratio(1, light) ? rgb('#000000') : rgb('#ffffff')
+  const base = rgb(background), foreground = foregroundOf(base)
   return {
-    secondary: readableTint(hex(mix(base, foreground, 0.7)), background),
-    tertiary: readableTint(hex(mix(base, foreground, 0.48)), background)
+    secondary: readableTint(hex(mix(base, foreground, 0.76)), background),
+    tertiary: readableTint(hex(mix(base, foreground, 0.54)), background)
   }
 }

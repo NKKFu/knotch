@@ -7,7 +7,7 @@ import { every } from './beat'
 import type { Payload } from './claude'
 import { fileStat, rows, stampOf } from './database'
 import { geminiHome } from './hooks'
-import { ownersOf } from './owners'
+import { searchOwners } from './owners'
 import type { AgentEvent, EventKind } from './reducer'
 import { asObject, redact, toolDetail, toolName } from './summary'
 import { LineTail } from './tail'
@@ -83,6 +83,7 @@ export async function antigravityAppUsage(home = geminiHome()): Promise<UsageWin
   return null
 }
 
+const SEARCH = 30000, MAX_SEARCH = 4 * 60000
 const WAITING = 9, CANCELED = 6, INTERRUPTED = 12, ERROR_MESSAGE = 17, ASK_QUESTION = 138
 /**
  * What the transcript leaves out: it only mentions a step after it is allowed, and never the error or the
@@ -116,6 +117,8 @@ export class AntigravityWatcher {
   private busy = false
   private searched = 0
   private locks = ''
+  /** Between two searches of every process. Files left behind by a closed app have no owner to find: each search in vain waits longer. */
+  private pause = SEARCH
   private work: AntigravityWork = new Map()
   constructor(private gemini: string, private sink: (e: AgentEvent) => void) {}
   async start(): Promise<void> {
@@ -192,13 +195,23 @@ export class AntigravityWatcher {
         }
         for (const [id, chat] of this.chats) if (chat.open && chat.root === root && !present.has(id)) this.end(id)
       }
-      const names = files.map(f => f.path).join(), known = [...new Set([...this.chats.values()].flatMap(c => (c.open && c.pid ? [c.pid] : [])))]
-      // Every process is only searched now and then; in between, just the ones already known.
-      const all = names !== this.locks || Date.now() - this.searched > 30000
-      if (!all && !known.length) return
-      if (all) { this.searched = Date.now(); this.locks = names }
-      const owners = await ownersOf(files.map(f => f.path), all ? [] : known)
-      if (this.stopped) return
+      if (!files.length) { this.locks = ''; return }
+      // The apps that left their address, and the ones already found, are asked first: it is several times cheaper.
+      const known = [...new Set([...antigravityServers(this.gemini).map(s => s.pid), ...[...this.chats.values()].flatMap(c => (c.open && c.pid ? [c.pid] : []))])].sort((a, b) => a - b)
+      const owners = known.length ? await searchOwners(files.map(f => f.path), known) : new Map<string, number>()
+      if (this.stopped || !owners) return
+      const orphans = files.filter(f => !owners.has(f.path)).map(f => f.path), now = Date.now()
+      // A new file, another app or an owner that left: look at every process again right away.
+      const names = [...known, ...orphans].join()
+      if (names !== this.locks) this.pause = SEARCH
+      if (orphans.length && (names !== this.locks || now - this.searched > this.pause)) {
+        const found = await searchOwners(orphans)
+        if (this.stopped || !found) return
+        this.pause = names === this.locks && !found.size ? Math.min(this.pause * 2, MAX_SEARCH) : SEARCH
+        this.searched = now; this.locks = names
+        for (const [path, pid] of found) owners.set(path, pid)
+      }
+      if (!orphans.length) this.locks = names
       for (const { root, id, path } of files) {
         const pid = owners.get(path), old = this.chats.get(id)
         if (pid) {

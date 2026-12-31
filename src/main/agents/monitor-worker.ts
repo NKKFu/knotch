@@ -3,7 +3,7 @@ import { parentPort } from 'node:worker_threads'
 import { afterRest } from '@shared/rest'
 import type { Provider } from '@shared/types'
 import { AntigravityWatcher } from './antigravity'
-import { AntigravityCloud, AntigravityTasks } from './antigravity-cloud'
+import { AntigravityCloud, AntigravityTasks, cloudEnded, type CloudChats } from './antigravity-cloud'
 import { ClaudeWatcher } from './claude'
 import { claudeDesktopRoots } from './claude-desktop'
 import { CodexWatcher } from './codex'
@@ -18,6 +18,8 @@ const port = parentPort!
 const post = (message: MonitorMessage) => port.postMessage(message)
 type Watcher = { start(): void | Promise<void>; stop(): void }
 const remote = new Map<Provider, Watcher>()
+/** What each cloud conversation was doing before a pause. One that finished meanwhile is only told apart from an old one by this. */
+let cloudChats: CloudChats = new Map()
 const watchers = new Map<Provider, Watcher>()
 const pending: AgentEvent[] = []
 let scheduled = false
@@ -68,17 +70,21 @@ port.on('message', (command: MonitorCommand) => {
     watcher.stop()
   }
   // Keep local tails and session ownership intact when only remote discovery changes.
-  for (const [provider, watcher] of remote) if (command.localOnly || !command.providers.includes(provider)) {
+  for (const [provider, watcher] of remote) if (command.remote !== 'on' || !command.providers.includes(provider)) {
     remote.delete(provider)
     watcher.stop()
   }
-  if (!command.localOnly) for (const provider of command.providers) {
+  if (command.remote === 'off' || !command.providers.includes('antigravity')) {
+    for (const id of cloudChats.keys()) enqueue(cloudEnded(id, true))
+    cloudChats = new Map()
+  }
+  if (command.remote === 'on') for (const provider of command.providers) {
     if (remote.has(provider)) continue
     let watcher: Watcher
     const sink = (event: AgentEvent) => { if (remote.get(provider) === watcher) enqueue(event) }
     if (provider === 'codex' && process.platform === 'darwin') {
       watcher = new CodexRemoteWatcher(codexDesktopLogs(), join(codexHome(), 'sqlite/codex.db'), sink, join(codexHome(), '.codex-global-state.sqlite'))
-    } else if (provider === 'antigravity') watcher = new AntigravityCloud(geminiHome(), sink)
+    } else if (provider === 'antigravity') watcher = new AntigravityCloud(geminiHome(), sink, undefined, cloudChats)
     else continue
     remote.set(provider, watcher)
     watcher.start()

@@ -20,7 +20,7 @@ import { Surface } from './Surface'
 
 function Overlay() {
   const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing, floating, locked, moving, docking } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, floating, locked, moving, docking, editingHome, widgets }) => ({
-    phase, metrics, prefs, notice, peeking, resizing, floating, locked, moving, docking, wing: liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact),
+    phase, metrics, prefs, notice, peeking, resizing, floating, locked, moving, docking, wing: liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact, prefs.language),
     extra: panelExtra({ metrics, prefs, agents, widgets, editingHome }), pending: agents.pending.length > 0
   })))
   const open = phase === 'expanded', view = open ? 'nothing' : phase === 'notification' && notice && !agentWing ? said(notice) : agentWing && wing ? 'sides' : wing ? 'ambient' : 'nothing'
@@ -294,7 +294,7 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
 })
 
 function Sides() {
-  const metrics = useKnotch(s => s.metrics)
+  const metrics = useKnotch(s => s.metrics), language = useKnotch(s => s.prefs.language)
   const strip = useKnotch(useMemo(stripSelector, [])), last = useRef(strip), below = useKnotch(s => s.prefs.activityBelow)
   const notice = useKnotch(s => s.phase === 'notification' ? s.notice : null)
   // While the sides fold back, they keep showing what they had.
@@ -302,7 +302,7 @@ function Sides() {
   // Under the notch, the account in a notice needs the room of the agents after the first ones.
   const total = last.current.shown.length + last.current.hidden, shown = below && notice?.account && total > 3 ? last.current.shown.slice(0, 2) : last.current.shown
   const hidden = total - shown.length, trailing = useRef<HTMLDivElement>(null)
-  const icons = useFlow<HTMLDivElement>([...shown.map(s => s.id), ...(hidden ? ['+'] : [])], 0.5), own = wingWidth(shown.length + hidden), wing = notice ? noticeWing(own, notice.style) : own
+  const icons = useFlow<HTMLDivElement>([...shown.map(s => s.id), ...(hidden ? ['+'] : [])], 0.5), own = wingWidth(shown.length + hidden, last.current.waiting, language), wing = notice ? noticeWing(own, notice.style) : own
   // Both sides ride their edges as they widen or narrow, instead of jumping to where those will be.
   const placed = useRef(wing)
   useLayoutEffect(() => {
@@ -393,7 +393,7 @@ function NoticeAlone({ notice: n }: { notice: Notice }) {
   return (
     <Activity_ wing={noticeWing(0, n.style)} metrics={metrics} below={below} trailing={detail}>
       <span role="status" aria-label={spoken(n)} className="flex min-w-0 items-center gap-1.5 pr-1">
-        <NoticeIcon notice={n} />{below && n.account ? <NoticeAccount notice={n} />
+        <NoticeIcon notice={n} />{n.account ? <NoticeAccount notice={n} />
           : <span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{(n.provider || below) && n.short ? n.short : n.title}</span>}
       </span>
     </Activity_>

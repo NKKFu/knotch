@@ -112,7 +112,7 @@ There is one long pause per row. The reference and updated profiles ran close to
 
 On the short approach the updated panel took 3 ms longer than its warm median after five minutes and 7 ms longer after ten. The second frame callback also arrived earlier in both trials. Idle CPU time fell by about 93% and median physical footprint fell by 1.25 and 2.17 MiB respectively. On the long approach the five-minute first frame took 2 ms longer than the reference and both second frames arrived in 25 ms. The ten-minute long approach has no paired reference.
 
-An earlier experiment started layout immediately on approach. Its ten-minute short approach took 92 ms, with 82 ms gone by the time the renderer observed the expansion. This revision requests a frame first, skips the speculative work if the panel has already opened and lets an actual open interrupt preparation. No periodic render keeps the panel awake. After 30 seconds without session updates the compact progress rings stop spinning. Waiting alerts still pulse.
+An earlier experiment started layout immediately on approach. Its ten-minute short approach took 92 ms, with 82 ms gone by the time the renderer observed the expansion. This revision requests a frame first, skips the speculative work if the panel has already opened and lets an actual open interrupt preparation. No periodic render keeps the panel awake. The compact progress rings spin once every eight seconds and rest in between. Waiting alerts still pulse.
 
 ### Reproducing the long pauses
 

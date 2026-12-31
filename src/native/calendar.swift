@@ -68,7 +68,7 @@ func answer(_ granted: Bool) {
 
 if quiet {
     let status = EKEventStore.authorizationStatus(for: .event)
-    if status == .notDetermined { finish("loading") }
+    if status == .notDetermined { finish("prompt") }
     answer(status == .fullAccess)
 } else {
     store.requestFullAccessToEvents { granted, _ in answer(granted) }

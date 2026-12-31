@@ -56,7 +56,7 @@ export class ClaudeCloudSessions {
     this.early = undefined
     clearTimeout(this.timer)
     if (on) { void this.poll(this.generation, true, QUIET); return }
-    const events = [...this.seen.keys()].map(id => this.event(id, { type: 'sessionEnded' }))
+    const events = [...this.seen.keys()].map(id => this.event(id, { type: 'sessionEnded', lost: true }))
     this.seen.clear()
     if (events.length) this.sink(events)
   }
