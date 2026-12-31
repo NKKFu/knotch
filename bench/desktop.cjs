@@ -105,7 +105,11 @@ if (!process.versions.electron) {
     }
     await capture(panel, 'strip')
     await request({ ctl: ['expand'] })
-    const inspect = js => panel.webContents.executeJavaScript(js)
+    const execute = async (window, js) => {
+      try { return await window.webContents.executeJavaScript(js) }
+      catch (cause) { throw new Error(`Desktop check script failed: ${js}`, { cause }) }
+    }
+    const inspect = js => execute(panel, js)
     await until(() => inspect("document.body.innerText.includes('design-system')"))
     await capture(panel, 'sessions')
     await inspect("document.querySelector('button[aria-label=Settings]').click()")
@@ -135,7 +139,7 @@ if (!process.versions.electron) {
     await until(() => !settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
     settings.focus()
     await until(() => settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
-    const evaluate = js => settings.webContents.executeJavaScript(js)
+    const evaluate = js => execute(settings, js)
     const has = text => evaluate('document.body.innerText.includes(' + JSON.stringify(text) + ')')
     await until(() => has('Language'))
     const pane = n => evaluate(`document.querySelectorAll('nav button')[${n}].click()`)
@@ -153,8 +157,11 @@ if (!process.versions.electron) {
     await setAgentsOnly(false)
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 7"))
     assert.equal(await inspect("window.knotch.accounts({kind:'list'}).then(() => true, () => false)"), false)
+    const cursor = (run, selector) => run(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).cursor`)
+    assert.equal(await cursor(inspect, 'header [role="tab"]'), 'pointer')
     await request({ ctl: ['collapse'] })
     await pane(APPEARANCE)
+    await until(() => has('Closed notch color'))
     const pickColor = (label, color) => evaluate(`{
       const picker = document.querySelector('input[aria-label="${label}"]')
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(picker, '${color}')
@@ -171,11 +178,9 @@ if (!process.versions.electron) {
     })()`)
     assert.equal(await evaluate(`document.querySelector('input[aria-label="Closed notch color"]').value`), '#000000')
     assert.equal(await evaluate(`document.querySelector('${openPicker}').disabled`), true)
-    const cursor = (run, selector) => run(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).cursor`)
     assert.equal(await cursor(evaluate, 'input[aria-label="Closed notch color"]'), 'pointer')
     assert.equal(await cursor(evaluate, openPicker), 'default')
     assert.equal(await cursor(evaluate, 'input[type="range"]'), 'ew-resize')
-    assert.equal(await cursor(inspect, 'header [role="tab"]'), 'pointer')
     const openRowOpacity = () => evaluate(`getComputedStyle(document.querySelector('${openPicker}').parentElement).opacity`)
     assert.equal(await openRowOpacity(), '0.5')
     const originalLayout = await appearanceLayout()
