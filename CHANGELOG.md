@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.17](https://github.com/NKKFu/knotch/releases/tag/v0.4.17) — 2026-12-31
+
+- The time beside a limit bar is always the time until the reset. A yellow time that showed how long the limit would last at your pace used to take its place. That forecast is now only in the card's tooltip.
+- Limit bars are green, then yellow when less than 40% is left and red at 20% or less. Your pace no longer changes the color.
+- Choose both values in **Settings → AI agents → Tracking**.
+- A limit with nothing left shows a dim red bar instead of a gray one.
+
 ## [0.4.16](https://github.com/NKKFu/knotch/releases/tag/v0.4.16) — 2026-12-31
 
 - Knotch stays where you let it go. It could show up in another place for one frame when you released it, docked it or grabbed it again.
