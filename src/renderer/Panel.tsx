@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { baseName, clock, elapsed, runsOutAt, shortWindow, timeUntil, untilReset, usagePercent } from '@shared/format'
+import { baseName, clock, elapsed, runsOutAt, shortWindow, timeUntil, untilReset, usagePercent, usageTint } from '@shared/format'
 import { contentHeight, expandedSize, panelTabs } from '@shared/geometry'
 import { homeBlock, isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
@@ -166,10 +166,10 @@ const Tools = memo(function Tools() {
 })
 const ToolCard = memo(function ToolCard({ provider, account, many }: { provider: Provider; account?: AccountReading; many: boolean }) {
   const t = useText()
-  const { windows, note, remaining, running, stale: failed } = useKnotch(useShallow(({ prefs, agents }) => ({
+  const { windows, note, remaining, yellow, red, running, stale: failed } = useKnotch(useShallow(({ prefs, agents }) => ({
     windows: account ? account.windows : prefs.agentUsage ? agents.usage[provider] ?? NO_LIMITS : NO_LIMITS,
     note: account ? account.notes ?? NO_NOTES : prefs.agentUsage ? agents.notes[provider] ?? NO_NOTES : NO_NOTES,
-    remaining: prefs.agentUsageRemaining,
+    remaining: prefs.agentUsageRemaining, yellow: prefs.agentUsageYellow, red: prefs.agentUsageRed,
     stale: account ? account.failed && (account.checkedAt ?? true) : prefs.agentUsage ? agents.staleUsage[provider] : undefined,
     running: agents.running.includes(provider) || agents.sessions.some(s => s.provider === provider)
   })))
@@ -191,12 +191,12 @@ const ToolCard = memo(function ToolCard({ provider, account, many }: { provider:
         <span className="relative grid size-2.5 shrink-0 place-items-center">{running && <span className="yield size-[5px] rounded-full bg-green" />}<span className="reveal absolute"><Symbol name="open" size={8} /></span></span>
       </div>
       {lines.map(w => {
-        const percent = usagePercent(w, remaining), end = ends(w)
+        const percent = usagePercent(w, remaining)
         return (
           <div key={w.label} className="flex items-center gap-[5px] leading-[13px]">
             <span className="shrink-0">{w.label === 'Weekly' ? '7 d' : w.label === 'Monthly' ? t('Month') : t(shortWindow(w.label))}</span>
-            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-[width,background-color] duration-500" style={{ width: `${percent}%`, background: w.usedPercent >= 90 ? TINT.red : w.usedPercent >= 70 || end ? TINT.yellow : TINT.green }} /></span>
-            <span className={`min-w-[42px] shrink-0 text-right whitespace-nowrap ${end ? 'text-yellow' : ''}`}>{end || untilReset(w, now)}</span><span className="w-[30px] text-right text-white">{percent}%</span>
+            <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-white/18"><span className="block h-full rounded-full transition-[width,background-color] duration-500" style={{ width: `${percent}%`, background: TINT[usageTint(w, yellow, red)] }} /></span>
+            <span className="min-w-[42px] shrink-0 text-right whitespace-nowrap">{untilReset(w, now)}</span><span className="w-[30px] text-right text-white">{percent}%</span>
           </div>
         )
       })}

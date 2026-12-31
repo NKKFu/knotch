@@ -57,6 +57,9 @@ export interface Prefs {
   agentUsage: boolean
   /** Limits as what is left (the bar empties) or as what has been used. */
   agentUsageRemaining: boolean
+  /** Percent left: the bar is yellow below the first and red from the second down. */
+  agentUsageYellow: number
+  agentUsageRed: number
   agentApprovals: boolean
   agentApprovalTimeout: number
   agentNotifyDone: boolean

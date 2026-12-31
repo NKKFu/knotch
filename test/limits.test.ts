@@ -9,7 +9,7 @@ import * as processes from '../src/main/agents/processes'
 import { AgentService } from '../src/main/agents/service'
 import { AgentStore, USAGE_TTL } from '../src/main/agents/store'
 import { spoken } from '../src/renderer/notice'
-import { runsOutAt } from '../src/shared/format'
+import { runsOutAt, usageTint } from '../src/shared/format'
 import { translate } from '../src/shared/locale'
 import type { Notice } from '../src/shared/types'
 import { fakeHub } from './helpers'
@@ -36,6 +36,14 @@ it('says when a limit runs out at the average pace, only if that is before the r
   expect(at('Monthly', 90, HOUR)).toBeUndefined()
   expect(at('1 hour', 50, 2 * HOUR)).toBeUndefined() // The label cannot be right.
   expect(runsOutAt({ label: 'Weekly', usedPercent: 90 }, 0)).toBeUndefined()
+})
+
+it('colors a limit by what is left, as shown on screen', () => {
+  const tint = (left: number, yellow = 40, red = 20) => usageTint({ label: 'Weekly', usedPercent: 100 - left }, yellow, red)
+  expect([100, 40, 39, 21, 20, 0].map(left => tint(left))).toEqual(['green', 'green', 'yellow', 'yellow', 'red', 'red'])
+  expect(tint(20.4)).toBe('red') // Shown as 20%.
+  expect(tint(65, 70, 10)).toBe('yellow')
+  expect(tint(45, 40, 50)).toBe('red') // Red wins when the two cross.
 })
 
 it('tells of each window once at 90% and once at the end, across restarts, until it starts over', () => {

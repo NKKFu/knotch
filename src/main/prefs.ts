@@ -6,7 +6,7 @@ import { readJSON, writeSecure } from './files'
 
 const RANGES: Partial<Record<keyof Prefs, [number, number]>> = {
   expandedWidth: [480, 1000], expandedHeight: [200, 480], animationSpeed: [0.25, 3], hoverDelay: [0, 2], collapseDelay: [0, 5],
-  lowBattery: [5, 50], hoverMargin: [0, 24], cornerRadius: [10, 40], topRadius: [0, 20], agentApprovalTimeout: [10, 590], agentMinimumDuration: [0, 600], agentHistoryDays: [1, 365]
+  lowBattery: [5, 50], hoverMargin: [0, 24], cornerRadius: [10, 40], topRadius: [0, 20], agentUsageYellow: [5, 100], agentUsageRed: [0, 95], agentApprovalTimeout: [10, 590], agentMinimumDuration: [0, 600], agentHistoryDays: [1, 365]
 }
 
 /** Keeps only known keys of the right type, so a damaged or older file never breaks the app. */
