@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowUpRight, Check, Hand, History, Link, RotateCw, Sparkles, X } from 'lucide-react'
-import { STATUS_TINT, STATUS_TITLE } from '@shared/tint'
+import { notchBackground, readableTint, RING_TINT, STATUS_TINT, STATUS_TITLE } from '@shared/tint'
 import { PROVIDER_TITLES, type AgentStatus, type Provider, type SymbolName } from '@shared/types'
 import { Brand, SOLID } from './brands'
 import { useKnotch, useText } from './state'
@@ -41,7 +41,8 @@ const cometImages = new Map<string, string>()
 const align = (node: HTMLElement, beat: number) => {
   for (const run of node.getAnimations()) void run.ready.then(() => { run.startTime = Math.round(Number(run.startTime) / beat) * beat }, () => {})
 }
-function Comet({ size, line, color, dash, seconds }: { size: number; line: number; color: string; dash: number; seconds: number }) {
+function Comet({ size, line, tint, strip, dash, seconds }: { size: number; line: number; tint: string; strip: boolean; dash: number; seconds: number }) {
+  const background = useKnotch(s => notchBackground(s.prefs, !strip)), color = useMemo(() => readableTint(tint, background), [tint, background])
   // Smaller rings travel fewer pixels per lap and need fewer sprite frames. Each one lasts whole refreshes of the screen.
   const beat = Math.max(1, Math.round(60 / size)) * 1000 / 60, frames = Math.round(seconds * 1000 / beat)
   const image = useMemo(() => {
@@ -73,17 +74,17 @@ function Comet({ size, line, color, dash, seconds }: { size: number; line: numbe
 }
 
 /** The tool's icon with an outline that shows its state. The badge repeats it, so state never depends on color alone. */
-export const StatusOrb = memo(function StatusOrb({ status, provider, size }: { status: AgentStatus; provider: Provider; size: number }) {
+export const StatusOrb = memo(function StatusOrb({ status, provider, size, strip = false }: { status: AgentStatus; provider: Provider; size: number; strip?: boolean }) {
   const t = useText()
   const line = Math.max(1.5, size * 0.07), inset = line + Math.max(1, size * 0.05), color = STATUS_TINT[status]
-  const moving = status === 'working' || status === 'processing' || status === 'background', badge = Math.max(9, size * 0.42), mark = MARK[status]
+  const moving = RING_TINT[status], badge = Math.max(9, size * 0.42), mark = MARK[status]
   return (
     <span role="img" aria-label={`${PROVIDER_TITLES[provider]}: ${t(STATUS_TITLE[status])}`} className="relative block shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} className={`absolute inset-0 ${status === 'waiting' ? 'ring-pulse' : ''}`}>
         <path d={outline(size, line)} fill="none" strokeWidth={line} style={{ stroke: status === 'idle' ? 'transparent' : color, strokeOpacity: moving ? 0.28 : 1, transition: 'stroke .35s, stroke-opacity .35s' }} />
       </svg>
       <span className="absolute transition-opacity duration-350" style={{ inset, opacity: status === 'idle' ? 0.6 : 1 }}><ProviderIcon provider={provider} size={size - 2 * inset} /></span>
-      <Swap id={moving ? status : ''} linger={LINGER} className="fade absolute inset-0">{moving && <Comet size={size} line={line} color={color} dash={status === 'processing' ? 50 : 30} seconds={status === 'working' ? 1.3 : 2.2} />}</Swap>
+      <Swap id={moving ? status : ''} linger={LINGER} className="fade absolute inset-0">{moving && <Comet size={size} line={line} tint={moving} strip={strip} dash={status === 'processing' ? 50 : 30} seconds={status === 'working' ? 1.3 : 2.2} />}</Swap>
       <Swap id={mark ? status : ''} linger={LINGER} className="fade pop absolute" style={{ width: badge, height: badge, right: -1.5, bottom: -1.5 }}>{mark && (
         <svg viewBox="0 0 1 1" className="block size-full overflow-visible">
           <circle cx=".5" cy=".5" r=".5" fill={color} stroke="var(--notch-background)" strokeWidth={1.5 / badge} />

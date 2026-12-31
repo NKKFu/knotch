@@ -2,7 +2,7 @@ import { mainSource } from '@shared/widgets'
 import { Activity, memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type WheelEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useShallow } from 'zustand/react/shallow'
-import { noticeWing, STRIP, surfaceLayout } from '@shared/geometry'
+import { noticeWing, STRIP, surfaceLayout, toVector } from '@shared/geometry'
 import { liveWing, MEETING_WING, MUSIC_WING, panelExtra, stripSelector, wingOf, wingWidth, type AgentStrip } from '@shared/phase'
 import { closing, evaluate, opening, settling } from '@shared/spring'
 import { NOTCH_TINTS, notchBackground, notchTextColors, readableTint, STATUS_TINT, TINT } from '@shared/tint'
@@ -18,6 +18,19 @@ import { play } from './sounds'
 import { connect, send, useKnotch, useNow, useText } from './state'
 import { Surface } from './Surface'
 
+/** The colors that go with a background. The strip and the panel each keep their own while the shape passes from one to the other. */
+const themeOf = (background: string, accent: string) => {
+  const { secondary, tertiary } = notchTextColors(background)
+  return {
+    ...Object.fromEntries(Object.entries(NOTCH_TINTS).map(([name, tint]) => [`--notch-${name}`, readableTint(tint, background)])),
+    '--notch-background': background, '--notch-secondary': secondary, '--notch-tertiary': tertiary, '--color-accent': readableTint(accent, background)
+  } as CSSProperties
+}
+function useTheme(prefs: Prefs, open: boolean) {
+  const background = notchBackground(prefs, open)
+  return useMemo(() => themeOf(background, prefs.accentColor), [background, prefs.accentColor])
+}
+
 function Overlay() {
   const { phase, metrics, prefs, notice, peeking, wing, agentWing, extra, pending, resizing, floating, locked, moving, docking } = useKnotch(useShallow(({ phase, metrics, agents, prefs, notice, peeking, resizing, floating, locked, moving, docking, editingHome, widgets }) => ({
     phase, metrics, prefs, notice, peeking, resizing, floating, locked, moving, docking, wing: liveWing({ agents, prefs, widgets }), agentWing: wingOf(agents, prefs.agentCompact, prefs.language),
@@ -27,7 +40,10 @@ function Overlay() {
   // Keep pointer capture on the floating window while previewing the actual resting geometry.
   const ready = !!(moving && docking)
   const { shape, panel, offset, grip, inset, up } = surfaceLayout(ready ? null : floating, phase, metrics, prefs, wing, extra, notice?.style, locked)
-  const stripWidth = shape.width
+  // Closed, the panel waits for the end of a drag. Near a side of the screen it would move, and all it holds with it, at every step.
+  const held = useRef({ panel, inset, up })
+  if (open || !moving) held.current = { panel, inset, up }
+  const stripWidth = shape.width, barDepth = locked && (!floating || ready) ? shape.height : metrics.notch.height + 6
   // Give the attached preview some extra depth to recede into the edge on
   // release. Surface carries the velocity across interrupted transitions.
   if (ready && !open) {
@@ -37,27 +53,29 @@ function Overlay() {
     shape.bottom = 16
   }
   const background = notchBackground(prefs, open)
-  const palette = useMemo(() => {
-    const { secondary, tertiary } = notchTextColors(background)
-    return {
-      ...Object.fromEntries(Object.entries(NOTCH_TINTS).map(([name, tint]) => [`--notch-${name}`, readableTint(tint, background)])),
-      '--notch-secondary': secondary, '--notch-tertiary': tertiary, '--color-accent': readableTint(prefs.accentColor, background)
-    }
-  }, [background, prefs.accentColor])
+  // Held at the edge, it takes on the accent color. Just passing by on a quick drop, that would only flash.
+  // Around a physical notch it stays as it is, or the camera's black cutout would show.
+  const tinted = ready && !metrics.physical
+  const theme = useTheme(prefs, open), stripTheme = useTheme(prefs, false)
 
   // Proximity affects the guide only. The controller owns drop acceptance.
   const proximity = Math.max(0, 1 - Math.hypot(grip.x / 320, grip.y / 280))
   // The outer anchor translates on each pointer sample. Reuse the complete
   // inner tree until the actual silhouette, panel geometry or content changes.
   const content = useMemo(() => (
-    <Surface shape={shape} panel={panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing} moving={moving}>
-      <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center">{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view !== 'nothing' && notice ? <NoticeAlone notice={notice} /> : null}</Swap>
-      {(open || !pending) && <PanelLayer open={open} />}
+    <Surface shape={shape} panel={held.current.panel} springFor={growing => (growing ? opening(prefs) : closing(prefs))} elevated={open} hidden={peeking} instant={resizing} moving={moving}>
+      <Swap id={view} className="emerge absolute inset-x-0 top-0 flex justify-center" style={stripTheme}>{view === 'sides' ? <Sides /> : view === 'ambient' ? <Ambient /> : view !== 'nothing' && notice ? <NoticeAlone notice={notice} /> : null}</Swap>
+      {(open || !pending) && <PanelLayer open={open} height={held.current.panel.height} inset={held.current.inset} up={held.current.up} />}
     </Surface>
   ), [shape.width, shape.height, shape.top, shape.bottom, shape.dx, shape.dy, shape.floating,
-    panel.width, panel.height, panel.top, panel.bottom, panel.dx, panel.dy, panel.floating,
+    ...toVector(held.current.panel), held.current.inset, held.current.up,
     prefs, open, peeking, resizing, moving, view, notice, pending])
-  const surface = useRef<HTMLDivElement>(null)
+  const surface = useRef<HTMLDivElement>(null), anchor = useRef<HTMLDivElement>(null)
+  const landed = !!docking && !moving && !floating, bounces = useRef(true)
+  // Once the panel opens, what is left of that landing stays quiet, even if it closes again.
+  if (open) bounces.current = false
+  else if (!landed) bounces.current = true
+  useGlide(anchor, ready || !floating, !!(moving || docking), landed, grip, prefs)
   useDragMotion(surface, !!moving, grip, prefs)
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') send(useKnotch.getState().moving ? { type: 'move', grab: null, cancel: true } : { type: 'collapse' }) }
@@ -80,8 +98,8 @@ function Overlay() {
       <div onDragEnter={e => { if (files(e)) { send({ type: 'expand' }); act({ kind: 'tab', tab: 'files' }) } }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (files(e)) act({ kind: 'files.add', paths: Array.from(e.dataTransfer.files, f => window.knotch.pathFor(f)) }) }}
         className="notch-theme h-full" data-closed={!open ? '' : undefined} data-dragging={moving ? '' : undefined}
-          style={{ ...palette, '--speed': Math.max(0.25, prefs.animationSpeed), '--notch-background': ready ? `color-mix(in srgb, var(--color-accent) 23%, ${background})` : background,
-          '--notch-color-duration': `${(open ? opening(prefs) : closing(prefs)).response}s` } as CSSProperties} onWheel={locked || moving ? undefined : wheel} onClick={open || moving || locked ? undefined : () => send({ type: 'click' })}>
+          style={{ ...theme, '--speed': Math.max(0.25, prefs.animationSpeed), '--shell': tinted ? `color-mix(in srgb, var(--color-accent) 23%, ${background})` : background,
+          '--shell-timing': `${(open ? opening(prefs) : closing(prefs)).response}s var(--smooth) ${tinted ? '.2s' : '0s'}` } as CSSProperties} onWheel={locked || moving ? undefined : wheel} onClick={open || moving || locked ? undefined : () => send({ type: 'click' })}>
         {moving && floating?.dockTarget && (
           <div aria-hidden="true" className="dock-guide" data-physical={metrics.physical ? '' : undefined}
             data-ready={ready ? '' : undefined} style={{
@@ -89,24 +107,50 @@ function Overlay() {
               '--direction': Math.max(-1, Math.min(1, grip.x / 220)),
               width: metrics.notch.width + (metrics.physical ? 36 : 0),
               height: metrics.notch.height + (metrics.physical ? 10 : 0)
-            } as CSSProperties} />
+            } as CSSProperties}><i /></div>
         )}
-        <div className="notch-anchor absolute inset-0" data-landed={docking && !moving && !floating ? '' : undefined} data-preview={ready ? '' : undefined}
-          data-magnetic={docking || (moving && Math.abs(grip.x) < 140 && grip.y < 140) ? '' : undefined}
+        <div ref={anchor} className="notch-anchor absolute inset-0" data-landed={landed ? bounces.current ? 'strip' : 'panel' : undefined} data-preview={ready ? '' : undefined}
           style={{ translate: `${grip.x}px ${grip.y}px`, '--impact': prefs.motion === 'calm' ? .55 : prefs.motion === 'lively' ? 1.15 : 1 } as CSSProperties}>
           <div ref={surface} className={`notch-frame absolute inset-0${floating ? ' island' : ''}`} data-floating={floating ? '' : undefined} data-moving={moving ? '' : undefined}
-            data-up={up ? '' : undefined} data-near={moving && docking ? '' : undefined}
-            style={{ '--panel-height': `${panel.height}px`, '--panel-inset': `${inset}px`,
-              '--origin': `calc(50% + ${grip.x - offset.x}px) ${grip.y - offset.y + metrics.notch.height / 2}px` } as CSSProperties}>
+            data-near={moving && docking ? '' : undefined}
+            style={{ '--origin': `calc(50% + ${grip.x - offset.x}px) ${grip.y - offset.y + metrics.notch.height / 2}px` } as CSSProperties}>
             <div inert={locked}>
               {content}
             </div>
             <Tint />
           </div>
-          <Handle stripWidth={stripWidth} hovering={phase === 'hover'} floating={!!floating} open={open} locked={!!locked} moving={!!moving} physical={(!floating || ready) && metrics.physical} metrics={metrics} />
+          {/* While it moves, the grip stays in the middle: under the edge of the strip it would hang in the air. */}
+          <Handle stripWidth={stripWidth} hovering={phase === 'hover'} floating={!!floating} open={open} locked={!!locked} moving={!!moving} physical={metrics.physical && (locked ? !floating || ready : !floating && !moving)} depth={barDepth} metrics={metrics} />
         </div>
       </div>
   )
+}
+
+const GLIDE = 95
+/**
+ * The edge draws the strip in and lets it go in a short glide. It adds to the position instead of delaying it:
+ * a transition would start over with every move of the pointer and leave the strip behind it.
+ */
+function useGlide(anchor: React.RefObject<HTMLDivElement | null>, docked: boolean, dragged: boolean, landed: boolean, { x, y }: { x: number; y: number }, prefs: Prefs) {
+  const last = useRef({ docked, dragged, x, y }), glide = useRef<Animation | null>(null)
+  useLayoutEffect(() => {
+    const from = last.current
+    last.current = { docked, dragged, x, y }
+    // Called off, it is back at once: what is left of a glide would carry it past its place.
+    if (!dragged && useKnotch.getState().cancelled) {
+      for (const run of anchor.current!.getAnimations()) run.cancel()
+      glide.current = null
+      return
+    }
+    if (!(dragged || from.dragged) || from.docked === docked || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    glide.current = anchor.current!.animate([{ translate: `${from.x - x}px ${from.y - y}px` }, { translate: '0px 0px' }],
+      { duration: GLIDE / Math.max(0.25, prefs.animationSpeed), easing: 'ease-out', composite: 'add' })
+  }, [docked, dragged, x, y])
+  // Let go on the way there, it lands once it arrives.
+  useLayoutEffect(() => {
+    const run = glide.current
+    if (landed) anchor.current!.style.setProperty('--arrival', `${run ? Number(run.effect!.getComputedTiming().endTime) - Number(run.currentTime ?? 0) : 0}ms`)
+  }, [landed])
 }
 
 /** Only the shell trails the cursor. The grip stays exactly at the grab point. */
@@ -152,10 +196,12 @@ function useDragMotion(surface: React.RefObject<HTMLDivElement | null>, moving: 
       cancelAnimationFrame(frame)
       const from = node.style.transform
       node.style.transform = ''
-      if (!from) return
-      if (useKnotch.getState().docking) {
+      const { docking, floating, cancelled } = useKnotch.getState()
+      if (!from || cancelled) return
+      if (docking || !floating) {
+        // Straight again by the time it reaches the edge.
         drop.current = node.animate([{ transform: from }, { transform: 'none' }],
-          { duration: 160 / prefs.animationSpeed, easing: 'ease-out' })
+          { duration: GLIDE / prefs.animationSpeed, easing: 'ease-out' })
         return
       }
       // Preserve the last drag velocity through release, even after a pause.
@@ -172,8 +218,8 @@ function useDragMotion(surface: React.RefObject<HTMLDivElement | null>, moving: 
 }
 
 // Keep capture across the switch from panel to strip, including a release outside the window.
-const Handle = memo(function Handle({ stripWidth, hovering, floating, open, locked, moving, physical, metrics }: {
-  stripWidth: number; hovering: boolean; floating: boolean; open: boolean; locked: boolean; moving: boolean; physical: boolean; metrics: Metrics
+const Handle = memo(function Handle({ stripWidth, hovering, floating, open, locked, moving, physical, depth, metrics }: {
+  stripWidth: number; hovering: boolean; floating: boolean; open: boolean; locked: boolean; moving: boolean; physical: boolean; depth: number; metrics: Metrics
 }) {
   const t = useText()
   const press = useRef<number | null>(null)
@@ -232,11 +278,14 @@ const Handle = memo(function Handle({ stripWidth, hovering, floating, open, lock
       window.removeEventListener('pointermove', recapture, true)
     }
   }, [])
+  // What marks it as locked follows its edges, which take longer to grow than to shrink.
+  const last = useRef({ stripWidth, depth, growing: false })
+  if (last.current.stripWidth !== stripWidth || last.current.depth !== depth) last.current = { stripWidth, depth, growing: stripWidth > last.current.stripWidth || depth > last.current.depth }
   const label = t(!open && !locked ? 'Drag to move' : locked ? 'Drag to move or click to unlock' : 'Drag to move or click to lock')
   return <button ref={handle} type="button" className="notch-handle" title={label} aria-label={label} aria-pressed={locked}
     data-resting={!floating && !hovering && !open && !moving && !locked ? '' : undefined}
-    data-icon={locked || (floating && (open || hovering)) ? '' : undefined} data-physical={physical ? '' : undefined}
-    style={{ width: metrics.notch.width, height: metrics.notch.height + (physical ? 6 : 0) }}
+    data-icon={locked || (floating && (open || hovering)) ? '' : undefined} data-physical={physical ? '' : undefined} data-growing={last.current.growing ? '' : undefined}
+    style={{ width: metrics.notch.width, height: physical ? depth : metrics.notch.height }}
     onPointerDown={e => {
       if (e.button || press.current !== null) return
       // Electron can restore button focus when the overlay window moves.
@@ -250,15 +299,15 @@ const Handle = memo(function Handle({ stripWidth, hovering, floating, open, lock
     onClick={e => { e.stopPropagation(); if (!e.detail) send({ type: open || locked ? 'lock' : 'click' }) }}>
     {floating && !open && <b aria-hidden="true" className="absolute inset-y-0 left-1/2 -translate-x-1/2" style={{ width: stripWidth }} />}
     <span aria-hidden="true">
-      <i />
-      {(floating || locked) && <svg key={physical ? 'edge' : 'pill'}
-        style={locked && physical ? { translate: `${stripWidth / 2 - 15}px ${-metrics.notch.height / 2 - 3}px` } : undefined} width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <i /><i />
+    </span>
+    {(floating || locked) && <span aria-hidden="true" style={physical ? { top: metrics.notch.height / 2 } : undefined}>
+      <svg key={physical ? 'edge' : 'pill'} style={locked && physical ? { translate: `${stripWidth / 2 - 15}px 0` } : undefined} width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
         <path className="shackle" d="M6 9V6a4 4 0 0 1 8 0v3" />
         <rect x="4" y="9" width="12" height="9" rx="2.5" />
         <path d="M10 12.5v1.8" />
-      </svg>}
-      <i />
-    </span>
+      </svg>
+    </span>}
   </button>
 })
 
@@ -270,7 +319,8 @@ function Tint() {
 
 // Restore subscriptions and layout on approach. The panel remains invisible and inert
 // until a real open. A missed approach goes back to sleep without an idle heartbeat.
-const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
+const PanelLayer = memo(function PanelLayer({ open, height, inset, up }: { open: boolean; height: number; inset: number; up: boolean }) {
+  const theme = useTheme(useKnotch(s => s.prefs), true)
   const [preparing, setPreparing] = useState(false)
   useEffect(() => {
     if (open) return
@@ -292,6 +342,12 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
     return () => { stop(); cancelAnimationFrame(frame); clearTimeout(timer) }
   }, [open])
   if (open && preparing) setPreparing(false)
+  // Closing, the content fades while the shape folds around it. Gone at once, it would leave a large empty box to shrink.
+  const [was, setWas] = useState(open), [leaving, setLeaving] = useState(false)
+  if (open !== was) { setWas(open); setLeaving(!open && !matchMedia('(prefers-reduced-motion: reduce)').matches) }
+  // Until it has faded, it stays where it was.
+  const place = useRef({ height, inset, up })
+  if (open || (open === was && !leaving)) place.current = { height, inset, up }
   // Until the panel is there, its content does not fade in on its own.
   const layer = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -300,10 +356,17 @@ const PanelLayer = memo(function PanelLayer({ open }: { open: boolean }) {
     const timer = setTimeout(() => { node.dataset['settled'] = '' }, 250 / Math.max(0.25, useKnotch.getState().prefs.animationSpeed))
     return () => { clearTimeout(timer); delete node.dataset['settled'] }
   }, [open])
-  const active = open || preparing
+  useEffect(() => {
+    if (!leaving) return
+    let current = true
+    void Promise.allSettled(layer.current!.getAnimations().map(fade => fade.finished)).then(() => { if (current) setLeaving(false) })
+    return () => { current = false }
+  }, [leaving])
+  const active = open || preparing || leaving
   return (
     <Activity mode={active ? 'visible' : 'hidden'}>
-      <div ref={layer} hidden={!active} inert={!open} aria-hidden={!open} className="panel-layer absolute inset-x-0 top-0 flex justify-center"><Panel /></div>
+      <div ref={layer} hidden={!active} inert={!open} aria-hidden={!open} data-leaving={leaving ? '' : undefined} data-up={place.current.up ? '' : undefined} className="panel-layer absolute inset-x-0 top-0 flex justify-center"
+        style={{ ...theme, '--panel-height': `${place.current.height}px`, '--panel-inset': `${place.current.inset}px` } as CSSProperties}><Panel /></div>
     </Activity>
   )
 })
@@ -333,7 +396,7 @@ function Sides() {
   return (
     <Activity_ wing={wing} metrics={metrics} below={below} trailing={<div ref={trailing} className="min-w-0"><Cross id={notice ? said(notice) : summaryKey(last.current)} className="flex justify-end">{notice ? <NoticeBeside notice={notice} /> : <Summary {...last.current} />}</Cross></div>}>
       <div ref={icons} className="relative flex items-center gap-[5px]">
-        {shown.map(s => <span key={s.id} data-flow={s.id} className="block shrink-0"><StatusOrb status={s.status} provider={s.provider} size={Math.min(22, (below ? STRIP : metrics.notch.height) - 4)} /></span>)}
+        {shown.map(s => <span key={s.id} data-flow={s.id} className="block shrink-0"><StatusOrb strip status={s.status} provider={s.provider} size={Math.min(22, (below ? STRIP : metrics.notch.height) - 4)} /></span>)}
         {hidden > 0 && <span data-flow="+" className="text-[11px] text-secondary">+{hidden}</span>}
       </div>
     </Activity_>

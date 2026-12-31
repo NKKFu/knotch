@@ -97,7 +97,7 @@ The gestures shown in the demo are available starting in v0.4.11.
 
 1. **Undock.** Open the panel and drag the center grip. The panel folds into a strip that follows you across displays.
 2. **Reopen or lock.** Click the floating strip to expand it. Click the open panel’s grip to lock it closed. You can still drag it while locked.
-3. **Dock.** Drag the strip to the top center of your selected display. Release when it widens and takes on your accent color. Click the padlock to unlock it.
+3. **Dock.** Drag the strip to the top center of your selected display. Release when it widens and meets the edge. Click the padlock to unlock it.
 
 Knotch remembers its position. Choose **Reset Knotch position** from the menu bar or tray to bring it back. In **Settings → Appearance**, choose an accent color or enable **Use a different color when open**.
 

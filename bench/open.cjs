@@ -80,7 +80,7 @@ if (!process.versions.electron) {
     }
     const move = y => {
       depth = y
-      if (process.platform !== 'linux') window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: bounds.width / 2, y })
+      if (process.platform !== 'linux') window.webContents.emit('before-mouse-event', { preventDefault() {} }, { type: 'mouseMove', x: bounds.width / 2, y })
     }
     const evaluate = expression => window.webContents.executeJavaScript(expression)
     const until = async expression => {
@@ -158,14 +158,47 @@ if (!process.versions.electron) {
           return rect.left + rect.width / 2 - innerWidth / 2
         })()`
         const shellHeight = "document.querySelector('.notch-base').getBoundingClientRect().height"
+        const bottom = screen.getDisplayMatching(bounds).bounds.height - 75
         let attachedHeight
+        // The page's frames and the window's changes reach the screen separately. Any frame after the release can be
+        // shown where the window was before or where it is next, and has to put the strip in the same place in both.
+        let edges = []
+        const setBounds = window.setBounds.bind(window)
+        window.setBounds = next => { edges.push(window.getBounds().x, next.x); setBounds(next) }
+        const follow = () => {
+          edges = [window.getBounds().x]
+          return evaluate(`(() => {
+            cancelAnimationFrame(window.following)
+            window.middles = []
+            const look = () => {
+              const { left, width } = document.querySelector('.notch-base').getBoundingClientRect()
+              window.middles.push(left + width / 2)
+              window.following = requestAnimationFrame(look)
+            }
+            look()
+          })()`)
+        }
+        const steady = async () => {
+          const middles = await evaluate('cancelAnimationFrame(window.following), window.middles')
+          assert.ok(middles.length > 5, 'No frame of the release was seen')
+          const jump = Math.max(...edges.flatMap(edge => middles.map(middle => Math.abs(edge + middle - x))))
+          assert.ok(jump < 20, `The strip can jump ${Math.round(jump)} px aside for a frame`)
+        }
+        // The window shrinks back once the strip has landed.
+        const shrunk = async () => {
+          for (let i = 0; i < 100 && window.getBounds().height !== bounds.height; i++) await wait(25)
+          assert.deepEqual(window.getBounds(), bounds)
+        }
         const drag = async (to, start, release = to) => {
+          await follow()
           mouse('mouseDown', start)
           await wait(100)
           depth = to === 14 ? 126 : to
           mouse('mouseMove', start + (to > start ? 10 : -10))
           await until("!!document.querySelector('[data-moving]')")
           assert.equal(await gripCursor(), 'grabbing')
+          await wait(100)
+          await steady()
           // Time main-process pointer handling only. Linux polls instead of forwarding events.
           if (to === 300 && process.platform !== 'linux' && process.env.KNOTCH_BENCH_DRAG === '1') {
             const samples = []
@@ -178,32 +211,70 @@ if (!process.versions.electron) {
             console.log(JSON.stringify({ dragSamplesPerBatch: 1000, batchMs: samples }))
           }
           if (to === 14) {
-            await until("Number(getComputedStyle(document.querySelector('.dock-guide')).opacity) > .5")
+            await until("Number(getComputedStyle(document.querySelector('.dock-guide i')).opacity) > .5")
             assert.ok(await evaluate(`(() => {
               const guide = document.querySelector('.dock-guide'), rect = guide.getBoundingClientRect()
               return getComputedStyle(guide).pointerEvents === 'none' && rect.top === 0 &&
                 Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1
             })()`))
-            const guideOpacity = "Number(getComputedStyle(document.querySelector('.dock-guide')).opacity)"
+            const guideOpacity = "Number(getComputedStyle(document.querySelector('.dock-guide i')).opacity)"
             await wait(180)
             const approachOpacity = await evaluate(guideOpacity)
+            // Near the edge it stays under the pointer too, instead of trailing it.
+            await evaluate(`(() => {
+              window.behind = 0
+              const anchor = document.querySelector('.notch-anchor'), look = () => {
+                window.behind = Math.max(window.behind, Math.abs(anchor.getBoundingClientRect().top - parseFloat(anchor.style.translate.split(' ')[1] ?? 0)))
+                window.looking = requestAnimationFrame(look)
+              }
+              look()
+            })()`)
             depth = 42
             await until("document.querySelector('.notch-anchor:not([data-preview])')?.getBoundingClientRect().top >= 27")
             await wait(200)
+            assert.ok(await evaluate('cancelAnimationFrame(window.looking), window.behind') < 1, 'The strip trails the pointer')
             assert.ok(await evaluate("document.querySelector('.notch-anchor').getBoundingClientRect().top >= 27"))
             assert.ok(await evaluate(guideOpacity) > approachOpacity)
+            const color = "getComputedStyle(document.querySelector('.notch-base')).backgroundColor"
+            const floatingColor = await evaluate(color)
             depth = 20
+            // The strip has only started to grow: its bar must not be left hanging below it.
+            await until(`(() => {
+              if (!document.querySelector('.notch-anchor[data-preview]')) return false
+              const { bottom } = document.querySelector('.notch-base').getBoundingClientRect(), opacity = node => Number(getComputedStyle(node).opacity)
+              window.hanging = Array.from(document.querySelectorAll('.notch-handle i')).some(bar => opacity(bar) * opacity(bar.parentElement) > 0 && bar.getBoundingClientRect().bottom > bottom)
+              return true
+            })()`)
+            assert.equal(await evaluate('window.hanging'), false, 'The bar hangs below the strip')
             await until("document.querySelector('.notch-anchor[data-preview]')?.getBoundingClientRect().top === 0")
             await wait(350)
-            await until("getComputedStyle(document.querySelector('.dock-guide')).opacity === '0'")
+            // Another color around the camera would show its cutout. Elsewhere it announces the landing.
+            if (process.env.KNOTCH_NOTCH === '185x32') assert.equal(await evaluate(color), floatingColor)
+            else assert.notEqual(await evaluate(color), floatingColor)
+            await until("getComputedStyle(document.querySelector('.dock-guide i')).opacity === '0'")
             attachedHeight = await evaluate(shellHeight)
             depth = release
           }
+          if (to === bottom) {
+            // Closed, the panel keeps its place meanwhile. Following along, it would lay out all it holds at every step.
+            const place = "(({ style }) => style.getPropertyValue('--panel-height') + ' ' + style.getPropertyValue('--panel-inset'))(document.querySelector('.panel-layer'))"
+            const kept = await evaluate(place)
+            cursorOffset = 200 - bounds.x - bounds.width / 2
+            await until("document.querySelector('.notch-anchor').getBoundingClientRect().left < 0")
+            assert.equal(await evaluate(place), kept, 'The closed panel follows the pointer')
+            cursorOffset = 0
+            await until("Math.abs(document.querySelector('.notch-anchor').getBoundingClientRect().left) < 1")
+          }
           await wait(100)
+          await follow()
           mouse('mouseUp', bounds.y + depth - window.getBounds().y)
           await until("!document.querySelector('[data-moving]')")
           assert.equal(await gripCursor(), 'pointer')
           assert.equal(await evaluate("!!document.querySelector('.dock-guide')"), false)
+          if (to !== 14) {
+            await wait(200)
+            await steady()
+          }
         }
         const verifyLanding = async () => {
           if (await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")) return
@@ -212,7 +283,8 @@ if (!process.versions.electron) {
             const shell = document.querySelector('.notch-shell'), land = shell.getAnimations().find(a => a.animationName === 'dock-land')
             if (!land) return false
             const now = land.currentTime
-            land.currentTime = land.effect.getComputedTiming().duration * .39
+            const { delay, duration } = land.effect.getComputedTiming()
+            land.currentTime = delay + duration * .39
             const { m22 } = new DOMMatrix(getComputedStyle(shell).transform)
             land.currentTime = now
             window.landed = land.finished.then(() => true, () => false)
@@ -234,6 +306,9 @@ if (!process.versions.electron) {
         await until(`Math.abs(${lockCenter}) < 1`)
         await drag(14, 300, 22)
         await verifyLanding()
+        await shrunk()
+        await wait(100)
+        await steady()
         const physical = await evaluate(`${handle}.hasAttribute('data-physical')`)
         cursorOffset = Math.round(await evaluate(lockCenter))
         if (physical) assert.ok(cursorOffset > 185 / 2)
@@ -247,8 +322,24 @@ if (!process.versions.electron) {
         await wait(100)
         await until("!document.querySelector('.panel-layer').inert")
         assert.equal(await evaluate("!!document.querySelector('.notch-handle svg')"), false)
-        const bottom = screen.getDisplayMatching(bounds).bounds.height - 75
+        await wait(400)
+        // Pulled out while open, the panel's content has to fade with the shape: gone at once, it leaves a large empty box.
+        await evaluate(`new Promise(done => {
+          window.empty = []
+          const base = document.querySelector('.notch-base'), layer = document.querySelector('.panel-layer'), full = base.getBoundingClientRect().height
+          const look = () => {
+            if (layer.inert && base.getBoundingClientRect().height > full * .8) window.empty.push(layer.hidden || getComputedStyle(layer).visibility === 'hidden')
+            window.looking = requestAnimationFrame(look)
+          }
+          requestAnimationFrame(() => { look(); done() })
+        })`)
         await drag(300, 14)
+        await evaluate('cancelAnimationFrame(window.looking)')
+        if (!await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")) {
+          assert.ok(await evaluate('window.empty.length'), 'No frame of the fold was seen')
+          assert.equal(await evaluate('window.empty.includes(true)'), false, 'The panel folded empty')
+        }
+        await until("document.querySelector('.panel-layer').hidden")
         await wait(350)
         // Grab again without leaving the closed strip or first opening it.
         await drag(bottom, 300)
@@ -283,7 +374,81 @@ if (!process.versions.electron) {
         await verifyLanding()
         assert.equal(await evaluate("!!document.querySelector('.notch-handle svg')"), false)
         assert.doesNotMatch(await ctl('status'), /expanded/)
-        assert.deepEqual(window.getBounds(), bounds)
+        await shrunk()
+        await wait(100)
+        await steady()
+        const pull = async () => {
+          mouse('mouseDown', 14)
+          await wait(50)
+          depth = 300
+          mouse('mouseMove', 24)
+          await until("document.querySelector('.notch-anchor').getBoundingClientRect().top > 200")
+        }
+        // Flicked at the edge, it lands once it arrives and not on the way. What marks it as locked stays inside.
+        await ctl('expand')
+        await until("!document.querySelector('.panel-layer').inert")
+        await wait(400)
+        move(14)
+        click()
+        await until(handle + "?.getAttribute('aria-pressed') === 'true'")
+        await wait(400)
+        await pull()
+        await evaluate(`(() => {
+          window.early = 0
+          window.outside = 0
+          const seen = node => { let o = 1; for (; !node.classList.contains('notch-anchor'); node = node.parentElement) o *= Number(getComputedStyle(node).opacity); return o > .05 }
+          const look = () => {
+            if (document.querySelector('[data-landed]')) {
+              const shell = Array.from(document.querySelectorAll('.notch-shell > .piece'), n => n.getBoundingClientRect())
+              const right = Math.max(...shell.map(r => r.right)), bottom = Math.max(...shell.map(r => r.bottom))
+              for (const mark of document.querySelectorAll('.notch-handle[data-physical] :is(i, svg)')) if (seen(mark)) {
+                const r = mark.getBoundingClientRect()
+                window.outside = Math.max(window.outside, r.right - right, r.bottom - bottom)
+              }
+            }
+            const land = document.querySelector('.notch-shell').getAnimations().find(a => a.animationName === 'dock-land')
+            if (land?.effect.getComputedTiming().progress) window.early = Math.max(window.early, document.querySelector('.notch-anchor').getBoundingClientRect().top)
+            window.looking = requestAnimationFrame(look)
+          }
+          look()
+        })()`)
+        depth = 14
+        await until("!!document.querySelector('[data-preview]')")
+        mouse('mouseUp', 14)
+        await until("!!document.querySelector('[data-landed]')")
+        await shrunk()
+        assert.ok(await evaluate('cancelAnimationFrame(window.looking), window.early') < 3, 'It lands in midair')
+        assert.ok(await evaluate('window.outside') < 1, 'The bar or the lock reaches beyond the strip')
+        // Called off, it goes straight home, not past it.
+        await pull()
+        await evaluate(`(() => {
+          window.above = 0
+          const look = () => {
+            if (!document.querySelector('[data-moving]')) window.above = Math.min(window.above, document.querySelector('.notch-anchor').getBoundingClientRect().top)
+            window.looking = requestAnimationFrame(look)
+          }
+          look()
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        })()`)
+        await until("!document.querySelector('[data-moving]') && !document.querySelector('.island')")
+        await wait(150)
+        assert.ok(await evaluate('cancelAnimationFrame(window.looking), window.above') > -1, 'It leaves the screen')
+        depth = 14
+        mouse('mouseUp', 14)
+        await shrunk()
+        // Restoring the settings brings it back from anywhere.
+        await pull()
+        mouse('mouseUp', 300)
+        await until("!document.querySelector('[data-moving]') && !!document.querySelector('.island')")
+        await evaluate('window.knotch.setPrefs({ position: null })')
+        await until("!document.querySelector('.island')")
+        await shrunk()
+        move(14)
+        await wait(100)
+        click()
+        await until(handle + "?.getAttribute('aria-pressed') === 'false'")
+        move(650)
+        await until("!document.querySelector('header')?.getBoundingClientRect().height")
         console.log('Verified closed lock, drag capture, stable grip while opening upward and return to the notch')
       }
       if (hover && i === 7 && process.env.KNOTCH_VERIFY_PANEL === '1') {
@@ -314,6 +479,15 @@ if (!process.versions.electron) {
         await until(`!${running('.ring-pulse, .comet')}`)
         await startSession(1)
         if (!reduced) await until(running('.comet'))
+        // The ring is an image: what it is drawn with has to mean something on its own.
+        assert.ok(await evaluate(`(async () => {
+          const image = new Image()
+          image.src = getComputedStyle(document.querySelector('.comet')).backgroundImage.slice(5, -2)
+          await image.decode()
+          const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d')
+          canvas.drawImage(image, 0, 0)
+          return canvas.getImageData(0, 0, image.width, image.height).data.some((value, i) => i % 4 === 3 && value > 200)
+        })()`), 'The rings are transparent')
         await wait(3000)
         await until(`!${running('.comet')}`)
         // All rings start a lap together, every eight seconds. In between, an event about the same work does not start another.
@@ -364,12 +538,17 @@ if (!process.versions.electron) {
         await ctl('expand')
         await until("document.body.innerText.includes('updated-row')")
         const mounted = await evaluate("document.querySelectorAll('[role=listitem]').length")
-        assert.ok(mounted > 0 && mounted <= 20)
+        assert.ok(mounted > 0 && mounted <= 12)
         const scroll = "document.querySelector('[role=list]').parentElement"
         await evaluate(scroll + '.scrollTop = 100000')
         await until("!!document.querySelector('[aria-posinset=\"64\"]')")
         await evaluate(scroll + '.scrollTop = 0')
         await until("!!document.querySelector('[aria-posinset=\"1\"]')")
+        // The row in focus leaves the page on the way down. With the list in focus instead, the keyboard goes on scrolling.
+        await evaluate(scroll + ".querySelector('button').focus()")
+        await evaluate(scroll + '.scrollTop = 100000')
+        await until("!!document.querySelector('[aria-posinset=\"64\"]')")
+        assert.ok(await evaluate(`document.activeElement === ${scroll}`), 'The keyboard lost the list')
         await ctl('collapse')
         await until("!document.querySelector('header')?.getBoundingClientRect().height")
         console.log('Verified sparse update and scrolling through', count, 'sessions with', mounted, 'rows mounted initially')
@@ -389,7 +568,8 @@ if (!process.versions.electron) {
       await request({ provider: 'codex', payload: { session_id: '1', hook_event_name: 'SessionEnd' } })
       assert.equal(await answer, '')
       await ctl('expand')
-      await until("document.body.innerText.includes('project-2') && !Array.from(document.querySelectorAll('span')).some(s => s.innerText === 'project-1')")
+      // Sorted by name, only the first ones are drawn.
+      await until("document.body.innerText.includes('project-" + (count > 9 ? 10 : 2) + "') && !Array.from(document.querySelectorAll('span')).some(s => s.innerText === 'project-1')")
       console.log('Panel visibility, approval privacy and session refresh passed')
     }
   }

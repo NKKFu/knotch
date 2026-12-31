@@ -7,7 +7,7 @@ import { surfaceLayout } from '../src/shared/geometry'
 import { merge, PrefsFile } from '../src/main/prefs'
 import { EventEmitter } from 'node:events'
 
-const env = vi.hoisted(() => ({ cursor: { x: 0, y: 500 }, ignoring: true, forwarding: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }))
+const env = vi.hoisted(() => ({ cursor: { x: 0, y: 500 }, ignoring: true, forwarding: false, bounds: { x: 0, y: 0, width: 0, height: 0 }, placed: [] as { x: number; width: number }[] }))
 vi.mock('electron', () => ({
   screen: Object.assign(new EventEmitter(), {
     getDisplayNearestPoint: (p: { x: number }) => p.x < display.bounds.x ? left : display, getCursorScreenPoint: () => env.cursor, getPrimaryDisplay: () => display, getAllDisplays: () => [display, left]
@@ -16,9 +16,9 @@ vi.mock('electron', () => ({
     constructor(readonly options: { webPreferences: { backgroundThrottling: boolean } }) {}
     webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
     setAlwaysOnTop = vi.fn()
-    setVisibleOnAllWorkspaces() {} showInactive() {} isDestroyed() { return false }
+    setVisibleOnAllWorkspaces() {} showInactive() {} hide() {} isDestroyed() { return false }
     setIgnoreMouseEvents(on: boolean, options?: { forward: boolean }) { env.ignoring = on; env.forwarding = !!options?.forward }
-    setBounds(b: typeof env.bounds) { env.bounds = b }
+    setBounds(b: typeof env.bounds) { env.bounds = b; env.placed.push(b) }
     getBounds() { return env.bounds }
   }
 }))
@@ -35,9 +35,12 @@ const forwardsMoves = mac || process.platform === 'win32'
 describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
   let hub: ReturnType<typeof fakeHub>, overlay: import('../src/main/overlay').Overlay
   const move = (dx: number, y: number, ms = 50) => { env.cursor = { x: CENTER + dx, y }; vi.advanceTimersByTime(ms) }
-  const motion = (dx: number, y: number) => {
-    env.cursor = { x: CENTER + dx, y }
-    overlay.window.webContents.emit('before-mouse-event', {}, { type: 'mouseMove', x: env.bounds.width / 2 + dx, y })
+  /** Returns whether the page gets it too. */
+  const motion = (dx: number, y: number, type = 'mouseMove', button = 'left', now = { dx, y }) => {
+    let seen = true
+    env.cursor = { x: CENTER + now.dx, y: now.y }
+    overlay.window.webContents.emit('before-mouse-event', { preventDefault() { seen = false } }, { type, button, x: env.bounds.width / 2 + dx, y })
+    return seen
   }
   const working = () => {
     hub.set({ agents: { ...hub.state.agents, sessions: [{ id: 'a', provider: 'claude', sessionID: 'a', status: 'working', lastEventAt: 1 }] } })
@@ -245,6 +248,46 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     }
   })
 
+  it('keeps room for the bar of a locked strip below its content', () => {
+    const { metrics, prefs } = hub.state, height = (activityBelow: boolean, locked: boolean) =>
+      surfaceLayout(null, 'live', { ...metrics, physical: true }, { ...prefs, activityBelow }, 64, 0, undefined, locked).shape.height
+    for (const below of [false, true]) expect(height(below, true)).toBe(height(below, false) + 6)
+  })
+
+  it('follows the pointer from the bar below the activity', () => {
+    hub.set({ prefs: { ...hub.state.prefs, activityBelow: true } })
+    working()
+    overlay.expand()
+    overlay.lock()
+    const { metrics, prefs } = hub.state, { depth } = surfaceLayout(null, 'live', metrics, prefs, 64, 0, undefined, true)
+    expect(depth).toBeGreaterThan(metrics.notch.height)
+    move(0, depth - 1)
+    overlay.move({ x: 0, y: depth - 1 })
+    move(0, depth + 200)
+    expect(hub.state.floating!.y).toBe(201)
+    overlay.move(null, true)
+    // As deep with nothing but a notice.
+    const notice = surfaceLayout(null, 'notification', metrics, prefs, 0, 0, undefined, true)
+    expect(notice.depth).toBe(notice.shape.height - (metrics.physical ? 6 : 0))
+  })
+
+  it('has nothing to bring back when it is at the edge already', () => {
+    const rest = { ...env.bounds }
+    overlay.resetPosition()
+    expect(env.bounds).toEqual(rest)
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(0, 300)
+    move(0, 4)
+    overlay.move(null)
+    vi.advanceTimersByTime(300)
+    const { docking } = hub.state
+    overlay.resetPosition()
+    expect(hub.state.docking).toBe(docking)
+    vi.advanceTimersByTime(400)
+    expect(env.bounds).toEqual(rest)
+  })
+
   it('returns to the previous position when a drag is cancelled', () => {
     move(0, 2)
     overlay.move({ x: 0, y: 2 })
@@ -259,6 +302,14 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     overlay.move(null, true)
     expect(hub.state.floating).toEqual(floating)
     expect(hub.state.prefs.position).toEqual(prefs.position)
+    // The page must not take that for a release.
+    expect(hub.state.cancelled).toBe(true)
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(0, 200)
+    expect(hub.state.cancelled).toBe(false)
+    overlay.move(null)
+    expect(hub.state.cancelled).toBe(false)
   })
 
   it('crosses displays without docking on the other display or hiding the idle grip', () => {
@@ -275,6 +326,187 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     move(-540 - CENTER, 260, 150)
     move(-540 - CENTER, -82, 150)
     expect(hub.state.phase).toBe('expanded')
+  })
+
+  it('lands in the window it was dragged in, which shrinks afterwards without moving its center', async () => {
+    const { screen } = await import('electron')
+    const rest = { ...env.bounds }, center = () => env.bounds.x + env.bounds.width / 2
+    const drop = () => {
+      move(0, 2)
+      overlay.move({ x: 0, y: 2 })
+      move(300, 700)
+      expect(env.bounds).toEqual(display.bounds)
+      move(0, 4)
+      overlay.move(null)
+      expect(hub.state).toMatchObject({ moving: false, floating: null })
+      expect(env.bounds).toEqual(display.bounds)
+    }
+    drop()
+    vi.advanceTimersByTime(700)
+    expect(env.bounds).toEqual(rest)
+    expect(center()).toBe(CENTER)
+    expect(hub.state.docking).toBeNull()
+    // Neither a change of the displays nor a setting cuts the landing short.
+    drop()
+    screen.emit('display-metrics-changed')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(env.bounds).toEqual(display.bounds)
+    hub.set({ prefs: { ...hub.state.prefs, expandedHeight: hub.state.prefs.expandedHeight + 1 } })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(env.bounds).toEqual(display.bounds)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(env.bounds.width).toBe(rest.width)
+    // Only pressed, it waits for the release.
+    drop()
+    overlay.move({ x: 0, y: 2 })
+    vi.advanceTimersByTime(1500)
+    expect(env.bounds).toEqual(display.bounds)
+    overlay.move(null, true)
+    vi.advanceTimersByTime(700)
+    expect(env.bounds.width).toBe(rest.width)
+    // Grabbed again before that, it keeps the whole display.
+    drop()
+    overlay.move({ x: 0, y: 2 })
+    move(200, 400)
+    vi.advanceTimersByTime(1500)
+    expect(hub.state.moving).toBe(true)
+    expect(env.bounds).toEqual(display.bounds)
+    overlay.move(null)
+  })
+
+  it('never moves the left edge of the window, not even for the frames between two places', async () => {
+    env.placed.length = 0
+    for (const x of [-750, -300, 0, 41, 750]) {
+      move(0, 2)
+      overlay.move({ x: 0, y: 2 })
+      move(x, 500)
+      overlay.move(null)
+      // Held again where it floats, called off, dropped at the edge and brought back.
+      move(x, 501, 400)
+      overlay.move({ x: 0, y: 1 })
+      move(x / 2, 300)
+      overlay.move(null, true)
+      move(x, 501, 400)
+      overlay.move({ x: 0, y: 1 })
+      move(0, 4)
+      overlay.move(null)
+      vi.advanceTimersByTime(700)
+      hub.set({ prefs: { ...hub.state.prefs, position: { display: display.id, x: .3, y: .5 }, expandedWidth: hub.state.prefs.expandedWidth + 10 } })
+      expect(hub.state.floating).toBeTruthy()
+      overlay.resetPosition()
+      vi.advanceTimersByTime(700)
+    }
+    // Its height changes when the strip leaves the edge and once it has landed again, not where it is let go.
+    expect(env.placed.length).toBe(20)
+    for (const { x, width } of env.placed) expect({ x, width }).toEqual({ x: display.bounds.x, width: display.bounds.width })
+  })
+
+  it.runIf(forwardsMoves)('spares the page the moves over the empty part of the window', () => {
+    motion(-600, 300)
+    expect(motion(-601, 301)).toBe(false)
+    expect(motion(0, 2)).toBe(true)
+    expect(motion(1, 3)).toBe(true)
+    // The first one outside ends any hover, also if the timer saw the pointer leave before that.
+    move(-600, 300)
+    expect(env.ignoring).toBe(true)
+    expect(motion(-601, 301)).toBe(true)
+    expect(motion(-602, 302)).toBe(false)
+    // A slider follows the pointer beyond the panel until the button is let go.
+    motion(0, 2)
+    motion(0, 2, 'mouseDown')
+    for (const x of [-600, -601, -602]) expect(motion(x, 300)).toBe(true)
+    motion(-602, 300, 'mouseUp')
+    expect(motion(-603, 300)).toBe(true)
+    expect(motion(-604, 300)).toBe(false)
+    // Another button changes nothing about the one still held.
+    motion(0, 2, 'mouseDown')
+    motion(0, 2, 'mouseDown', 'right')
+    motion(0, 2, 'mouseUp', 'right')
+    for (const x of [-600, -601, -602]) expect(motion(x, 300)).toBe(true)
+    // Let go while the computer slept, it is not held forever.
+    overlay.setSleeping(true)
+    overlay.setSleeping(false)
+    motion(-603, 300)
+    expect(motion(-604, 300)).toBe(false)
+  })
+
+  it.runIf(forwardsMoves)('tells the page that the pointer left, also when an older move arrives late', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(200, 500)
+    overlay.move(null)
+    motion(200, 500)
+    // Over the strip when it was sent, while the pointer is already away.
+    expect(motion(201, 501, 'mouseMove', 'left', { dx: -600, y: 300 })).toBe(true)
+    expect(motion(-600, 300)).toBe(true)
+    expect(motion(-601, 300)).toBe(false)
+  })
+
+  it('sees the pointer enter an open panel that floats off center as soon as anywhere else', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(530, 100)
+    overlay.move(null)
+    if (forwardsMoves) motion(530, 500)
+    overlay.expand()
+    overlay.pin(true)
+    const { offset } = surfaceLayout(hub.state.floating, 'expanded', hub.state.metrics, hub.state.prefs, 0, 0)
+    move(offset.x, offset.y - 2, 5000)
+    expect(env.ignoring).toBe(true)
+    move(offset.x, offset.y + 14, 25)
+    expect(env.ignoring).toBe(false)
+  })
+
+  it('takes no clicks beside the strip when it comes back from a full screen', () => {
+    hub.set({ prefs: { ...hub.state.prefs, inFullscreen: 'hide', trigger: 'click' } })
+    move(0, 2)
+    expect(env.ignoring).toBe(false)
+    overlay.setFullscreen(true)
+    expect(env.ignoring).toBe(true)
+    move(-600, 300, 500)
+    overlay.setFullscreen(false)
+    vi.advanceTimersByTime(500)
+    expect(env.ignoring).toBe(true)
+    // Still over it, it is ready again without another move.
+    move(0, 2)
+    overlay.setFullscreen(true)
+    vi.advanceTimersByTime(500)
+    overlay.setFullscreen(false)
+    vi.advanceTimersByTime(100)
+    expect(env.ignoring).toBe(false)
+  })
+
+  it('shares its center with the display wherever the strip floats, with room for the panel', () => {
+    for (const x of [-750, -300, 0, 41, 750]) {
+      move(0, 2)
+      overlay.move({ x: 0, y: 2 })
+      move(x, 500)
+      overlay.move(null)
+      const { floating, metrics, prefs } = hub.state, { bounds } = env
+      expect(bounds.x + bounds.width / 2).toBe(CENTER)
+      expect(bounds.x).toBeGreaterThanOrEqual(display.bounds.x)
+      expect(bounds.x + floating!.x).toBe(Math.max(display.bounds.x, CENTER + x))
+      const { offset, panel } = surfaceLayout(floating, 'expanded', metrics, prefs, 0, 0)
+      expect(Math.abs(offset.x) + panel.width / 2).toBeLessThanOrEqual(bounds.width / 2)
+      overlay.resetPosition()
+      vi.advanceTimersByTime(700)
+    }
+  })
+
+  it('sends nothing while the pointer moves with the strip attached to the edge', () => {
+    move(0, 2)
+    overlay.move({ x: 0, y: 2 })
+    move(0, 300)
+    move(10, 6)
+    const { state } = hub
+    expect(state.docking).toBeTruthy()
+    for (const x of [12, 20, -30]) move(x, 4)
+    expect(hub.state).toBe(state)
+    // Away again, it is under the pointer at once.
+    move(40, 200)
+    expect(hub.state.docking).toBeNull()
+    expect(env.bounds.x + hub.state.floating!.x).toBe(CENTER + 40)
+    overlay.move(null)
   })
 
   it('restores a drop from disk, adapts to a moved display and remembers a tray reset', async () => {

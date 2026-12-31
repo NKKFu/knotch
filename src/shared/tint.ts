@@ -9,6 +9,8 @@ export const TINT = {
   blue: 'var(--color-blue)', purple: 'var(--notch-purple)', yellow: 'var(--color-yellow)', green: 'var(--color-green)', red: 'var(--color-red)', orange: 'var(--notch-orange)'
 } as const
 export const STATUS_TINT: Record<AgentStatus, string> = { idle: 'var(--color-tertiary)', processing: TINT.purple, working: TINT.blue, background: TINT.yellow, waiting: TINT.yellow, done: TINT.green, error: TINT.red }
+/** The states with a ring that turns. It is an image, which knows none of the page's variables. */
+export const RING_TINT: Partial<Record<AgentStatus, string>> = { processing: NOTCH_TINTS.purple, working: NOTCH_TINTS.blue, background: NOTCH_TINTS.yellow }
 export const STATUS_TITLE: Record<AgentStatus, string> = { idle: 'Idle', processing: 'Processing', working: 'Working', background: 'Running in the background', waiting: 'Waiting for you', done: 'Done', error: 'Error' }
 export const NOTICE_TINT: Record<SoundName, string> = { done: TINT.green, waiting: TINT.yellow, error: TINT.red }
 

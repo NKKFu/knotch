@@ -185,8 +185,10 @@ export class WarmUp {
       },
       async () => { await show({ floating }, 400); await open(500); await close(450); await show({ floating: null }, 500) },
       async () => {
+        // Pulled out of the open panel, it closes along the way.
+        await open(400)
         for (const [x, y, docking] of [[200, 160, null], [90, 90, null], [20, 20, { x: 20, y: 20 }]] as const) {
-          await show({ moving: true, floating: { ...floating, x: floating.x + x, y, dockTarget: true }, docking }, 250)
+          await show({ phase: 'live', moving: true, floating: { ...floating, x: floating.x + x, y, dockTarget: true }, docking }, 250)
         }
         await show({ moving: false, floating: null, docking: { x: 0, y: 0 } }, 600)
         await show({ docking: null }, 50)

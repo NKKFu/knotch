@@ -7,7 +7,7 @@ import { defaults } from '../src/shared/defaults'
 import { merge, PrefsFile } from '../src/main/prefs'
 import { emptyAgents } from '../src/main/agents/store'
 import { clock, elapsed, untilReset, usagePercent } from '../src/shared/format'
-import { enteredFromSide, fromVector, isInside, lengthsOf, metricsFrom, piecesOf, shapeFor, shapePath, toVector } from '../src/shared/geometry'
+import { enteredFromSide, FOLD, fromVector, isInside, JOIN, lengthsOf, metricsFrom, piecesOf, shapeFor, shapePath, toVector } from '../src/shared/geometry'
 import { agentStrip, phaseOf, stripSelector, wingOf } from '../src/shared/phase'
 import { afterRest, REST } from '../src/shared/rest'
 import { closing, evaluate, knots, opening, settling } from '../src/shared/spring'
@@ -188,14 +188,17 @@ describe('the pieces of the silhouette', () => {
   it('flattens the upper corners before growing the shoulders and reverses without a seam', () => {
     const shape = shapeFor('live', notch, 72, prefs)
     const attached = toVector(shape), floating = toVector({ ...shape, floating: true })
-    for (let i = 0; i <= 20; i++) {
-      const t = i / 20
-      const p = piecesOf(fromVector(attached.map((v, j) => v + t * (floating[j]! - v))))
-      const upper = read(p.leftUpper), flare = read(p.leftFlare)
-      expect(upper.sy < 0).toBe(t > .5)
-      expect(flare.sy > 0).toBe(t < .5)
+    for (let i = 0; i <= 40; i++) {
+      const t = (i + .5) / 41, between = fromVector(attached.map((v, j) => v + t * (floating[j]! - v)))
+      const p = piecesOf(between), upper = read(p.leftUpper), flare = read(p.leftFlare), lower = read(p.leftCorner)
+      // Never both, and neither before the last stretch: flat corners in midair look cut off.
+      expect(upper.sy < 0).toBe(t > JOIN)
+      expect(flare.sy > 0).toBe(t < JOIN)
+      if (t > JOIN + FOLD) expect(upper.sy).toBeCloseTo(-lower.sy, 2)
       expect(upper.y + upper.sy * 64).toBeCloseTo(0, 1)
       expect(read(p.body).y).toBeLessThanOrEqual(upper.y)
+      // The corners of one side share its height.
+      expect(upper.y).toBeLessThanOrEqual(lower.y + .01)
     }
   })
   it('vanish with the shape', () => expect(JSON.stringify(piecesOf({ width: 176, height: 0, top: 0, bottom: 0 }))).not.toMatch(/NaN|Infinity/))

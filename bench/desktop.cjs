@@ -40,8 +40,8 @@ if (!process.versions.electron) {
       socket.on('connect', () => socket.write(JSON.stringify({ v: 1, ...message }) + '\n'))
         .on('data', chunk => { text += chunk }).on('error', reject).on('end', () => resolve(text))
     })
-    const until = async fn => {
-      for (let i = 0; i < 200; i++) { if (await fn()) return; await wait(50) }
+    const until = async (fn, tries = 200) => {
+      for (let i = 0; i < tries; i++) { if (await fn()) return; await wait(50) }
       throw Error('Timed out waiting for ' + fn)
     }
     const capture = async (win, name) => {
@@ -51,6 +51,7 @@ if (!process.versions.electron) {
     }
     await until(() => request({ ctl: ['status'] }).catch(() => ''))
     const panel = BrowserWindow.getAllWindows()[0]
+    const pointer = screen.getCursorScreenPoint.bind(screen)
     screen.getCursorScreenPoint = () => ({ x: 0, y: 800 })
     const action = (provider, project, command) => request({ provider, payload: { session_id: project, hook_event_name: 'PreToolUse',
       cwd: '/example/' + project, tool_name: 'Bash', tool_input: { command } } })
@@ -70,14 +71,28 @@ if (!process.versions.electron) {
       const systemHand = () => equal(image('pointingHandCursor'), sel('isEqualToData:'), image('currentSystemCursor'))
       const bounds = panel.getBounds(), outside = screen.getCursorScreenPoint
       const x = Math.round(bounds.x + bounds.width / 2)
-      for (let pass = 0; pass < 2; pass++) {
+      const hover = async () => {
+        // The real pointer may rest on a link in another app, which shows a hand as well.
+        const already = systemHand()
         screen.getCursorScreenPoint = () => ({ x, y: bounds.y + 12 })
-        await until(() => cursor('currentCursor') === cursor('pointingHandCursor'))
+        await until(() => cursor('currentCursor') === cursor('pointingHandCursor'), 60)
         await wait(100)
-        await until(systemHand)
+        await until(systemHand, 60)
         assert.equal(panel.isFocused(), false)
         screen.getCursorScreenPoint = outside
-        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && !systemHand())
+        await until(() => cursor('currentCursor') !== cursor('pointingHandCursor') && (already || !systemHand()), 60)
+      }
+      for (let pass = 0, retries = 0; pass < 2; pass++) {
+        const before = pointer()
+        await hover().catch(async error => {
+          // Someone using the mouse meanwhile changes the cursor or clicks the panel. Only then does it count for nothing.
+          const now = pointer()
+          if (++retries > 8 || (now.x === before.x && now.y === before.y)) throw error
+          pass = -1
+          screen.getCursorScreenPoint = outside
+          panel.blur()
+          await wait(500)
+        })
       }
       console.log('Verified first hover and re-entry without panel focus')
     }
@@ -186,8 +201,8 @@ if (!process.versions.electron) {
     await capture(settings, 'appearance')
     assert.equal(await notchHasColor('rgb(25, 53, 73)'), true)
 
-    const colorTransitionRunning = () => inspect(`document.querySelector('.notch-theme').getAnimations()
-      .some(animation => animation.transitionProperty === '--notch-background' && animation.playState === 'running')`)
+    const colorTransitionRunning = () => inspect(`document.querySelector('.notch-shell').getAnimations()
+      .some(animation => animation.transitionProperty === 'fill' && animation.playState === 'running')`)
     await request({ ctl: ['expand'] })
     await until(colorTransitionRunning)
     await until(() => notchHasColor('rgb(255, 255, 255)'))

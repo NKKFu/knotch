@@ -64,15 +64,17 @@ export const flarePath = (size: number) => `M0 0C${size * 0.5523} 0 ${size} ${si
 
 export type Pieces = Record<'position' | 'body' | 'base' | 'leftCorner' | 'rightCorner' | 'leftUpper' | 'rightUpper' | 'leftFlare' | 'rightFlare' | 'shadow' | 'clipLeft' | 'holdLeft' | 'clipRight' | 'holdRight', string>
 
+/** Parts of the way to the edge in which the shoulders grow and, before them, the top corners fold. */
+export const JOIN = 0.06, FOLD = 0.2
 /** The lengths every piece is linear in: half the width, the height, the flare, the corner and its overlap. */
 export function lengthsOf(s: Shape): [half: number, h: number, t: number, reach: number, lap: number, upper: number, start: number] {
   const h = Math.max(0, s.height), half = Math.max(0, s.width / 2), t = Math.max(0, Math.min(s.top, h / 2))
-  // Fold the top corners flat before growing the shoulders into the screen edge.
+  // Fold the top corners flat before growing the shoulders into the screen edge. Both happen in the last stretch:
+  // flat corners look like a box cut off in midair until the shape gets there.
   const detached = s.detachment ?? (s.floating ? 1 : 0)
-  const flare = t * Math.max(0, 1 - 2 * detached)
-  const reach = Math.min(Math.max(0, s.bottom) * REACH, h - t - detached * (h / 2 - t), half)
+  const flare = t * Math.max(0, 1 - detached / JOIN), round = Math.min(1, Math.max(0, (detached - JOIN) / FOLD))
+  const reach = Math.min(Math.max(0, s.bottom) * REACH, (h - flare) / (1 + round), half)
   const lap = Math.min(2, reach / 8)
-  const round = Math.max(0, 2 * detached - 1)
   return [half, h, flare, reach, lap, reach * round, (reach - lap) * round]
 }
 
@@ -156,15 +158,17 @@ export function surfaceLayout(anchor: Snapshot['floating'], phase: Phase, metric
   const open = phase === 'expanded'
   const shape = open ? panel : shapeFor(phase, metrics, wing, prefs, extra, style)
   const zero = { x: 0, y: 0 }
-  const h = metrics.notch.height
+  const h = metrics.notch.height, strip = shapeFor(wing ? 'live' : 'idle', metrics, wing, prefs)
+  // How far down it reaches away from the edge, without the room for the bar.
+  const depth = (phase === 'notification' ? shape : strip).height || h
   if ((anchor || locked) && !shape.height) { shape.height = h; shape.bottom = 10 }
   if (!anchor && metrics.physical && locked && !open) {
     // Leave the status content centered and reserve room beyond it for the lock.
     shape.width += 52
-    shape.height = Math.max(shape.height, h + 6)
+    // The bar goes below the content.
+    shape.height = shape.height > h + 6 ? shape.height + 6 : h + 6
   }
-  if (!anchor) return { shape, panel, offset: zero, grip: zero, up: false, inset: 0 }
-  const strip = shapeFor(wing ? 'live' : 'idle', metrics, wing, prefs)
+  if (!anchor) return { shape, panel, offset: zero, grip: zero, up: false, inset: 0, depth }
   const center = (width: number) => {
     const room = Math.max(0, (anchor.width - width) / 2)
     return Math.max(-room, Math.min(room, anchor.x - anchor.width / 2))
@@ -185,5 +189,5 @@ export function surfaceLayout(anchor: Snapshot['floating'], phase: Phase, metric
   shape.dx = offset.x - grip.x
   shape.dy = offset.y - grip.y
   if (!open) shape.bottom = shape.height / 2
-  return { shape, panel, offset, grip, up, inset }
+  return { shape, panel, offset, grip, up, inset, depth }
 }

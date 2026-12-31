@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { baseName, clock, elapsed, runsOutAt, shortWindow, timeUntil, untilReset, usagePercent } from '@shared/format'
-import { expandedSize, panelTabs } from '@shared/geometry'
-import { isActive, panelExtra } from '@shared/phase'
+import { contentHeight, expandedSize, panelTabs } from '@shared/geometry'
+import { homeBlock, isActive, panelExtra } from '@shared/phase'
 import { STATUS_TINT, STATUS_TITLE, TINT } from '@shared/tint'
 import { PROVIDER_TITLES, type AccountReading, type AgentSession, type Edge, type PermissionRequest, type Provider, type SymbolName, type UsageWindow } from '@shared/types'
 import { Cross, IconButton, LINGER, Middle, Pill, ProviderIcon, Segments, Spinner, StatusOrb, Swap, Symbol, useFlow } from './parts'
@@ -214,17 +214,24 @@ function useRowWindow(count: number, step: number, visible: number) {
   // A shorter or empty list must not leave a stale scroll offset when it grows again.
   if (row !== start) setRow(start)
   const first = Math.max(0, start - 4), end = Math.min(count, start + visible + 4)
-  const scroll = (top: number) => setRow(Math.max(0, Math.min(Math.floor(top / step), count - visible)))
+  const scroll = (box: HTMLElement) => {
+    const row = Math.max(0, Math.min(Math.floor(box.scrollTop / step), count - visible)), focused = document.activeElement?.closest('[aria-posinset]')
+    const at = focused && box.contains(focused) ? Number(focused.getAttribute('aria-posinset')) - 1 : row
+    // The row in focus is about to leave the page: the list takes over, or the keyboard would stop scrolling.
+    if (at < row - 4 || at >= row + visible + 4) box.focus({ preventScroll: true })
+    setRow(row)
+  }
   return { first, end, scroll }
 }
 const SESSION_STEP = 48
 const Sessions = memo(function Sessions() {
   const sessions = useKnotch(s => s.agents.sessions), showActivity = useKnotch(s => s.prefs.agentShowCommands)
-  const { first, end, scroll } = useRowWindow(sessions.length, SESSION_STEP, 12)
+  const visible = useKnotch(({ metrics, prefs, widgets }) => Math.min(12, Math.ceil((widgets?.tab === 'home' ? homeBlock('agents', metrics, prefs) : contentHeight(metrics, prefs)) / SESSION_STEP) + 1))
+  const { first, end, scroll } = useRowWindow(sessions.length, SESSION_STEP, visible)
   const list = useFlow<HTMLDivElement>(sessions.map(s => s.id), 0.96, `${first} ${end}`)
   if (!sessions.length) return <Empty symbol="sparkles" title="No agents running">Connect hooks to approve requests here.</Empty>
   return (
-    <div className="scroll min-h-0 flex-1 [overflow-anchor:none]" onScroll={e => scroll(e.currentTarget.scrollTop)}>
+    <div className="scroll min-h-0 flex-1 [overflow-anchor:none]" tabIndex={-1} onScroll={e => scroll(e.currentTarget)}>
       <div ref={list} role="list" className="relative flex flex-col gap-[4px]" style={{ paddingTop: first * SESSION_STEP, paddingBottom: (sessions.length - end) * SESSION_STEP }}>
         {sessions.slice(first, end).map((s, i) => <Row key={s.id} session={s} showActivity={showActivity} index={first + i} total={sessions.length} />)}
       </div>
@@ -266,7 +273,7 @@ const HistoryList = memo(function HistoryList() {
   const time = shortTime ??= new Intl.DateTimeFormat([], { timeStyle: 'short' })
   const date = shortDate ??= new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
   return (
-    <ul className="scroll min-h-0 flex-1 text-[11.5px] tabular-nums [overflow-anchor:none]" onScroll={e => scroll(e.currentTarget.scrollTop)}>
+    <ul className="scroll min-h-0 flex-1 text-[11.5px] tabular-nums [overflow-anchor:none]" onScroll={e => scroll(e.currentTarget)}>
       <li aria-hidden style={{ height: first * ROW_HEIGHT }} />
       {entries.slice(first, endIndex).map((e, i) => {
         const end = new Date(e.endedAt)

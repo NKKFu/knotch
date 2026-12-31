@@ -151,7 +151,7 @@ export class CodexWatcher {
     this.listen()
     await this.discover(true)
     if (this.stopped) return
-    this.timers.push(every(750, () => {
+    this.timers.push(every(1000, () => {
       for (const log of this.logs.values()) this.check(log.path)
     }), every(3000, () => {
       if (!this.watcher) {

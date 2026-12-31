@@ -54,13 +54,8 @@ body.settings {
 }
 :focus-visible { outline: 2px solid var(--color-blue); outline-offset: 1px; }
 
-@property --notch-background {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: #000;
-}
-
-.notch-theme {
+/* Each has its own colors, set in overlay.tsx. */
+.notch-theme, .emerge, .panel-layer {
   --color-white: contrast-color(var(--notch-background));
   --color-secondary: var(--notch-secondary);
   --color-tertiary: var(--notch-tertiary);
@@ -71,11 +66,14 @@ body.settings {
   --color-yellow: var(--notch-yellow);
   --color-red: var(--notch-red);
   color: var(--color-white);
-  transition: --notch-background var(--notch-color-duration) var(--smooth);
 }
+/* Between the color of the strip and the panel's, only the shape changes along the way. */
+.notch-shell { transition: fill var(--shell-timing); }
+.notch-shell > .piece { transition: background-color var(--shell-timing); }
 
 .scroll { overflow-y: auto; scrollbar-width: none; }
 .scroll::-webkit-scrollbar { display: none; }
+.scroll[tabindex='-1']:focus { outline: none; }
 /* A row that goes on beyond its ends fades there; one that fits stays whole. */
 /* Covers over the ends, since a mask would redraw the whole row at every frame of the panel's opening. */
 .edges { position: relative; isolation: isolate; timeline-scope: --edges; }
@@ -104,6 +102,9 @@ body.settings {
 .panel-layer { transform-origin: top; transition: opacity calc(.12s / var(--speed)) ease-out, scale calc(.18s / var(--speed)) var(--smooth); }
 .panel-layer[hidden] { display: none; }
 .panel-layer[inert] { visibility: hidden; opacity: 0; scale: .96; transition: none; pointer-events: none; }
+/* The strip waits until the panel has faded, or both would be read on top of each other. */
+.emerge:has(~ .panel-layer[data-leaving]) { transition-delay: calc(.08s / var(--speed)); }
+.panel-layer[data-leaving] { visibility: visible; scale: none; transition: opacity calc(.12s / var(--speed)) ease-out, scale calc(.12s / var(--speed)) ease-out; }
 @starting-style { .panel-layer { opacity: 0; scale: .96; } }
 @starting-style { .emerge { opacity: 0; scale: 0.92; } }
 .emerge.leaving { opacity: 0.3; scale: 0.944; transition: opacity 0.08s ease-out, scale 0.08s ease-out; pointer-events: none; }
@@ -130,14 +131,15 @@ body.settings {
 @keyframes comet { from { transform: translateX(0); } to { transform: translateX(-100%); } }
 .comet { animation-name: comet; }
 .panel-layer .comet { animation-iteration-count: infinite; }
-.panel-layer[inert] :is(.comet, .spokes, .ring-pulse) { animation-name: none; }
+.panel-layer[inert]:not([data-leaving]) :is(.comet, .spokes, .ring-pulse) { animation-name: none; }
+.panel-layer[data-leaving] :is(.comet, .spokes, .ring-pulse) { animation-play-state: paused; }
 @keyframes spokes { to { rotate: 360deg; } }
 .spokes { animation: spokes 0.8s steps(8) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .ring-pulse, .spokes, .comet { animation-name: none; }
   .emerge, .emerge.leaving, .fade, .fade.leaving, .panel-layer { scale: none !important; translate: none !important; filter: none; transition: none; }
   .thumb, .group:hover .reveal, .yield, .tint { transition: none; }
-  .notch-theme { transition: none; }
+  .notch-shell, .notch-shell > .piece { transition: none; }
 }
 
 /* The original's thin bars: the filled part follows --fill. */
@@ -151,20 +153,27 @@ body.settings {
 .slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 14px; margin-top: -5px; border-radius: 7px; background: var(--color-white); }
 
 .notch-anchor, .notch-frame { transform-origin: top center; }
+/* Drawn once and moved whole. */
+.notch-frame[data-moving] { will-change: transform; }
 [data-floating] .panel-layer { transform-origin: var(--origin); }
 /* Blur the assembled silhouette. Scaling the panel's shadow down to strip
    height also flattens its blur into two hard edges. */
 [data-floating]:not([data-near]) .notch-shell { filter: drop-shadow(0 4px 9px rgb(0 0 0 / .32)); }
+@property --impact { syntax: '<number>'; inherits: true; initial-value: 1; }
 /* Start on release, even after a long preview. Keep the grip and contents still. */
 @media (prefers-reduced-motion: no-preference) {
-  [data-landed] .notch-shell { animation: dock-land calc(510ms / var(--speed)) cubic-bezier(.25,.7,.35,1); }
+  [data-landed] .notch-shell { animation: dock-land calc(510ms / var(--speed)) cubic-bezier(.25,.7,.35,1) var(--arrival, 0ms); }
   [data-landed] .notch-base::after {
     content: ""; position: absolute; inset: 48% 0 0; opacity: 0;
     background: radial-gradient(ellipse at bottom, white, var(--color-accent) 32%, transparent 71%);
-    animation: dock-light calc(510ms / var(--speed)) ease-out;
+    animation: dock-light calc(510ms / var(--speed)) ease-out var(--arrival, 0ms);
   }
-  .notch-theme:not([data-closed]) [data-landed] .notch-shell { --impact: 0; }
-  .notch-theme:not([data-closed]) [data-landed] .notch-base::after { visibility: hidden; }
+  /* The bar and the lock of a strip dropped at once show up when it has grown around them. */
+  [data-landed=strip] .notch-handle[data-physical] i { animation: hold-back calc(510ms / var(--speed)) var(--arrival, 0ms) backwards; }
+  :is([data-preview], [data-landed]) .notch-handle[data-physical] svg { animation: hold-back calc(.3s / var(--speed)) backwards; }
+  /* Opened meanwhile, the bounce eases out: a panel of this size must not stretch. */
+  [data-landed=panel] .notch-shell { --impact: 0; transition: --impact calc(.1s / var(--speed)) ease-out, fill var(--shell-timing); }
+  [data-landed=panel] .notch-base::after { visibility: hidden; }
 }
 @keyframes dock-land {
   0%, 100% { transform: none; }
@@ -172,6 +181,7 @@ body.settings {
   39% { transform: scale(calc(1 - .018 * var(--impact)), calc(1 + .26 * var(--impact))); }
   66% { transform: scale(calc(1 + .015 * var(--impact)), calc(1 - .035 * var(--impact))); }
 }
+@keyframes hold-back { 0%, 70% { opacity: 0; } }
 @keyframes dock-light {
   0% { opacity: 0; scale: .12 1; }
   22% { opacity: .92; scale: .62 1; }
@@ -179,34 +189,40 @@ body.settings {
 }
 /* Stay at the destination, independent of the pill's translation and tilt. */
 .dock-guide {
-  position: absolute; left: 50%; top: 0; translate: -50% 0; pointer-events: none;
-  border: 1.5px solid color-mix(in srgb, var(--color-accent) 68%, white);
+  position: absolute; left: 50%; top: 0; translate: -50% 0; pointer-events: none; transform-origin: top center;
+  scale: calc(1.14 - .14 * var(--proximity)) calc(.94 + .18 * var(--proximity));
+  transition: scale calc(.2s / var(--speed)) var(--smooth);
+}
+/* The rim and the reflection fade on their own. Fading them as one, the browser would draw them apart at every frame. */
+.dock-guide::before, .dock-guide i {
+  position: absolute; inset: 0; opacity: calc(.56 + .44 * var(--proximity));
+  transition: opacity calc(.14s / var(--speed));
+}
+.dock-guide::before {
+  content: ""; border: 1.5px solid color-mix(in srgb, var(--color-accent) 68%, white);
   border-top: 0; border-radius: 0 0 12px 12px;
   background: linear-gradient(transparent, color-mix(in srgb, var(--color-accent) 22%, transparent));
   box-shadow: 0 2px 10px color-mix(in srgb, var(--color-accent) 28%, transparent);
-  opacity: calc(.56 + .44 * var(--proximity)); transform-origin: top center;
-  scale: calc(1.14 - .14 * var(--proximity)) calc(.94 + .18 * var(--proximity));
-  transition: opacity calc(.14s / var(--speed)), scale calc(.2s / var(--speed)) var(--smooth);
 }
 /* A single soft reflection follows the pill along the lower rim. */
-.dock-guide::after {
-  content: ""; position: absolute; bottom: -1px; left: 25%; width: 50%; height: 100%;
-  background: radial-gradient(ellipse at bottom, rgb(255 255 255 / .86), transparent 66%);
-  mask-image: linear-gradient(transparent 48%, black);
+.dock-guide i::after {
+  content: ""; position: absolute; bottom: 0; left: 25%; width: 50%; height: 52%;
+  background: radial-gradient(47% 100% at bottom, rgb(255 255 255 / .86), rgb(255 255 255 / .32) 50%, transparent);
   translate: calc(var(--direction) * 36%) 0;
   transition: translate calc(.16s / var(--speed)) var(--smooth);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dock-guide::after { animation: dock-breathe calc(1.25s / var(--speed)) ease-in-out infinite alternate; }
+  .dock-guide i::after { animation: dock-breathe calc(1.25s / var(--speed)) ease-in-out infinite alternate; }
 }
 @keyframes dock-breathe {
   from { opacity: .4; scale: .72 1; }
   to { opacity: 1; scale: 1.22 1; }
 }
-.dock-guide[data-physical] { border-radius: 0 0 18px 18px; }
-.dock-guide[data-ready] { opacity: 0; scale: .92 .7; }
-@starting-style { .dock-guide { opacity: 0; scale: .92 .7; } }
-.notch-anchor[data-magnetic] { transition: translate calc(95ms / var(--speed)) ease-out; }
+.dock-guide[data-physical]::before { border-radius: 0 0 18px 18px; }
+.dock-guide[data-ready] { scale: .92 .7; }
+.dock-guide[data-ready]::before, .dock-guide[data-ready] i { opacity: 0; }
+.dock-guide[data-ready] i::after { animation-play-state: paused; }
+@starting-style { .dock-guide { scale: .92 .7; } .dock-guide::before, .dock-guide i { opacity: 0; } }
 /* Finish the join at the edge. A flare in midair looks like a torn corner. */
 .notch-flare svg { transform-origin: top; transition: scale calc(120ms / var(--speed)) var(--smooth) calc(90ms / var(--speed)); }
 [data-floating]:not([data-near]) .notch-flare svg { scale: 1 0; transition: none; }
@@ -214,6 +230,9 @@ body.settings {
   position: absolute; top: 0; left: 50%; translate: -50% 0; cursor: grab; touch-action: none;
 }
 .notch-handle:focus { outline: none; }
+/* The bar of a locked strip follows its lower edge. */
+.notch-handle[aria-pressed=true] { transition: height calc(var(--follow, .31s) / var(--speed)) var(--smooth); }
+.notch-handle[data-growing] { --follow: .4s; }
 .notch-theme[data-closed], .notch-theme[data-closed] .notch-handle { cursor: pointer; }
 .notch-theme[data-dragging], .notch-theme[data-dragging] .notch-handle, .notch-theme .notch-handle:active { cursor: grabbing; }
 .notch-handle[data-resting] span { visibility: hidden; }
@@ -233,7 +252,7 @@ body.settings {
 }
 .notch-handle i:last-child { translate: 6px 0; }
 .notch-handle svg {
-  transform-origin: center; opacity: 0; scale: .45; transition: translate calc(.23s / var(--speed)) var(--smooth), scale calc(.28s / var(--speed)) cubic-bezier(.2,1.5,.4,1), opacity .14s;
+  transform-origin: center; opacity: 0; scale: .45; transition: translate calc(var(--follow, .23s) / var(--speed)) var(--smooth), scale calc(.28s / var(--speed)) cubic-bezier(.2,1.5,.4,1), opacity .14s;
 }
 .notch-handle .shackle {
   transform-origin: 6px 9px; transform: rotate(-24deg);
@@ -244,6 +263,8 @@ body.settings {
 .notch-handle[data-icon] svg { scale: 1; opacity: 1; }
 .notch-handle[data-icon] span { opacity: .82; }
 .notch-anchor[data-preview] .notch-handle[data-physical] svg { transition-delay: 0s, 85ms, 85ms; }
+/* A locked strip keeps its bar at the lower edge, once it is there. */
+.notch-anchor[data-preview] .notch-handle[data-physical] i { opacity: 0; transition: none; }
 .notch-handle[aria-pressed=true] svg { pointer-events: auto; cursor: inherit; }
 .notch-handle[data-physical][aria-pressed=true] i:first-child { translate: -6px 0; }
 .notch-handle[data-physical][aria-pressed=true] i:last-child { translate: 6px 0; }
@@ -264,11 +285,11 @@ body.settings {
 }
 @media (prefers-reduced-motion: reduce) {
   .dock-guide:not([data-ready]) { scale: 1; }
-  .dock-guide::after { translate: none; }
-  .dock-guide, .dock-guide::after, .notch-anchor[data-magnetic], .notch-flare svg, .notch-handle * { transition: none !important; }
+  .dock-guide i::after { translate: none; }
+  .dock-guide, .dock-guide::before, .dock-guide i, .dock-guide i::after, .notch-flare svg, .notch-handle, .notch-handle * { transition: none !important; }
 }
 [data-floating] .panel-layer > div {
   max-height: calc(var(--panel-height) - var(--panel-inset));
 }
-[data-floating]:not([data-up]) .panel-layer { top: var(--panel-inset); }
-[data-up] .panel-layer > div > [role=separator][aria-orientation=horizontal] { top: 0; bottom: auto; }
+[data-floating] .panel-layer:not([data-up]) { top: var(--panel-inset); }
+.panel-layer[data-up] > div > [role=separator][aria-orientation=horizontal] { top: 0; bottom: auto; }

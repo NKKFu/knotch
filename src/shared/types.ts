@@ -196,6 +196,8 @@ export interface Snapshot {
   floating?: { x: number; y: number; width: number; height: number; dockTarget?: boolean } | null
   moving?: boolean
   docking?: { x: number; y: number } | null
+  /** The last drag was called off, and the strip is back where it began. */
+  cancelled?: boolean
   /** Hidden for a moment, to reach what is behind. */
   peeking: boolean
   /** The panel is being dragged by a corner: it follows the cursor without springs. */

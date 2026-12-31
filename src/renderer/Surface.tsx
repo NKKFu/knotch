@@ -44,7 +44,8 @@ function keyframes(m: Morph) {
 function buildRuns(parts: Part[], m: Morph) {
   const tracks = keyframes(m)
   // Docked, nothing moves sideways: an animation that stays in place would still give everything inside another layer.
-  const moves = parts.filter(([name]) => tracks[name].some(k => k.transform !== tracks[name][0]!.transform))
+  // Nor does what has no height all along.
+  const moves = parts.filter(([name]) => tracks[name].some(k => k.transform !== tracks[name][0]!.transform) && !tracks[name].every(k => String(k.transform).endsWith(', 0)')))
   return (moves.length ? moves : parts.slice(0, 1)).map(([name, node]) => new Animation(new KeyframeEffect(node, tracks[name], { duration: m.duration * 1000 })))
 }
 
@@ -110,8 +111,8 @@ export function Surface({ shape, panel, springFor, elevated, hidden, instant, mo
   return (
     <div ref={at('position')} className="absolute inset-0 transition-opacity" style={{ opacity: hidden ? 0 : 1, transitionDuration: hidden ? '100ms' : '220ms' }}>
       <div className="pointer-events-none absolute inset-0" style={{ opacity: elevated && !floating ? 1 : 0, transition: `opacity ${SHADOW_FADE}ms ease-out` }}><i ref={at('shadow')} className="piece" style={{ width: panel.width - 2, height: panel.height - 1, borderRadius: floating ? panel.bottom : `0 0 ${panel.bottom}px ${panel.bottom}px`, boxShadow: '0 6px 28px rgb(0 0 0 / .5)' }} /></div>
-      <div className="notch-shell pointer-events-none absolute inset-0 origin-top fill-(--notch-background)">
-        <i ref={at('body')} className="piece size-[100px] bg-(--notch-background)" /><i ref={at('base')} className="piece notch-base size-[100px] bg-(--notch-background)" />
+      <div className="notch-shell pointer-events-none absolute inset-0 origin-top fill-(--shell)">
+        <i ref={at('body')} className="piece size-[100px] bg-(--shell)" /><i ref={at('base')} className="piece notch-base size-[100px] bg-(--shell)" />
         {(['left', 'right'] as const).map(side => <i key={side} ref={at(`${side}Corner`)} className="piece size-16"><svg width="64" height="64" className="block"><path d={cornerPath(64)} /></svg></i>)}
         {(['left', 'right'] as const).map(side => <i key={side} ref={at(`${side}Upper`)} className="piece size-16"><svg width="64" height="64" className="block"><path d={cornerPath(64)} /></svg></i>)}
         {(['left', 'right'] as const).map(side => <i key={side} ref={at(`${side}Flare`)} className="piece notch-flare"><svg width={FLARE} height={FLARE} className="block overflow-visible"><path d={flarePath(FLARE)} /></svg></i>)}

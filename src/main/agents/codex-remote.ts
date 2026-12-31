@@ -76,7 +76,7 @@ export class CodexRemoteWatcher {
 
   start(): void {
     this.poll()
-    this.timer = every(1500, () => this.poll())
+    this.timer = every(2000, () => this.poll())
   }
 
   stop(): void { this.timer?.() }

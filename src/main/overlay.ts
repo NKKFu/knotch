@@ -3,7 +3,7 @@ import { BrowserWindow, screen, type Display, type MouseInputEvent, type Rectang
 import { merge } from './prefs'
 import { enteredFromSide, expandedSize, FOOTER, isBehindBand, isInside, leastWidth, SHADOW, surfaceLayout } from '@shared/geometry'
 import { homeTabs, type TabId } from '@shared/widgets'
-import { HOME_MOST, HOME_ROW, homeBlock, liveWing, MAX_ICONS, panelExtra, phaseOf, wingWidth } from '@shared/phase'
+import { HOME_MOST, HOME_ROW, homeBlock, liveWing, panelExtra, phaseOf } from '@shared/phase'
 import type { Edge, Prefs, Snapshot } from '@shared/types'
 import type { Hub } from './hub'
 import { Keyboard } from './keyboard'
@@ -12,6 +12,8 @@ import { chooseDisplay, metricsOf, readNotches } from './displays'
 
 const FAR = 32, NEAR = 8, RESTING = 96, STILL = 64
 const PREPARE_COOLDOWN = 10000, REOPEN_COOLDOWN = 650
+/** A little longer than the page's glide to the edge and `dock-land` together. */
+const LANDING = 700
 
 /**
  * The surface over the notch. The window has a fixed size and lets every click through,
@@ -41,8 +43,12 @@ export class Overlay {
   private lastOutside: { dx: number; depth: number } | null = null
   private awaySince = 0
   private timer?: NodeJS.Timeout
+  private landing?: NodeJS.Timeout
   private sleeping = false
   private forwarded = false
+  /** The page last saw the pointer over the strip. */
+  private pointed = false
+  private readonly pressed = new Set<MouseInputEvent['button']>()
   private quietTicks = 0
   private lastPoint?: { x: number; y: number }
   private lastSample?: Snapshot
@@ -77,7 +83,9 @@ export class Overlay {
     this.ignoreClicks()
     // Native mouse moves can arrive between polling ticks, even while clicks
     // pass through the transparent part of the window. Keep polling as a fallback.
-    const motion = (_event: unknown, mouse: MouseInputEvent) => {
+    const motion = (event: { preventDefault(): void }, mouse: MouseInputEvent) => {
+      if (mouse.type === 'mouseDown') this.pressed.add(mouse.button)
+      else if (mouse.type === 'mouseUp') this.pressed.delete(mouse.button)
       if (!this.timer || this.hub.state.peeking) return
       if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseEnter' && mouse.type !== 'mouseLeave') return
       if (!this.interactive && mouse.type === 'mouseMove') this.forwarded = true
@@ -88,9 +96,14 @@ export class Overlay {
       this.quietTicks = 0
       // Handle exits even if the polling timer is delayed after a long pause.
       // Moving within an already active panel needs no additional OS cursor query.
-      if (!this.hub.state.floating && this.expanded && this.interactive && this.cursorEntered && !this.outsideSince && mouse.type === 'mouseMove'
-          && isInside(this.layout.shape, mouse.x - this.bounds.width / 2, mouse.y, 0)) return
-      this.sample(this.cursor())
+      if (this.hub.state.floating || !this.expanded || !this.interactive || !this.cursorEntered || this.outsideSince || mouse.type !== 'mouseMove'
+          || !isInside(this.layout.shape, mouse.x - this.bounds.width / 2, mouse.y, 0)) this.sample(this.cursor())
+      // Most of the window is empty. The page needs the first move outside the strip, which ends any hover, and none after it.
+      // While a button is held, as on a slider, it needs them all. What counts is where the event is: the pointer can be further by now.
+      const { offset, shape } = this.layout, held = this.pressed.size > 0
+      const over = isInside(shape, mouse.x - this.bounds.width / 2 - offset.x, mouse.y - offset.y, 8)
+      if (mouse.type === 'mouseMove' && !over && !held && !this.pointed && !this.interactive) event.preventDefault()
+      else this.pointed = over || held
     }
     if (this.forwardsMoves) this.window.webContents.on('before-mouse-event', motion)
 
@@ -135,10 +148,10 @@ export class Overlay {
     await keepInPlace(this.window)
     this.tick()
   }
-  stop(): void { clearTimeout(this.timer); this.timer = undefined; this.cleanup() }
+  stop(): void { clearTimeout(this.landing); clearTimeout(this.timer); this.timer = undefined; this.cleanup() }
 
   /** Keep enough room in the window for every tab, even at a display edge. */
-  private place(dockDisplay?: number): void {
+  private place(dockDisplay?: number, landing = false): void {
     this.dragScreen = undefined
     const { prefs } = this.hub.state
     // Keep the saved position when a monitor is temporarily disconnected.
@@ -146,21 +159,20 @@ export class Overlay {
     const target = position && screen.getAllDisplays().find(d => d.id === position.display)
     const display = target ?? chooseDisplay(prefs.display), metrics = metricsOf(display)
     if (JSON.stringify(metrics) !== JSON.stringify(this.hub.state.metrics)) this.hub.set({ metrics })
-    const size = expandedSize(metrics, prefs)
-    const widestStrip = metrics.notch.width + 2 * wingWidth(MAX_ICONS + 1) + 16
-    const wanted = Math.ceil(Math.max(size.width, widestStrip)) + 2 * SHADOW
-    // Matching parity keeps the center pixel aligned on both odd and even screens.
-    const width = Math.min(display.bounds.width, wanted + ((wanted ^ display.bounds.width) & 1))
+    const size = expandedSize(metrics, prefs), b = display.bounds
+    // Always as wide as the display: the system can show the page's next frame before it moves the window. If the left edge
+    // ever changed, the strip would jump aside for that frame.
     // Always as tall as Home can get: changing with it, the window would cut the panel while it moves.
-    const next = { x: Math.round(display.bounds.x + (display.bounds.width - width) / 2), y: display.bounds.y, width, height: Math.ceil(Math.max(size.height + 70, !prefs.agentsOnly && prefs.tabs.includes('home') ? display.bounds.height * HOME_MOST : 0)) + SHADOW }
-    const b = display.bounds
+    const next = { ...b, height: Math.ceil(Math.max(size.height + 70, !prefs.agentsOnly && prefs.tabs.includes('home') ? b.height * HOME_MOST : 0)) + SHADOW }
     const a = target && position && { x: b.x + Math.round(position.x * b.width), y: b.y + Math.round(position.y * b.height) }
     if (a) {
-      // The panel can grow on either side of the grip. During capture, keep
-      // the native window still and move only compositor layers.
+      clearTimeout(this.landing)
+      this.landing = undefined
       next.height = b.height
-      if (this.grab?.moved) next.width = b.width
-      next.x = Math.round(Math.max(b.x, Math.min(b.x + b.width - next.width, a.x - next.width / 2)))
+    } else if (landing || this.landing) {
+      // The strip may come from far below: it lands before the window shrinks around it.
+      next.height = b.height
+      if (landing) this.settle(LANDING / Math.max(0.25, prefs.animationSpeed))
     }
     const floating = a ? { x: a.x - next.x, y: a.y - next.y, width: next.width, height: next.height, dockTarget: display.id === dockDisplay } : null
     if (JSON.stringify(floating) !== JSON.stringify(this.hub.state.floating ?? null)) this.hub.set({ floating })
@@ -171,6 +183,17 @@ export class Overlay {
     this.lastSample = undefined
     this.bounds = next
     this.refresh()
+  }
+
+  private settle(ms: number): void {
+    clearTimeout(this.landing)
+    this.landing = setTimeout(() => {
+      // Held again already: the window must not change under the pointer.
+      if (this.grab) return this.settle(ms)
+      this.landing = undefined
+      this.hub.set({ docking: null })
+      this.place()
+    }, ms)
   }
 
   lock(): void {
@@ -193,7 +216,7 @@ export class Overlay {
       if (this.drag || this.grab || !Number.isFinite(grab.x) || !Number.isFinite(grab.y)) return
       const origin = this.layout.grip
       this.grab = {
-        x: grab.x, y: Math.min(grab.y, this.hub.state.metrics.notch.height - 1), moved: false,
+        x: grab.x, y: Math.min(grab.y, this.layout.depth - 1), moved: false,
         startX: this.bounds.x + this.bounds.width / 2 + origin.x + grab.x,
         startY: this.bounds.y + origin.y + grab.y
       }
@@ -213,7 +236,7 @@ export class Overlay {
     this.dropped = true
     if (cancel) {
       this.dragPosition = undefined
-      this.hub.set({ moving: false, docking: null })
+      this.hub.set({ moving: false, docking: null, cancelled: true })
       this.place()
     } else {
       this.hub.set({ moving: false })
@@ -225,17 +248,17 @@ export class Overlay {
   resetPosition(): void {
     this.grab = undefined
     this.dropped = false
-    const docking = this.hub.state.floating ? { x: 0, y: 0 } : null
-    this.hub.set({ moving: false, docking })
-    this.savePosition(null)
+    const away = !!this.hub.state.floating
+    this.hub.set(away ? { moving: false, docking: { x: 0, y: 0 } } : { moving: false })
+    this.savePosition(null, away)
   }
 
-  private savePosition(position: Prefs['position']): void {
+  private savePosition(position: Prefs['position'], landing = !position): void {
     this.dragPosition = undefined
     const prefs = { ...this.hub.state.prefs, position }
     this.hub.set({ prefs })
     this.save(prefs)
-    this.place()
+    this.place(undefined, landing)
     this.lastSample = undefined
   }
 
@@ -244,7 +267,7 @@ export class Overlay {
     if (!grab.moved) {
       if (Math.hypot(p.x - grab.startX, p.y - grab.startY) < 5) return
       grab.moved = true
-      this.hub.set({ moving: true, docking: null })
+      this.hub.set({ moving: true, docking: null, cancelled: false })
       if (!this.hub.state.locked) {
         this.pin(false)
         this.collapse()
@@ -266,12 +289,14 @@ export class Overlay {
     const margin = this.hub.state.docking ? 10 : 0
     const docking = home.id === display.id && Math.abs(dx) <= 84 + margin && aboveEdge
       ? { x: dx, y: dy } : null
-    if (docking?.x !== this.hub.state.docking?.x || docking?.y !== this.hub.state.docking?.y) this.hub.set({ docking })
+    // Attached to the edge, it stays there wherever the pointer goes meanwhile.
+    const attached = !!docking && !!this.hub.state.docking
+    if (!docking !== !this.hub.state.docking) this.hub.set({ docking })
     const localX = Math.max(0, Math.min(b.width, x - b.x)), localY = Math.max(0, Math.min(b.height, y - b.y))
     this.dragPosition = { display: display.id, x: localX / b.width, y: localY / b.height }
     const floating = this.hub.state.floating
     if (within && floating) {
-      if (floating.x !== localX || floating.y !== localY) this.hub.set({ floating: { ...floating, x: localX, y: localY } })
+      if (!attached && (floating.x !== localX || floating.y !== localY)) this.hub.set({ floating: { ...floating, x: localX, y: localY } })
     } else {
       this.place(home.id)
       this.dragScreen = { display, home, height }
@@ -302,8 +327,15 @@ export class Overlay {
   private visibility(): void {
     if (this.away === this.hidden) return
     this.hidden = this.away
-    if (this.hidden) { if (this.mac) panelCursor(); this.window.hide() }
-    else this.window.showInactive()
+    if (this.hidden) {
+      if (this.mac) panelCursor()
+      // Nothing follows the pointer meanwhile. Shown again, the window must not take clicks that are no longer over the strip.
+      this.setInteractive(false)
+      this.window.hide()
+    } else {
+      this.lastSample = undefined
+      this.window.showInactive()
+    }
   }
   expand(): void {
     if (this.grab || this.hub.state.locked) return
@@ -385,6 +417,7 @@ export class Overlay {
     if (on && this.drag) this.resize(null)
     if (on && this.mac) panelCursor()
     this.sleeping = on
+    this.pressed.clear()
     clearTimeout(this.timer)
     this.timer = undefined
     if (!on) {
@@ -401,7 +434,8 @@ export class Overlay {
     // Back off fully only after this window has actually received pass-through moves. Without them,
     // a cursor that rests this far away is still seen moving well before it could arrive.
     // The room that Home may need below the panel is as far as anywhere else.
-    const far = point.y - this.bounds.y > expandedSize(this.hub.state.metrics, this.hub.state.prefs).height + 70 + SHADOW || Math.abs(point.x - this.bounds.x - this.bounds.width / 2) > this.bounds.width / 2
+    const { width, height } = expandedSize(this.hub.state.metrics, this.hub.state.prefs)
+    const far = point.y - this.bounds.y > height + 70 + SHADOW || Math.abs(point.x - this.bounds.x - this.bounds.width / 2 - this.layout.offset.x) > width / 2 + SHADOW
     // Kept open, the panel has nothing to decide while the cursor is elsewhere.
     if (far && this.hub.state.pinned && !this.interactive && !this.grab && !this.drag) near = false
     const distant = !near && !timing && far && !this.hub.state.peeking, away = this.forwarded && distant

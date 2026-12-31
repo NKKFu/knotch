@@ -297,6 +297,7 @@ async function main(): Promise<void> {
     if (next.replaceSystemHUD && !old.replaceSystemHUD && process.platform === 'darwin') systemPreferences.isTrustedAccessibilityClient(true)
     system.update()
     file.schedule(next)
+    if (old.position && !next.position && hub.state.floating) overlay.resetPosition()
     if (next.launchAtLogin !== old.launchAtLogin) launchAtLogin(next.launchAtLogin)
     if (next.agentsOnly !== old.agentsOnly || String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage || next.agentCloud !== old.agentCloud) agents.update()
     if (old.agentNotifyLimits && !next.agentNotifyLimits) store.muteLimits()
