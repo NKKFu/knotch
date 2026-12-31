@@ -135,11 +135,15 @@ if (!process.versions.electron) {
     const [GENERAL, TABS, AGENTS, APPEARANCE, , UPDATES] = [0, 1, 2, 3, 4, 5]
     await pane(TABS)
     await until(() => has('Agents only'))
-    const toggleOnly = () => evaluate(`document.querySelector('button[aria-label="Agents only"]').click()`)
-    await toggleOnly()
+    const agentsOnly = 'button[aria-label="Agents only"]'
+    const setAgentsOnly = async enabled => {
+      await evaluate(`document.querySelector('${agentsOnly}').click()`)
+      await until(() => evaluate(`document.querySelector('${agentsOnly}').getAttribute('aria-checked') === '${enabled}'`))
+    }
+    await setAgentsOnly(true)
     await request({ ctl: ['expand'] })
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 1 && document.body.innerText.includes('design-system')"))
-    await toggleOnly()
+    await setAgentsOnly(false)
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 7"))
     assert.equal(await inspect("window.knotch.accounts({kind:'list'}).then(() => true, () => false)"), false)
     await request({ ctl: ['collapse'] })

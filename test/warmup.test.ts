@@ -5,12 +5,12 @@ import { emptyWidgets } from '../src/shared/widgets'
 
 // Half a second between looks at the panel is 10 ms here.
 vi.mock('node:timers/promises', () => ({ setTimeout: (ms: number) => new Promise(resolve => setTimeout(resolve, ms / 50)) }))
-const page = { panel: true, image: true, delay: 0, script: () => {} }
+const page = { panel: true, image: true, script: () => {} }
 const windows: { options: Record<string, unknown>; destroyed: boolean; sent: StatePatch[]; webContents: unknown }[] = []
 vi.mock('electron', () => {
   class BrowserWindow {
     destroyed = false; sent: StatePatch[] = []
-    webContents = { send: (_: string, patch: StatePatch) => this.sent.push(patch), executeJavaScript: async () => { page.script(); if (page.delay) await new Promise(resolve => setTimeout(resolve, page.delay)); return page.panel }, sendInputEvent: () => {} }
+    webContents = { send: (_: string, patch: StatePatch) => this.sent.push(patch), executeJavaScript: async () => { page.script(); return page.panel }, sendInputEvent: () => {} }
     constructor(public options: Record<string, unknown>) { windows.push(this) }
     setIgnoreMouseEvents = () => {}; showInactive = () => {}; getBounds = () => ({ x: 0, y: 0, width: 800, height: 900 })
     isDestroyed = () => this.destroyed; destroy = () => { this.destroyed = true }
@@ -26,7 +26,7 @@ const state = {
   widgets: { ...emptyWidgets(), clips: [{ id: 1, text: 'private clip', at: 0 }], terminal: { output: 'private output', running: true, recent: [] } }
 } as unknown as Snapshot
 const now = () => state, bounds = () => ({ x: 0, y: 0, width: 800, height: 900 })
-beforeEach(() => { windows.length = 0; Object.assign(page, { panel: true, image: true, delay: 0, script: () => {} }) })
+beforeEach(() => { windows.length = 0; Object.assign(page, { panel: true, image: true, script: () => {} }) })
 
 it('goes through the panel unseen, with sample content only, and leaves nothing behind', async () => {
   const warmUp = new WarmUp()
@@ -75,14 +75,21 @@ it('keeps what it has done when the panel opens again and again', async () => {
   expect(all).toBeLessThan(whole * 3)
 })
 it('waits longer when the panel is in constant use', async () => {
-  // Used again right after each page loads, for a while.
-  const warmUp = new WarmUp(), stop = Date.now() + 1200
-  let timer: NodeJS.Timeout | undefined
-  page.script = () => { if (Date.now() < stop && !timer) timer = setTimeout(() => { timer = undefined; warmUp.pause() }, 0) }
-  page.delay = 5
-  expect(await warmUp.run(now, bounds, async () => {}, () => false)).toBe(true)
-  // Always waiting 50 ms, it would load about twenty.
-  expect(windows.length).toBeLessThan(12)
+  vi.useFakeTimers({ now: 0 })
+  try {
+    const warmUp = new WarmUp()
+    const attempts: number[] = []
+    const done = warmUp.run(now, bounds, async () => {
+      attempts.push(Date.now())
+      if (attempts.length <= 3) warmUp.pause()
+    }, () => false)
+
+    await vi.runAllTimersAsync()
+    expect(attempts).toEqual([0, 50, 170, 290])
+    expect(await done).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 it('starts over when other tabs are chosen halfway', async () => {
   const warmUp = new WarmUp()
