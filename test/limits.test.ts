@@ -8,11 +8,13 @@ import { LimitAlerts } from '../src/main/agents/limits'
 import * as processes from '../src/main/agents/processes'
 import { AgentService } from '../src/main/agents/service'
 import { AgentStore, USAGE_TTL } from '../src/main/agents/store'
+import { spoken } from '../src/renderer/notice'
 import { runsOutAt } from '../src/shared/format'
 import { translate } from '../src/shared/locale'
 import type { Notice } from '../src/shared/types'
 import { fakeHub } from './helpers'
 
+vi.mock('../src/renderer/widgets/Widgets', () => ({ SF: () => null }))
 vi.mock('electron', () => ({ safeStorage: {
   isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
   encryptStringAsync: async (s: string) => Buffer.from(s), decryptStringAsync: async (b: Buffer) => ({ result: b.toString() })
@@ -447,7 +449,15 @@ it('names the account in its notice, and leaves 100% for a limit that is reached
     hub.state.prefs.language = 'pt-BR'
     store.warn('a', 'Work', 'opencode', [{ label: 'Monthly', usedPercent: 99.6 }])
     store.setUsage('codex', [{ label: 'Weekly', usedPercent: 100 }], Date.now())
-    expect(posted).toMatchObject([{ kind: 'waiting', short: '99% usado', detail: 'Work · Mensal' }, { kind: 'error', detail: 'Semanal' }])
+    store.warn('a', 'Work', 'opencode', [{ label: 'Monthly', usedPercent: 100 }])
+    expect(posted).toMatchObject([{ kind: 'waiting', short: '99% usado', detail: 'Work · Mensal', account: { name: 'Work', used: '99%' } }, { kind: 'error', detail: 'Semanal' },
+      { kind: 'error', account: { name: 'Work', used: '100%' } }])
+    expect(posted[1]!.account).toBeUndefined()
+    // Named like its tool, it is still not the main account.
+    hub.state.prefs.language = 'en'
+    store.warn('b', 'Cursor', 'cursor', [{ label: 'Monthly', usedPercent: 92 }])
+    expect(posted[3]).toMatchObject({ detail: 'Cursor · Monthly', account: { name: 'Cursor', used: '92%' } })
+    expect([posted[1]!, posted[3]!].map(n => spoken(n as Notice))).toEqual(['Codex · Limite atingido, Semanal', 'Cursor · 92% used, Monthly'])
   } finally { store.stop() }
 })
 

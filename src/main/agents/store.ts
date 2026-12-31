@@ -302,10 +302,11 @@ export class AgentStore {
       if (!this.prefs.agentNotifyLimits) continue
       if (out) this.sound('error')
       const t = (text: string) => translate(this.prefs.language, text), reset = untilReset(window, now)
-      const used = out ? t('Limit reached') : `${Math.min(99, usagePercent(window, false))}% ${t('used')}`
-      this.post({ key: 'limit-' + key, kind: out ? 'error' : 'waiting', title: `${name} · ${used}`, short: used, provider, duration: 7,
+      const percent = `${out ? 100 : Math.min(99, usagePercent(window, false))}%`, used = out ? t('Limit reached') : `${percent} ${t('used')}`
+      const extra = id !== provider
+      this.post({ key: 'limit-' + key, kind: out ? 'error' : 'waiting', title: `${name} · ${used}`, short: used, provider, duration: 7, account: extra ? { name, used: percent } : undefined,
         // The notch shows the short text beside the icon, so the account goes here.
-        detail: [name !== PROVIDER_TITLES[provider] && name, window.group, t(window.label), reset && `${t('resets in')} ${reset}`].filter(Boolean).join(' · ') })
+        detail: [extra && name, window.group, t(window.label), reset && `${t('resets in')} ${reset}`].filter(Boolean).join(' · ') })
     }
   }
   /** The notices were turned off: the ones in line go too. */

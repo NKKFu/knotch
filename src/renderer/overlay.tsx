@@ -299,7 +299,9 @@ function Sides() {
   const notice = useKnotch(s => s.phase === 'notification' ? s.notice : null)
   // While the sides fold back, they keep showing what they had.
   if (strip.shown.length) last.current = strip
-  const { shown, hidden } = last.current, trailing = useRef<HTMLDivElement>(null)
+  // Under the notch, the account in a notice needs the room of the agents after the first ones.
+  const total = last.current.shown.length + last.current.hidden, shown = below && notice?.account && total > 3 ? last.current.shown.slice(0, 2) : last.current.shown
+  const hidden = total - shown.length, trailing = useRef<HTMLDivElement>(null)
   const icons = useFlow<HTMLDivElement>([...shown.map(s => s.id), ...(hidden ? ['+'] : [])], 0.5), own = wingWidth(shown.length + hidden), wing = notice ? noticeWing(own, notice.style) : own
   // Both sides ride their edges as they widen or narrow, instead of jumping to where those will be.
   const placed = useRef(wing)
@@ -369,13 +371,17 @@ function Summary({ active, waiting, finished, status, since }: AgentStrip) {
   return <span className="tint" style={{ color: STATUS_TINT[status] }}>{active > 1 ? `${active} ${t("active")}` : since ? <Elapsed since={since} /> : null}</span>
 }
 
+/** A long name gives way, never the usage. */
+function NoticeAccount({ notice: n }: { notice: Notice }) {
+  return <><span className="min-w-0 truncate">{n.account!.name}</span><span className="shrink-0" style={{ color: tintOf(n) }}>{n.account!.used}</span></>
+}
 /** Icon and a few words, across from the agents. */
 function NoticeBeside({ notice: n }: { notice: Notice }) {
   const text = n.style === 'indicator' ? n.detail || n.title : n.short ?? n.title
   return (
     <span role="status" aria-label={spoken(n)} className="flex min-w-0 items-center gap-1.5">
       <NoticeIcon notice={n} />
-      {n.level !== undefined ? <Level notice={n} /> : <span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{text}</span>}
+      {n.level !== undefined ? <Level notice={n} /> : n.account ? <NoticeAccount notice={n} /> : <span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{text}</span>}
     </span>
   )
 }
@@ -387,7 +393,8 @@ function NoticeAlone({ notice: n }: { notice: Notice }) {
   return (
     <Activity_ wing={noticeWing(0, n.style)} metrics={metrics} below={below} trailing={detail}>
       <span role="status" aria-label={spoken(n)} className="flex min-w-0 items-center gap-1.5 pr-1">
-        <NoticeIcon notice={n} /><span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{(n.provider || below) && n.short ? n.short : n.title}</span>
+        <NoticeIcon notice={n} />{below && n.account ? <NoticeAccount notice={n} />
+          : <span className="min-w-0 truncate" style={{ color: n.provider && tintOf(n) }}>{(n.provider || below) && n.short ? n.short : n.title}</span>}
       </span>
     </Activity_>
   )

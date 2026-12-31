@@ -103,6 +103,8 @@ export interface Notice {
   style?: 'indicator' | 'track'
   /** What fits next to the agents, when the title does not. */
   short?: string
+  /** Where there is no room for the detail, the account and its usage take the place of `short`. */
+  account?: { name: string; used: string }
   /** The agent it is about: its icon takes the place of the symbol. */
   provider?: Provider
   /** A picture in place of the symbol, such as an album cover. */
