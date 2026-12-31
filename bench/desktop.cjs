@@ -51,6 +51,11 @@ if (!process.versions.electron) {
     }
     await until(() => request({ ctl: ['status'] }).catch(() => ''))
     const panel = BrowserWindow.getAllWindows()[0]
+    const execute = async (window, js) => {
+      try { return await window.webContents.executeJavaScript(js) }
+      catch (cause) { throw new Error(`Desktop check script failed: ${js}`, { cause }) }
+    }
+    const inspect = js => execute(panel, js)
     const pointer = screen.getCursorScreenPoint.bind(screen)
     screen.getCursorScreenPoint = () => ({ x: 0, y: 800 })
     const action = (provider, project, command) => request({ provider, payload: { session_id: project, hook_event_name: 'PreToolUse',
@@ -58,7 +63,22 @@ if (!process.versions.electron) {
     await action('codex', 'knotch', 'npm run check')
     await action('claude', 'design-system', 'npm run build')
     await action('codex', 'api', 'npm test')
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
+      // The hosted VM can simulate entering the strip and observe its response.
+      const { bounds } = screen.getDisplayMatching(panel.getBounds())
+      const outside = screen.getCursorScreenPoint
+      const inside = () => ({ x: Math.round(bounds.x + bounds.width / 2), y: bounds.y + 12 })
+      const resting = value => inspect(`document.querySelector('.notch-handle')?.hasAttribute('data-resting') === ${value}`)
+      await until(() => resting(true))
+      for (let pass = 0; pass < 2; pass++) {
+        screen.getCursorScreenPoint = inside
+        await until(() => resting(false))
+        assert.equal(panel.isFocused(), false)
+        screen.getCursorScreenPoint = outside
+        await until(() => resting(true))
+      }
+      console.log('Verified strip hover feedback and re-entry without panel focus')
+    } else if (process.platform === 'darwin') {
       // Check the native cursor before the first click, without moving the real pointer.
       const objc = require('koffi').load('/usr/lib/libobjc.A.dylib')
       const cls = objc.func('void *objc_getClass(const char *)')('NSCursor')
@@ -69,7 +89,10 @@ if (!process.versions.electron) {
       const image = name => get(get(cursor(name), sel('image')), sel('TIFFRepresentation'))
       const equal = objc.func('objc_msgSend', 'bool', ['void *', 'void *', 'void *'])
       const systemHand = () => equal(image('pointingHandCursor'), sel('isEqualToData:'), image('currentSystemCursor'))
-      const bounds = panel.getBounds(), outside = screen.getCursorScreenPoint
+      // The docked hit area starts at the display edge. AppKit can report the
+      // native window origin below the menu bar on a display without a notch.
+      const { bounds } = screen.getDisplayMatching(panel.getBounds())
+      const outside = screen.getCursorScreenPoint
       const x = Math.round(bounds.x + bounds.width / 2)
       const hover = async () => {
         // The real pointer may rest on a link in another app, which shows a hand as well.
@@ -98,7 +121,6 @@ if (!process.versions.electron) {
     }
     await capture(panel, 'strip')
     await request({ ctl: ['expand'] })
-    const inspect = js => panel.webContents.executeJavaScript(js)
     await until(() => inspect("document.body.innerText.includes('design-system')"))
     await capture(panel, 'sessions')
     await inspect("document.querySelector('button[aria-label=Settings]').click()")
@@ -128,22 +150,29 @@ if (!process.versions.electron) {
     await until(() => !settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
     settings.focus()
     await until(() => settings.isFocused() && panel.isVisible() && panel.isAlwaysOnTop())
-    const evaluate = js => settings.webContents.executeJavaScript(js)
+    const evaluate = js => execute(settings, js)
     const has = text => evaluate('document.body.innerText.includes(' + JSON.stringify(text) + ')')
     await until(() => has('Language'))
     const pane = n => evaluate(`document.querySelectorAll('nav button')[${n}].click()`)
     const [GENERAL, TABS, AGENTS, APPEARANCE, , UPDATES] = [0, 1, 2, 3, 4, 5]
     await pane(TABS)
     await until(() => has('Agents only'))
-    const toggleOnly = () => evaluate(`document.querySelector('button[aria-label="Agents only"]').click()`)
-    await toggleOnly()
+    const agentsOnly = 'button[aria-label="Agents only"]'
+    const setAgentsOnly = async enabled => {
+      await evaluate(`document.querySelector('${agentsOnly}').click()`)
+      await until(() => evaluate(`document.querySelector('${agentsOnly}').getAttribute('aria-checked') === '${enabled}'`))
+    }
+    await setAgentsOnly(true)
     await request({ ctl: ['expand'] })
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 1 && document.body.innerText.includes('design-system')"))
-    await toggleOnly()
+    await setAgentsOnly(false)
     await until(() => inspect("document.querySelectorAll('header [role=tab]').length === 7"))
     assert.equal(await inspect("window.knotch.accounts({kind:'list'}).then(() => true, () => false)"), false)
+    const cursor = (run, selector) => run(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).cursor`)
+    assert.equal(await cursor(inspect, 'header [role="tab"]'), 'pointer')
     await request({ ctl: ['collapse'] })
     await pane(APPEARANCE)
+    await until(() => has('Closed notch color'))
     const pickColor = (label, color) => evaluate(`{
       const picker = document.querySelector('input[aria-label="${label}"]')
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(picker, '${color}')
@@ -160,11 +189,9 @@ if (!process.versions.electron) {
     })()`)
     assert.equal(await evaluate(`document.querySelector('input[aria-label="Closed notch color"]').value`), '#000000')
     assert.equal(await evaluate(`document.querySelector('${openPicker}').disabled`), true)
-    const cursor = (run, selector) => run(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).cursor`)
     assert.equal(await cursor(evaluate, 'input[aria-label="Closed notch color"]'), 'pointer')
     assert.equal(await cursor(evaluate, openPicker), 'default')
     assert.equal(await cursor(evaluate, 'input[type="range"]'), 'ew-resize')
-    assert.equal(await cursor(inspect, 'header [role="tab"]'), 'pointer')
     const openRowOpacity = () => evaluate(`getComputedStyle(document.querySelector('${openPicker}').parentElement).opacity`)
     assert.equal(await openRowOpacity(), '0.5')
     const originalLayout = await appearanceLayout()
@@ -198,19 +225,37 @@ if (!process.versions.electron) {
     assert.equal(await openRowOpacity(), '1')
     assert.deepEqual(await appearanceLayout(), originalLayout)
     await pickColor('Open notch color', '#ffffff')
+    await until(() => evaluate("window.knotch.snapshot().then(state => state.prefs.openNotchColor === '#ffffff')"))
     await capture(settings, 'appearance')
     assert.equal(await notchHasColor('rgb(25, 53, 73)'), true)
 
-    const colorTransitionRunning = () => inspect(`document.querySelector('.notch-shell').getAnimations()
-      .some(animation => animation.transitionProperty === 'fill' && animation.playState === 'running')`)
-    await request({ ctl: ['expand'] })
-    await until(colorTransitionRunning)
-    await until(() => notchHasColor('rgb(255, 255, 255)'))
+    const changeShellColor = async (command, color) => {
+      const reducedMotion = await inspect(`(() => {
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return true
+        const shell = document.querySelector('.notch-shell')
+        window.sawFillTransition = false
+        function onTransition(event) {
+          if (event.target !== shell || event.propertyName !== 'fill') return
+          window.sawFillTransition = true
+          shell.removeEventListener('transitionrun', onTransition)
+        }
+        shell.addEventListener('transitionrun', onTransition)
+        return false
+      })()`)
+      await request({ ctl: [command] })
+      await until(() => notchHasColor(color))
+      if (!reducedMotion) await until(() => inspect('window.sawFillTransition'))
+    }
+    await changeShellColor('expand', 'rgb(255, 255, 255)')
+    const pinButton = '.panel-layer:not([inert]) footer button[role="switch"]'
+    await until(() => inspect(`Boolean(document.querySelector('${pinButton}'))`))
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer header')).color`), 'rgb(0, 0, 0)')
-    assert.equal(await inspect(`getComputedStyle(document.querySelector('.panel-layer .text-white')).color`), 'rgb(0, 0, 0)')
-    await request({ ctl: ['collapse'] })
-    await until(colorTransitionRunning)
-    await until(() => notchHasColor('rgb(25, 53, 73)'))
+    await inspect(`document.querySelector('${pinButton}').click()`)
+    await until(() => inspect(`document.querySelector('${pinButton}')?.getAttribute('aria-checked') === 'true'`))
+    assert.equal(await inspect(`getComputedStyle(document.querySelector('${pinButton}.text-white')).color`), 'rgb(0, 0, 0)')
+    await inspect(`document.querySelector('${pinButton}').click()`)
+    await until(() => inspect(`document.querySelector('${pinButton}')?.getAttribute('aria-checked') === 'false'`))
+    await changeShellColor('collapse', 'rgb(25, 53, 73)')
     assert.equal(await inspect(`getComputedStyle(document.querySelector('.notch-theme')).color`), 'rgb(255, 255, 255)')
     const toggleColors = () => evaluate(`document.querySelector('[aria-label="Use a different color when open"]').click()`)
     await toggleColors()

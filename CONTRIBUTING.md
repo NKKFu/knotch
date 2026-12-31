@@ -19,8 +19,8 @@ Open a focused pull request against `main`. Describe your test coverage, platfor
 ## Releasing
 
 1. Run `npm version X.Y.Z --no-git-tag-version`. Update the changelog, README links, dependency notices and `docs/releases/X.Y.Z.md`. Review the signing status described in those notes.
-2. Merge to `main` and open **Actions → Desktop release → Run workflow**. Enter the exact version without a leading v. Leave **Publish** off for a rehearsal. Rehearsals use disposable Sparkle keys and never need access to the release key.
-3. The workflow runs desktop checks, builds the two Mac architectures, Windows x64 and Linux x64, and exercises each packaged executable. Review the build artifacts and the generated channels. A rehearsal creates no public tag.
+2. Merge to `main` and open **Actions → Desktop release → Run workflow**. Enter the package version on `main` without a leading v. Leave **Publish** off for a rehearsal. You can rehearse a version that already has a tag. Rehearsals test Sparkle with disposable keys.
+3. The workflow runs desktop checks, builds the two Mac architectures, Windows x64 and Linux x64, and exercises each packaged executable. Review the platform artifacts and the checksums and updater channels in `knotch-rehearsal-metadata`. A rehearsal creates no public tag.
 4. Run again with **Publish** enabled to release the tested commit. Publication requires all jobs to pass and the revision to still be at the head of `main`. Check the public downloads, SHA256SUMS.txt and the update screen on an older installation.
 
 For local packaging, use the [platform commands](README.md#build-and-verify). Set `KNOTCH_DIST` to a separate output directory when your active app lives under `release/`. The packager never publishes by itself. To generate updater feeds locally, copy just the installers, archives and Windows .exe.blockmap into a clean folder. Sign both Mac feeds as described below, then run `node scripts/manifest.cjs <folder>` once. The manifest command verifies the two feed signatures, release URLs and DMGs using the embedded public key before writing SHA256SUMS.txt.

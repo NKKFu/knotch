@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { surfaceLayout } from '../src/shared/geometry'
+import { panelCursor } from '../src/main/mac'
 import { merge, PrefsFile } from '../src/main/prefs'
 import { EventEmitter } from 'node:events'
 
@@ -65,6 +66,18 @@ describe.each(mac ? ['185x32', ''] : [''])('the cursor (notch %j)', notch => {
     expect(hub.state.phase).toBe('expanded')
     move(0, 800, 500)
     expect(env.ignoring).toBe(true)
+  })
+
+  it.skipIf(!mac)('requests and releases the native hand on each hover without opening', () => {
+    hub.set({ prefs: { ...hub.state.prefs, trigger: 'click' } })
+    vi.mocked(panelCursor).mockClear()
+    for (let pass = 0; pass < 2; pass++) {
+      move(0, 5)
+      expect(hub.state.phase).toBe('hover')
+      expect(panelCursor).toHaveBeenLastCalledWith('pointingHandCursor')
+      move(0, 800)
+      expect(panelCursor).toHaveBeenLastCalledWith()
+    }
   })
 
   // Unthrottled, a Windows page that was hidden by the lock screen no longer receives mouse presses.
