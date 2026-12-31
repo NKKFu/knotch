@@ -119,9 +119,9 @@ export function parseCodexExtras(output: string): string[] {
     try {
       const o = JSON.parse(line) as Payload, result = asObject(o['result'])
       if (o['id'] !== 2 || !result) continue
-      const credits = asObject(asObject(result['rateLimits'])?.['credits']), balance = Number(credits?.['balance'] ?? 0)
+      const credits = asObject(asObject(result['rateLimits'])?.['credits']), balance = Math.floor(Number(credits?.['balance'] ?? 0))
       const resets = Number(asObject(result['rateLimitResetCredits'])?.['availableCount'] ?? 0)
-      return [...(credits?.['hasCredits'] === true && !credits['unlimited'] && balance > 0 ? [`${Math.floor(balance)} credits left`] : []),
+      return [...(credits?.['hasCredits'] === true && !credits['unlimited'] && balance > 0 ? [balance === 1 ? '1 credit left' : `${balance} credits left`] : []),
         ...(resets > 0 ? [resets === 1 ? '1 saved reset' : `${resets} saved resets`] : [])]
     } catch { /* Not the line we want. */ }
   }

@@ -35,7 +35,7 @@ export function windowLength(label: string): number | undefined {
 /** When the limit runs out at the average pace so far, if that is before it resets. `readAt`: when the usage was read. */
 export function runsOutAt(w: UsageWindow, readAt: number): number | undefined {
   const length = windowLength(w.label)
-  if (!length || !w.resetsAt || !(w.usedPercent > 0 && w.usedPercent < 100)) return undefined
+  if (!length || !w.resetsAt || !(w.usedPercent > 0 && usagePercent(w, false) < 100)) return undefined
   const elapsed = length - (w.resetsAt - readAt)
   // The first minutes say little about the rest of the window.
   if (elapsed < length / 15 || elapsed >= length) return undefined

@@ -235,7 +235,7 @@ async function main(): Promise<void> {
     if (connecting) return result('Try again')
     connecting = true
     try {
-      if (action.kind === 'remove') agents.accounts.remove(action.id)
+      if (action.kind === 'remove') agents.removeAccount(action.id)
       else if (action.kind === 'add' && ACCOUNT_PROVIDERS.includes(action.provider)) {
         let value = action.key ?? ''
         if (action.provider === 'codex' || action.provider === 'claude') {
@@ -292,6 +292,7 @@ async function main(): Promise<void> {
     file.schedule(next)
     if (next.launchAtLogin !== old.launchAtLogin) launchAtLogin(next.launchAtLogin)
     if (next.agentsOnly !== old.agentsOnly || String(next.agentProviders) !== String(old.agentProviders) || next.agentPassive !== old.agentPassive || next.agentUsage !== old.agentUsage || next.agentCloud !== old.agentCloud) agents.update()
+    if (old.agentNotifyLimits && !next.agentNotifyLimits) store.muteLimits()
     if (!next.agentApprovals) store.deferAll()
     return problem
   })

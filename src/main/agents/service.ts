@@ -99,16 +99,29 @@ export class AgentService {
 
   /** Follows the settings: starts what was turned on, clears what was turned off. */
   update(): void {
-    const { agentProviders: wanted, agentPassive, agentCloud, agentsOnly } = this.hub.state.prefs
+    const { agentProviders: wanted, agentPassive, agentCloud, agentsOnly, agentUsage } = this.hub.state.prefs
     this.generation++
     this.publishAccounts()
     this.monitor.update(agentPassive ? wanted : [], agentsOnly || this.sleeping)
     if (agentsOnly || !agentPassive || !wanted.includes('claude')) this.claudeRemote.clear()
     if (!this.sleeping) this.claudeCloud.update(!agentsOnly && agentPassive && agentCloud && wanted.includes('claude'))
-    for (const p of PROVIDERS) if (!wanted.includes(p)) this.store.removeAll(p)
+    for (const p of PROVIDERS) if (!wanted.includes(p)) {
+      this.store.removeAll(p)
+      this.attempts.delete(p)
+      this.failures.delete(p)
+    }
+    for (const { id, provider } of this.accounts.list()) if (!agentUsage || !wanted.includes(provider)) {
+      this.store.dropNotices(id)
+      this.accounts.retry(id)
+    }
+    if (!agentUsage) for (const p of wanted) this.store.dropNotices(p)
     this.lastCheck = 0
     void this.look()
     this.scheduleUsage()
+  }
+  removeAccount(id: string): void {
+    this.accounts.remove(id)
+    this.store.forgetLimits(id)
   }
   accountsChanged(): void {
     this.generation++
@@ -191,7 +204,12 @@ export class AgentService {
     if (!on) {
       this.store.markSeen()
       // Opening a session collapses the panel before looking the row up.
-      setImmediate(() => { if (this.hub.state.phase !== 'expanded') this.claudeRemote.clear() })
+      setImmediate(() => {
+        if (this.stopped || this.hub.state.phase === 'expanded') return
+        this.claudeRemote.clear()
+        this.checkLogins()
+        this.store.tellLimits()
+      })
       return
     }
     // Keep process checks, disk writes and provider launches out of the first frames.
@@ -209,6 +227,12 @@ export class AgentService {
       void check()
     }, 500)
     this.looking = setInterval(check, 30000)
+  }
+  private checkLogins(): void {
+    const changed = this.accounts.invalidateChangedProfiles()
+    for (const id of changed) this.store.forgetLimits(id)
+    if (changed.length) this.publishAccounts()
+    for (const p of this.hub.state.agents.tools) this.checkLogin(p)
   }
   private checkLogin(provider: Provider): number {
     const revision = loginRevision(provider)
@@ -246,8 +270,10 @@ export class AgentService {
     }
     // Each try starts a whole CLI. Antigravity answers as soon as it is opened, and a login can come at any time.
     if (!usage && p !== 'antigravity') this.failures.set(p, (this.failures.get(p) ?? 0) + 1)
-    this.store.markStale(p)
+    const shown = this.store.markStale(p, started)
     if (usage === 'claude-signed-out' || usage === 'claude-cli-missing') this.store.clearUsage(p)
+    else if (shown) return // The card marks what is old by itself, and its credits stay with it.
+    if (usage === 'claude-signed-out') this.store.forgetLimits(p)
     const notes = usage === 'claude-signed-out' ? ['Sign in to see limits', 'Run claude auth login']
       : usage === 'claude-cli-missing' ? ['Claude Code CLI not found']
       : [p === 'antigravity' && !this.hub.state.agents.running.includes(p) ? 'Open it to see limits' : 'Limits unavailable']
@@ -275,8 +301,7 @@ export class AgentService {
     if (this.stopped || this.sleeping || !prefs.agentUsage || agents.fetchingUsage || (automatic && !visible())) return
     const now = Date.now(), generation = this.generation
     const current = () => !this.stopped && generation === this.generation
-    if (this.accounts.invalidateChangedProfiles()) this.publishAccounts()
-    for (const p of agents.tools) this.checkLogin(p)
+    this.checkLogins()
     const due = (p: Provider) => {
       const at = this.attempts.get(p) ?? -Infinity
       return !this.store.hasRecentUsage(p, now) && (now - at >= retryDelay(this.failures.get(p) ?? 0) ||
@@ -290,10 +315,12 @@ export class AgentService {
     try {
       const jobs = tools.map(p => () => this.readLimits(p, current))
       for (const account of extra) jobs.push(async () => {
-        await this.accounts.refresh(account, current)
+        const otherLogin = await this.accounts.refresh(account, current)
+        if (!this.stopped) this.publishAccounts()
         if (!current()) return
-        this.publishAccounts()
+        if (otherLogin) this.store.forgetLimits(account.id)
         const reading = this.accounts.readings([account.provider]).find(a => a.id === account.id)
+        if (reading) this.store.dropNotices(account.id, reading.windows)
         if (reading && !reading.failed) this.store.warn(account.id, reading.label, account.provider, reading.windows)
       })
       // Bound simultaneous CLI launches, even with many profiles.

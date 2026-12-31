@@ -142,10 +142,10 @@ export interface PermissionRequest {
 export const ACCOUNT_PROVIDERS = ['codex', 'claude', 'cursor', 'opencode'] as const
 export type AccountProvider = typeof ACCOUNT_PROVIDERS[number]
 export interface Account { id: string; provider: AccountProvider; label: string }
-export interface AccountReading extends Account { windows: UsageWindow[]; checkedAt?: number; failed?: boolean }
+export interface AccountReading extends Account { windows: UsageWindow[]; notes?: string[]; checkedAt?: number; failed?: boolean }
 export type AccountAction = { kind: 'list' } | { kind: 'remove'; id: string }
   | { kind: 'add'; provider: AccountProvider; label: string; key?: string }
-export interface UsageWindow { label: string; group?: string; usedPercent: number; resetsAt?: number }
+export interface UsageWindow { label: string; group?: string; usedPercent: number; resetsAt?: number; /** When it was read, for the forecast. */ readAt?: number }
 export interface HistoryEntry { id: string; provider: Provider; project: string; outcome: AgentStatus; startedAt: number; endedAt: number; message?: string }
 export interface AgentsState {
   sessions: AgentSession[]

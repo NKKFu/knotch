@@ -6,7 +6,7 @@ import { isActive } from '@shared/phase'
 import { PROVIDERS, PROVIDER_TITLES, type AgentsState, type AgentSession, type Decision, type HistoryEntry, type Notice, type PermissionRequest, type Provider, type SoundName, type UsageWindow } from '@shared/types'
 import { readJSON, writeSecure } from '../files'
 import type { Hub } from '../hub'
-import { LimitAlerts } from './limits'
+import { LimitAlerts, limitKey } from './limits'
 import { ordered, reduce, type AgentEvent } from './reducer'
 
 export const USAGE_TTL = 5 * 60_000
@@ -20,6 +20,8 @@ export function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
+interface Waiting { id: string; name: string; provider: Provider; window: UsageWindow }
+
 export class AgentStore {
   private sessions = new Map<string, AgentSession>()
   private endedAt = new Map<string, number>()
@@ -28,16 +30,22 @@ export class AgentStore {
   private replies = new Map<string, { respond: (d: Decision) => void; timer: NodeJS.Timeout; parallel: boolean }>()
   private unseen = new Map<string, NodeJS.Timeout>()
   private provisionalTime: Partial<Record<Provider, number>> = {}
+  /** The last full reading. The log of a Codex session only has the main windows. */
   private completeTime: Partial<Record<Provider, number>> = {}
   private usageTime: Partial<Record<Provider, Map<string, number>>> = {}
+  /** When the last failed check began. */
+  private failedAt: Partial<Record<Provider, number>> = {}
   private file: string
   private limits: LimitAlerts
+  /** Read with the panel open: told when it closes. */
+  private untold = new Map<string, Waiting>()
+  private batch?: Map<string, Waiting>
   private saving?: NodeJS.Timeout
   private cleanup: NodeJS.Timeout
   constructor(private hub: Hub, folder: string, private post: (n: Omit<Notice, 'id'>) => void, private dismiss: (key: string) => void,
     private sound: (name: SoundName) => void) {
     this.file = join(folder, 'agent-history.json')
-    this.limits = new LimitAlerts(folder)
+    this.limits = new LimitAlerts(folder, Date.now(), key => this.dismiss('limit-' + key))
     const saved = readJSON<HistoryEntry[]>(this.file, [])
     if (Array.isArray(saved) && saved.length) {
       this.set({ history: saved })
@@ -63,7 +71,11 @@ export class AgentStore {
   /** Keep every transition, but sort and publish only once per log read. */
   applyBatch(events: AgentEvent[], willAsk = false): void {
     let changed = false
-    for (const e of events) if (this.accept(e, willAsk)) changed = true
+    // A log can bring many readings at once. Only the latest counts.
+    const batch = this.batch = new Map<string, Waiting>()
+    try { for (const e of events) if (this.accept(e, willAsk)) changed = true } finally { this.batch = undefined }
+    // The ones waiting for the panel to close stay out of it: the login is checked before they are told.
+    for (const { id, name, provider, window } of batch.values()) this.warn(id, name, provider, [window])
     if (changed) this.publish()
   }
 
@@ -76,9 +88,13 @@ export class AgentStore {
         if (e.time < (this.completeTime[e.provider] ?? 0) || e.time < Date.now() - USAGE_TTL) return false
         if (e.time < (this.provisionalTime[e.provider] ?? 0)) return false
         this.provisionalTime[e.provider] = e.time
-        this.set({ usage: { ...this.state.usage, [e.provider]: windows } })
-        this.fresh(e.provider)
-        this.warn(e.provider, PROVIDER_TITLES[e.provider], e.provider, windows)
+        const dated = windows.map(w => ({ ...w, readAt: e.time }))
+        this.set({ usage: { ...this.state.usage, [e.provider]: dated } })
+        // It may be another login: nothing of the last one stays.
+        this.dropNotices(e.provider, dated)
+        this.setNote(e.provider, [])
+        this.updateStale(e.provider)
+        this.warn(e.provider, PROVIDER_TITLES[e.provider], e.provider, dated)
       } else this.setUsage(e.provider, windows, e.time, partial, main)
       return false
     }
@@ -212,6 +228,7 @@ export class AgentStore {
     for (const s of this.sessions.values()) if (s.provider === provider) this.discard(s)
     for (const s of this.removed.values()) if (s.provider === provider) this.removed.delete(s.id)
     if (count !== this.sessions.size) this.publish()
+    this.dropNotices(provider)
     this.fresh(provider)
     delete this.usageTime[provider]
     delete this.completeTime[provider]
@@ -230,36 +247,79 @@ export class AgentStore {
   }
   setFetching(on: boolean): void { this.set({ fetchingUsage: on }) }
   hasRecentUsage(provider: Provider, now = Date.now()): boolean {
-    const at = this.completeTime[provider], windows = this.state.usage[provider]
-    const times = this.usageTime[provider]
-    // The log of a session renews the main windows and says nothing about the ones of each model.
-    return !!at && now - at < USAGE_TTL && !!windows?.length && windows.every(w => (!w.resetsAt || w.resetsAt > now) &&
-      (!w.group || now - (times?.get(windowKey(w)) ?? at) < USAGE_TTL))
+    const at = this.completeTime[provider], windows = this.state.usage[provider], times = this.usageTime[provider]
+    // The log of a session renews the main windows and says nothing about the ones of each model, nor about credits.
+    const busy = provider === 'codex' && !windows?.some(w => w.group)
+    return !!at && now - at < (busy ? 6 : 1) * USAGE_TTL && !!windows?.length && windows.every(w => (!w.resetsAt || w.resetsAt > now) &&
+      now - (times?.get(windowKey(w)) ?? at) < USAGE_TTL)
   }
-  /** The last check failed: what is on screen stays, with its age. */
-  markStale(provider: Provider, now = Date.now()): void {
-    const at = Math.max(this.completeTime[provider] ?? 0, this.provisionalTime[provider] ?? 0, ...this.usageTime[provider]?.values() ?? [])
-    if (!at || now - at < USAGE_TTL || !this.state.usage[provider]?.length || this.state.staleUsage[provider] === at) return
-    this.set({ staleUsage: { ...this.state.staleUsage, [provider]: at } })
+  /** A check begun at `started` failed: what is on screen stays, with its age. Returns whether there is any. */
+  markStale(provider: Provider, started: number): boolean {
+    this.failedAt[provider] = started
+    return this.updateStale(provider)
+  }
+  /** A session log can renew some windows and leave others old: the oldest one on screen counts. */
+  private updateStale(provider: Provider, now = Date.now()): boolean {
+    const failed = this.failedAt[provider], times = this.usageTime[provider]
+    const read = (this.state.usage[provider] ?? []).filter(w => !w.resetsAt || w.resetsAt > now).map(w => Math.max(times?.get(windowKey(w)) ?? 0, w.readAt ?? 0))
+    const oldest = Math.min(...read), at = failed !== undefined && oldest < failed ? oldest : undefined
+    if (this.state.staleUsage[provider] !== at) this.set({ staleUsage: { ...this.state.staleUsage, [provider]: at } })
+    if (failed !== undefined && !at) {
+      // Everything on screen is newer than the failure, so its message goes too. With nothing left on screen, the message takes its place.
+      if (read.length) {
+        delete this.failedAt[provider]
+        if (this.state.notes[provider]?.[0] === 'Limits unavailable') this.setNote(provider, [])
+      } else if (this.state.usage[provider]?.length) this.setNote(provider, ['Limits unavailable'])
+    }
+    return read.length > 0
   }
   private fresh(provider: Provider): void {
+    delete this.failedAt[provider]
     if (this.state.staleUsage[provider]) this.set({ staleUsage: { ...this.state.staleUsage, [provider]: undefined } })
   }
   /** `id`: the provider, or the extra account the reading is from. */
   warn(id: string, name: string, provider: Provider, windows: UsageWindow[]): void {
-    // Checked with the notice turned off too, so turning it on does not bring old news.
-    for (const { key, window, out } of this.limits.check(id, windows)) {
-      if (!this.prefs.agentNotifyLimits) continue
-      const t = (text: string) => translate(this.prefs.language, text), now = Date.now()
-      if (out) this.sound('error')
-      if (this.hub.state.phase === 'expanded') continue
-      const used = out ? t('Limit reached') : `${usagePercent(window, false)}% ${t('used')}`, reset = untilReset(window, now)
-      this.post({ key: 'limit-' + key, kind: out ? 'error' : 'waiting', title: `${name} · ${used}`, short: used, provider, duration: 7,
-        detail: [window.group, t(window.label), reset && `${t('resets in')} ${reset}`].filter(Boolean).join(' · ') })
+    // With the panel open the limits are on screen. The latest reading of each window waits for it to close.
+    const waiting = this.batch ?? (this.hub.state.phase === 'expanded' ? this.untold : undefined)
+    if (waiting) {
+      this.limits.check(id, windows, Date.now(), true)
+      for (const window of windows) waiting.set(limitKey(id, window), { id, name, provider, window })
+    } else {
+      for (const window of windows) this.untold.delete(limitKey(id, window))
+      this.tell(id, name, provider, windows)
     }
   }
-  forgetLimits(id: string): void { this.limits.forget(id) }
+  /** The panel closed. */
+  tellLimits(now = Date.now()): void {
+    const waiting = [...this.untold.values()]
+    this.untold.clear()
+    if (!this.prefs.agentUsage) return
+    for (const { id, name, provider, window } of waiting) if (this.prefs.agentProviders.includes(provider)) this.tell(id, name, provider, [window], now)
+  }
+  private tell(id: string, name: string, provider: Provider, windows: UsageWindow[], now = Date.now()): void {
+    // Checked with the notice turned off too, so turning it on does not bring old news.
+    for (const { key, window, out } of this.limits.check(id, windows, now)) {
+      if (!this.prefs.agentNotifyLimits) continue
+      if (out) this.sound('error')
+      const t = (text: string) => translate(this.prefs.language, text), reset = untilReset(window, now)
+      const used = out ? t('Limit reached') : `${Math.min(99, usagePercent(window, false))}% ${t('used')}`
+      this.post({ key: 'limit-' + key, kind: out ? 'error' : 'waiting', title: `${name} · ${used}`, short: used, provider, duration: 7,
+        // The notch shows the short text beside the icon, so the account goes here.
+        detail: [name !== PROVIDER_TITLES[provider] && name, window.group, t(window.label), reset && `${t('resets in')} ${reset}`].filter(Boolean).join(' · ') })
+    }
+  }
+  /** The notices were turned off: the ones in line go too. */
+  muteLimits(): void { this.limits.withdraw() }
+  /** The account is gone, or has another login. */
+  forgetLimits(id: string): void { this.dropNotices(id); this.limits.forget(id) }
+  /** Takes back the notices of `id` not shown yet, except those of the windows in `keep`. */
+  dropNotices(id: string, keep?: UsageWindow[]): void {
+    const keys = keep && new Set(keep.map(w => limitKey(id, w)))
+    for (const map of [this.untold, this.batch]) for (const [key, waiting] of map ?? []) if (waiting.id === id && !keys?.has(key)) map!.delete(key)
+    this.limits.withdraw(id, keys)
+  }
   clearUsage(provider: Provider): void {
+    this.dropNotices(provider)
     this.fresh(provider)
     delete this.usageTime[provider]
     delete this.completeTime[provider]
@@ -273,22 +333,30 @@ export class AgentStore {
     const old = this.state.usage[provider]
     // A live five-hour update can arrive while the CLI is reading the weekly quota.
     const times = this.usageTime[provider] ??= new Map<string, number>()
-    this.fresh(provider)
     const key = windowKey
     const newer = (w: UsageWindow) => (times.get(key(w)) ?? 0) > time
-    const accepted = windows.filter(w => !newer(w))
+    const accepted = windows.filter(w => !newer(w)).map(w => ({ ...w, readAt: time }))
     const kept = old?.filter(w => newer(w) || ((partial || (main && w.group)) && !accepted.some(n => key(n) === key(w)))) ?? []
-    if (!partial) {
+    if (!partial && !main) {
       this.completeTime[provider] = time
-      if (!main) for (const [id, at] of times) if (at <= time) times.delete(id)
+      if ((this.failedAt[provider] ?? 0) <= time) this.fresh(provider)
+      for (const [id, at] of times) if (at <= time) times.delete(id)
     }
     for (const w of accepted) times.set(key(w), time)
     windows = [...accepted, ...kept]
+    this.dropNotices(provider, windows)
     if (old?.length === windows.length && old.every((w, i) => {
       const next = windows[i]!
-      return w.label === next.label && w.group === next.group && w.usedPercent === next.usedPercent && w.resetsAt === next.resetsAt
-    })) return
+      return w.label === next.label && w.group === next.group && w.usedPercent === next.usedPercent && w.resetsAt === next.resetsAt &&
+        // The same numbers later mean a slower pace. A busy log repeats them too often to publish each time.
+        (next.readAt ?? 0) - (w.readAt ?? 0) < (partial || main ? USAGE_TTL : 1)
+    })) {
+      this.updateStale(provider)
+      this.warn(provider, PROVIDER_TITLES[provider], provider, accepted)
+      return
+    }
     this.set({ usage: { ...this.state.usage, [provider]: windows } })
+    this.updateStale(provider)
     this.warn(provider, PROVIDER_TITLES[provider], provider, accepted)
   }
 
@@ -334,6 +402,7 @@ export class AgentStore {
 
   sweep(now = Date.now()): void {
     this.pruneHistory(now)
+    for (const p of Object.keys(this.failedAt) as Provider[]) if (this.state.staleUsage[p]) this.updateStale(p, now)
     for (const [id, time] of this.endedAt) if (now - time > 600000) this.endedAt.delete(id)
     let changed = false
     for (const s of this.sessions.values()) {

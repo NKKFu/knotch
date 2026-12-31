@@ -166,23 +166,26 @@ const Tools = memo(function Tools() {
 })
 const ToolCard = memo(function ToolCard({ provider, account }: { provider: Provider; account?: AccountReading }) {
   const t = useText()
-  const { windows, note, remaining, running, stale } = useKnotch(useShallow(({ prefs, agents }) => ({
+  const { windows, note, remaining, running, stale: failed } = useKnotch(useShallow(({ prefs, agents }) => ({
     windows: account ? account.windows : prefs.agentUsage ? agents.usage[provider] ?? NO_LIMITS : NO_LIMITS,
-    note: account ? NO_NOTES : prefs.agentUsage ? agents.notes[provider] ?? NO_NOTES : NO_NOTES,
+    note: account ? account.notes ?? NO_NOTES : prefs.agentUsage ? agents.notes[provider] ?? NO_NOTES : NO_NOTES,
     remaining: prefs.agentUsageRemaining,
-    stale: account ? account.failed && (account.checkedAt ?? true) : agents.staleUsage[provider],
+    stale: account ? account.failed && (account.checkedAt ?? true) : prefs.agentUsage ? agents.staleUsage[provider] : undefined,
     running: agents.running.includes(provider) || agents.sessions.some(s => s.provider === provider)
   })))
   const name = account?.label ?? PROVIDER_TITLES[provider]
-  const readAt = account?.checkedAt ?? (typeof stale === 'number' ? stale : undefined)
-  const notes = account ? [account.failed ? 'Limits unavailable' : 'Reading limits'] : note
   const now = useNow(30000), valid = windows.filter(w => !w.resetsAt || w.resetsAt > now)
+  // With nothing left on screen there is no old reading to mark.
+  const stale = account || valid.length ? failed : undefined
+  const readAt = account?.checkedAt ?? (typeof stale === 'number' ? stale : undefined)
+  // Credits and saved resets go with the limits they came with.
+  const notes = windows.length && !failed ? note : failed ? ['Limits unavailable'] : account ? ['Reading limits'] : note
   // One line per window; when there are model families, the most used one counts.
   const lines = [...new Set(valid.map(w => w.label))].slice(0, 2).map(label => valid.filter(w => w.label === label).reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a)))
-  const ends = (w: UsageWindow) => timeUntil(runsOutAt(w, readAt ?? now), now)
+  const ends = (w: UsageWindow) => timeUntil(runsOutAt(w, w.readAt ?? readAt ?? now), now)
   const help = valid.map(w => `${[w.group, t(w.label)].filter(Boolean).join(' · ')}: ${usagePercent(w, true)}% ${t("left")}, ${usagePercent(w, false)}% ${t("used")}${w.resetsAt ? `, ${t("resets")} ${formatReset(w.resetsAt)}` : ''}${ends(w) && `, ${t('at this pace, runs out in')} ${ends(w)}`}`).join('\n')
   return (
-    <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, stale && t('Limits unavailable'), readAt && `${t('Last reading')}: ${formatReset(readAt)}`, help, (!help || (!account && !stale)) && notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-[104px] flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
+    <button type="button" title={[`${PROVIDER_TITLES[provider]} · ${name}`, stale && t('Limits unavailable'), readAt && `${t('Last reading')}: ${formatReset(readAt)}`, help, !stale && notes.map(t).join('\n'), t("Click to open")].filter(Boolean).join('\n')} onClick={() => send({ type: 'openTool', provider })} className="press group @container flex h-[58px] min-w-[104px] flex-col justify-start flex-1 rounded-xl bg-fill px-[9px] text-left hover:bg-fill-strong py-[7px] text-[10px] font-medium text-secondary tabular-nums">
       <div className="mb-[3px] flex items-center gap-[5px]">
         <span className={running ? '' : 'opacity-45'}><ProviderIcon provider={provider} size={15} /></span><span className={`min-w-0 flex-1 truncate text-[11px] font-semibold ${running ? 'text-white' : ''}`}>{stale && '⚠ '}{name}</span>
         <span className="relative grid size-2.5 shrink-0 place-items-center">{running && <span className="yield size-[5px] rounded-full bg-green" />}<span className="reveal absolute"><Symbol name="open" size={8} /></span></span>

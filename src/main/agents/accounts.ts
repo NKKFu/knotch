@@ -56,7 +56,8 @@ export async function subscriptionUsage(provider: 'cursor' | 'opencode', key: st
       headers: { Authorization: 'Bearer ' + token, ...(post ? { 'Content-Type': 'application/json', 'connect-protocol-version': '1', 'x-cursor-client-type': 'cli' } : {}) },
       body: post ? '{}' : undefined
     })
-    if (response.status === 429) throw new RateLimited(retryAfter(response.headers.get('retry-after')))
+    const pause = response.headers.get('retry-after')
+    if (response.status === 429 || (!response.ok && pause)) throw new RateLimited(retryAfter(pause))
     if (!response.ok) throw new Error('Limits unavailable')
     return response.json() as Promise<unknown>
   }
@@ -129,46 +130,64 @@ export class Accounts {
   readings(enabled: readonly string[]): AccountReading[] {
     return this.list().filter(a => enabled.includes(a.provider)).map(a => this.cache.get(a.id) ?? { ...a, windows: [] })
   }
-  invalidateChangedProfiles(): boolean {
-    let changed = false
+  /** The accounts that now have another login. */
+  invalidateChangedProfiles(): string[] {
+    const changed: string[] = []
     for (const { id, provider, profile } of this.rows) {
       if (!profile || !this.revisions.has(id) || this.revisions.get(id) === loginRevision(provider, profile)) continue
       this.reset(id)
-      changed = true
+      changed.push(id)
     }
     return changed
   }
+  /** Asks again at once, unless the provider wants a pause. */
+  retry(id: string): void { this.attempted.delete(id); this.failures.delete(id) }
   due(id: string, now: number) {
     if (now < (this.blocked.get(id) ?? 0)) return false
     const reading = this.cache.get(id)
     return now - (this.attempted.get(id) ?? -Infinity) >= retryDelay(this.failures.get(id) ?? 0) ||
       !!reading?.windows.some(w => w.resetsAt && w.resetsAt > (this.attempted.get(id) ?? 0) && w.resetsAt <= now)
   }
-  async refresh(account: Account, current: () => boolean) {
+  /** Whether the readings from before no longer count: signed out, or another login. */
+  async refresh(account: Account, current: () => boolean): Promise<boolean | undefined> {
     const row = this.rows.find(r => r.id === account.id)
     const now = Date.now()
     if (!row || !current() || now < (this.blocked.get(row.id) ?? 0)) return
     const revision = loginRevision(row.provider, row.profile)
-    let windows: UsageWindow[] = [], wait = 0
+    let windows: UsageWindow[] = [], notes: string[] = [], wait = 0, signedOut = false
     try {
       if (row.provider === 'cursor' || row.provider === 'opencode') {
         const key = await this.key(row)
         if (current() && this.rows.includes(row)) windows = await subscriptionUsage(row.provider, key)
       } else if (row.profile && realpathSync(row.profile) === row.profile && row.profile !== defaultHome(row.provider)) {
-        windows = windowsOf(await fetchUsage(row.provider, this.folder, row.profile)) ?? []
+        const usage = await fetchUsage(row.provider, this.folder, row.profile)
+        windows = windowsOf(usage) ?? []
+        if (usage && typeof usage === 'object' && 'notes' in usage) notes = usage.notes
+        signedOut = usage === 'claude-signed-out'
       }
     } catch (error) { if (error instanceof RateLimited) wait = error.wait /* Keep provider errors and credentials out of IPC. */ }
-    if (!current() || !this.rows.includes(row)) return
+    if (!this.rows.includes(row)) return
+    // The pause holds even if the settings changed meanwhile, and nothing else would tell of the failure until it ends.
+    if (wait) {
+      this.blocked.set(row.id, Date.now() + wait)
+      this.cache.set(row.id, { ...account, windows: [], ...this.cache.get(row.id), failed: true })
+    }
+    if (!current()) return
+    let sameLogin = !!row.encrypted, otherLogin = signedOut
     if (row.profile) {
+      // The login may have changed while this one waited for its turn, or during the request.
+      const changed = revision !== loginRevision(row.provider, row.profile)
+      if (changed) windows = []
+      otherLogin ||= changed || (this.revisions.has(row.id) && this.revisions.get(row.id) !== revision)
+      sameLogin = !!revision && !otherLogin
       this.revisions.set(row.id, revision)
-      if (revision !== loginRevision(row.provider, row.profile)) windows = []
     }
     this.attempted.set(row.id, now)
-    if (wait) this.blocked.set(row.id, Date.now() + wait)
     if (windows.length) this.failures.delete(row.id)
     else this.failures.set(row.id, (this.failures.get(row.id) ?? 0) + 1)
     const previous = this.cache.get(row.id)
-    this.cache.set(row.id, windows.length ? { ...account, windows, checkedAt: now }
-      : { ...account, windows: row.encrypted ? previous?.windows ?? [] : [], checkedAt: row.encrypted ? previous?.checkedAt : undefined, failed: true })
+    this.cache.set(row.id, windows.length ? { ...account, windows, notes, checkedAt: now }
+      : { ...account, ...(sameLogin && previous ? { windows: previous.windows, notes: previous.notes, checkedAt: previous.checkedAt } : { windows: [] }), failed: true })
+    return otherLogin
   }
 }

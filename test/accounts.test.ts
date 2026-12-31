@@ -59,7 +59,7 @@ it('requires secure storage and a distinct CLI profile', async () => {
   await accounts.refresh(accounts.list()[0]!, () => true)
   expect(probe).toHaveBeenCalledWith('codex', folder, expect.stringContaining('knotch-accounts-'))
   writeFileSync(join(path, 'auth.json'), '{}')
-  expect(accounts.invalidateChangedProfiles()).toBe(true)
+  expect(accounts.invalidateChangedProfiles()).toEqual([accounts.list()[0]!.id])
   expect(accounts.readings(['codex'])[0]?.windows).toEqual([])
 })
 
@@ -117,7 +117,7 @@ it('keeps newer partial data while accepting the rest of a full reading', () => 
     store.setUsage('claude', [{ label: '5 hours', usedPercent: 10 }, { label: 'Weekly', usedPercent: 20 }], now)
     expect(store.hasRecentUsage('claude', now + 10)).toBe(true)
     expect(hub.state.agents.usage.claude).toEqual(expect.arrayContaining([
-      { label: '5 hours', usedPercent: 31 }, { label: 'Weekly', usedPercent: 20 }
+      { label: '5 hours', usedPercent: 31, readAt: now + 5 }, { label: 'Weekly', usedPercent: 20, readAt: now }
     ]))
   } finally { store.stop() }
 })
